@@ -227,6 +227,8 @@ class GodotLink(QObject):
             self._pending_issue = None
 
     def _add_issue(self, level: str, text: str, res_path: str = "", line: int = 0):
+        if "audio driver" in text.lower():
+            return      # немає звукової карти (наприклад, на сервері) — не заважає роботі
         file = ("godot/" + res_path[len("res://"):]) if res_path.startswith("res://") else ""
         lvl = WARNING if "WARNING" in level else ERROR
         issue = Issue(lvl, "Godot", text.strip(), file, line)

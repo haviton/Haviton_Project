@@ -157,7 +157,7 @@ class MainWindow(QMainWindow):
         btn_catalog.clicked.connect(self.open_catalog)
         tb.addWidget(btn_catalog)
         self.btn_version = QToolButton()
-        self.btn_version.setText("⎇ Версія")
+        self.btn_version.setText("💾 Версія")
         self.btn_version.setToolTip("Зберегти версію гри (Git)")
         self.btn_version.clicked.connect(self.save_version)
         tb.addWidget(self.btn_version)
@@ -233,6 +233,7 @@ class MainWindow(QMainWindow):
         self.tree.currentItemChanged.connect(self._tree_selected)
         self.tree.itemDoubleClicked.connect(self._tree_activated)
         self.dock_project = self._dock("Проєкт", "dock_project", self.tree, Qt.LeftDockWidgetArea)
+        self.tree.setMinimumWidth(230)
 
         self.inspector = Inspector()
         self.dock_inspector = self._dock("Інспектор", "dock_inspector", self.inspector, Qt.RightDockWidgetArea)

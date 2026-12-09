@@ -218,9 +218,6 @@ if godot_exe:
     print("Godot повідомлення:", [m.get("type") for m in got][-6:], "кадр:", win.scene_view.image is not None,
           f"{win.godot.fps:.1f} к/с")
     assert any(m.get("type") == "spawned" for m in got), "модель не з'явилася в сцені Godot"
-    win.godot.send({"cmd": "info"})
-    QTest.qWait(800)
-    print("Godot info:", [m for m in got if m.get("type") == "info"][-1:])
     win.godot.orbit(-60, 8)
     n0 = getattr(win.godot, "frames_received", 0)
     for _ in range(40):          # чекаємо кілька свіжих кадрів після повороту камери

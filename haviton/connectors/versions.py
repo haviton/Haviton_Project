@@ -33,7 +33,7 @@ class GitConnector(Connector):
     description: str = ("Кожне «Зберегти версію» записує повний стан гри; до будь-якої версії можна повернутися. "
                         "За бажанням версії відправляються у ваш репозиторій GitHub.")
     capabilities: list[str] = field(default_factory=lambda: ["версії", "історія", "GitHub"])
-    icon: str = "⎇"
+    icon: str = "💾"
     pricing: str = FREE
     website: str = "https://git-scm.com"
     settings: list[Setting] = field(default_factory=lambda: [

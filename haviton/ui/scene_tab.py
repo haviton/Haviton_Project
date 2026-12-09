@@ -35,7 +35,7 @@ class SceneTab(QWidget):
         self.models.setPlaceholderText("Моделі гри…")
         self.btn_add = QPushButton("＋ Додати в сцену")
         self.btn_add.clicked.connect(self._add)
-        self.btn_focus = QPushButton("⤢ Показати все")
+        self.btn_focus = QPushButton("◎ Показати все")
         self.btn_focus.clicked.connect(self.link.focus)
         self.btn_clear = QPushButton("Очистити")
         self.btn_clear.setObjectName("flat")
