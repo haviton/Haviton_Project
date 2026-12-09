@@ -29,6 +29,7 @@ from haviton.ui.passport_dialog import PassportDialog  # noqa: E402
 from haviton.ui.sources_dialog import SourcesDialog  # noqa: E402
 
 app = QApplication(sys.argv)
+app.setStyle("Fusion")
 app.setStyleSheet(STYLE)
 f = app.font()
 f.setFamily("Segoe UI")
@@ -96,11 +97,22 @@ assert win.orc.passport.values.get("source") == "Книга Стівенсона
 assert win.orc.passport.approved, "паспорт не затверджено"
 dlg._close()
 
-win.project_label.setText(f"Гра: {win.orc.project.name}  ·  {win.orc.project.root}")
 win.refresh_all()
 assert "затверджено" in win.passport_label.text()
+win.orc.check_all()
+win.refresh_all()
+win.select_in_tree(("passport",))
+win.tabs.setCurrentIndex(0)
+shot(win, "0_redaktor_ohliad.png")
+win.select_in_tree(("connector", "ai_model"))
+win.tabs.setCurrentIndex(1)
+shot(win, "0_redaktor_scena.png")
+win.select_in_tree(("stage", 1))
+win.tabs.setCurrentIndex(2)
+win.console.setCurrentIndex(0)
+shot(win, "0_redaktor_hra.png")
+win.tabs.setCurrentIndex(0)
 shot(ConnectorDialog(win.orc.connector("ai_model"), win), "5_rozyem_shi.png")
-shot(win, "1_holovne_vikno.png")
 md = open(os.path.join(win.orc.project.root, "design", "passport.md"), encoding="utf-8").read()
 assert "Джерела задуму" in md
 # --- усі розділи паспорта (новий, порожній паспорт: сірим видно приклади) ---

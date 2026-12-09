@@ -1,4 +1,7 @@
-"""Головне вікно станції: роз'єми ліворуч, коридор і журнал у центрі, робочий простір праворуч."""
+"""Головне вікно станції в стилі професійних редакторів (як Unity):
+меню й панель інструментів зверху, проєкт ліворуч, інспектор праворуч,
+консоль унизу, робоча зона з вкладками в центрі. Панелі можна перетягувати й ховати.
+"""
 
 from __future__ import annotations
 
@@ -6,260 +9,532 @@ import os
 import subprocess
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
-    QVBoxLayout, QWidget,
+    QComboBox, QDockWidget, QFormLayout, QInputDialog, QLabel, QMainWindow,
+    QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QTabWidget, QToolBar,
+    QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .. import APP_NAME, VERSION
 from ..core.connector import Status
 from ..core.corridor import StageState
 from ..core.orchestrator import Orchestrator
+from ..core.sources import KIND_LABEL
 from ..core.workspace import GameProject
+from . import theme
 from .connector_dialog import ConnectorDialog
 from .passport_dialog import PassportDialog
 from .sources_dialog import SourcesDialog
+from .workspace_views import GameView, OverviewView, SceneView
 
-STATUS_MARK = {
-    Status.READY: "🟢",
-    Status.NOT_CONFIGURED: "⚪",
-    Status.ERROR: "🔴",
-}
-STAGE_MARK = {
-    StageState.WAITING: "○",
-    StageState.ACTIVE: "▶",
-    StageState.CHECKING: "…",
-    StageState.DONE: "✓",
-    StageState.FAILED: "✗",
-}
+DOT = {Status.READY: theme.OK, Status.NOT_CONFIGURED: theme.MUTED, Status.ERROR: theme.ERR}
+STAGE_MARK = {StageState.WAITING: "○", StageState.ACTIVE: "▶", StageState.CHECKING: "…",
+              StageState.DONE: "✓", StageState.FAILED: "✗"}
+SOURCE_ICON = {"file": "📄", "url": "🔗", "note": "📝"}
+
+
+def _dot(color: str) -> str:
+    return f"<span style='color:{color}'>●</span>"
+
+
+class Inspector(QWidget):
+    """Права панель: властивості вибраного елемента та дії з ним."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(14, 12, 14, 12)
+        self.title = QLabel()
+        self.title.setObjectName("h2")
+        self.title.setWordWrap(True)
+        self.subtitle = QLabel()
+        self.subtitle.setObjectName("muted")
+        self.subtitle.setWordWrap(True)
+        self.form = QFormLayout()
+        self.form.setLabelAlignment(Qt.AlignLeft)
+        self.form.setVerticalSpacing(8)
+        self.buttons = QVBoxLayout()
+        self.lay.addWidget(self.title)
+        self.lay.addWidget(self.subtitle)
+        self.lay.addSpacing(8)
+        self.lay.addLayout(self.form)
+        self.lay.addSpacing(10)
+        self.lay.addLayout(self.buttons)
+        self.lay.addStretch()
+        self.show_empty()
+
+    def _clear(self):
+        while self.form.rowCount():
+            self.form.removeRow(0)
+        while self.buttons.count():
+            w = self.buttons.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+
+    def show_item(self, title: str, subtitle: str, rows: list[tuple[str, str]],
+                  actions: list[tuple[str, object, bool]] = ()):
+        self._clear()
+        self.title.setText(title)
+        self.subtitle.setText(subtitle)
+        for k, v in rows:
+            key = QLabel(k)
+            key.setObjectName("muted")
+            val = QLabel(v)
+            val.setWordWrap(True)
+            val.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            self.form.addRow(key, val)
+        for text, slot, primary in actions:
+            b = QPushButton(text)
+            if primary:
+                b.setObjectName("primary")
+            b.clicked.connect(slot)
+            self.buttons.addWidget(b)
+
+    def show_empty(self):
+        self.show_item("Інспектор", "Виберіть елемент у панелі «Проєкт», щоб побачити його властивості.", [])
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"{APP_NAME} — станція для створення 3D-ігор · версія {VERSION}")
-        self.resize(1280, 760)
+        self.setWindowTitle(f"{APP_NAME} — станція для створення 3D-ігор · {VERSION}")
+        self.resize(1440, 860)
+        self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks)
 
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.orc = Orchestrator(log=self._append_log)
 
-        splitter = QSplitter(Qt.Horizontal)
-        splitter.addWidget(self._build_connectors_panel())
-        splitter.addWidget(self._build_center_panel())
-        splitter.addWidget(self._build_workspace_panel())
-        splitter.setSizes([300, 640, 340])
-        self.setCentralWidget(splitter)
-        self.statusBar().showMessage(f"Haviton {VERSION}")
+        self._build_toolbar()
+        self._build_center()
+        self._build_docks()
+        self._build_statusbar()
         self._build_menu()
+        self._restore_layout()
 
-        self._append_log("Станцію запущено. Налаштуйте роз'єми ліворуч (подвійний клік).")
+        self._append_log("Станцію запущено. Створіть гру кнопкою «＋ Нова гра» або виберіть наявну.")
         self.refresh_all()
 
-    # ---------- меню ----------
-    def _build_menu(self) -> None:
+    # ================================================================ побудова
+    def _build_toolbar(self):
+        tb = QToolBar("Панель інструментів")
+        tb.setObjectName("toolbar")
+        tb.setMovable(False)
+        self.addToolBar(Qt.TopToolBarArea, tb)
+
+        logo = QLabel("◆ HAVITON")
+        logo.setObjectName("logo")
+        tb.addWidget(logo)
+
+        self.project_combo = QComboBox()
+        self.project_combo.setMinimumWidth(220)
+        self.project_combo.setPlaceholderText("Виберіть гру…")
+        self.project_combo.activated.connect(self._project_chosen)
+        tb.addWidget(self.project_combo)
+        btn_new = QToolButton()
+        btn_new.setText("＋ Нова гра")
+        btn_new.clicked.connect(self._new_project)
+        tb.addWidget(btn_new)
+
+        tb.addWidget(self._spacer())
+        self.btn_play = QToolButton()
+        self.btn_play.setObjectName("play")
+        self.btn_play.setText("▶  Старт")
+        self.btn_play.setToolTip("Старт коридору етапів (F5)")
+        self.btn_play.clicked.connect(self._start)
+        self.btn_pause = QToolButton()
+        self.btn_pause.setText("⏸")
+        self.btn_pause.setToolTip("Пауза агента")
+        self.btn_pause.setEnabled(False)
+        self.btn_step = QToolButton()
+        self.btn_step.setText("⏭")
+        self.btn_step.setToolTip("Наступний крок")
+        self.btn_step.setEnabled(False)
+        for b in (self.btn_play, self.btn_pause, self.btn_step):
+            tb.addWidget(b)
+        tb.addWidget(self._spacer())
+
+        self.chip_godot = QLabel()
+        self.chip_ai = QLabel()
+        self.chip_budget = QLabel()
+        for c in (self.chip_godot, self.chip_ai, self.chip_budget):
+            c.setObjectName("chip")
+            c.setTextFormat(Qt.RichText)
+            tb.addWidget(c)
+
+    @staticmethod
+    def _spacer() -> QWidget:
+        w = QWidget()
+        w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        return w
+
+    def _build_center(self):
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.overview = OverviewView()
+        self.overview.card_passport.clicked.connect(self._open_passport)
+        self.overview.card_sources.clicked.connect(self._open_sources)
+        self.overview.card_connectors.clicked.connect(self._check_all)
+        self.scene_view = SceneView("Сцена", "Тут буде 3D-сцена гри з Godot: Haviton показуватиме, що будує агент.")
+        self.game_view = GameView()
+        self.tabs.addTab(self.overview, "◧  Огляд")
+        self.tabs.addTab(self.scene_view, "⬡  Сцена")
+        self.tabs.addTab(self.game_view, "▶  Гра")
+        self.setCentralWidget(self.tabs)
+
+    def _dock(self, title: str, name: str, widget: QWidget, area) -> QDockWidget:
+        d = QDockWidget(title.upper(), self)
+        d.setObjectName(name)
+        d.setWidget(widget)
+        d.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable | QDockWidget.DockWidgetFloatable)
+        self.addDockWidget(area, d)
+        return d
+
+    def _build_docks(self):
+        self.tree = QTreeWidget()
+        self.tree.setHeaderHidden(True)
+        self.tree.setIndentation(14)
+        self.tree.currentItemChanged.connect(self._tree_selected)
+        self.tree.itemDoubleClicked.connect(self._tree_activated)
+        self.dock_project = self._dock("Проєкт", "dock_project", self.tree, Qt.LeftDockWidgetArea)
+
+        self.inspector = Inspector()
+        self.dock_inspector = self._dock("Інспектор", "dock_inspector", self.inspector, Qt.RightDockWidgetArea)
+
+        self.console = QTabWidget()
+        self.console.setDocumentMode(True)
+        self.godot_log = QPlainTextEdit()
+        self.godot_log.setReadOnly(True)
+        self.godot_log.setPlaceholderText("Godot ще не на зв'язку. Живий зв'язок Haviton ⇄ Godot — наступний крок розробки.")
+        self.agent_log = QPlainTextEdit()
+        self.agent_log.setReadOnly(True)
+        self.agent_log.setPlaceholderText("Тут агент розповідатиме, що робить на кожному етапі.")
+        self.console.addTab(self.log_view, "Журнал")
+        self.console.addTab(self.godot_log, "Godot")
+        self.console.addTab(self.agent_log, "Агент")
+        self.dock_console = self._dock("Консоль", "dock_console", self.console, Qt.BottomDockWidgetArea)
+
+        self.resizeDocks([self.dock_project, self.dock_inspector], [280, 320], Qt.Horizontal)
+        self.resizeDocks([self.dock_console], [220], Qt.Vertical)
+
+    def _build_statusbar(self):
+        sb = self.statusBar()
+        self.project_label = QLabel("Гра не вибрана")
+        self.passport_label = QLabel()
+        self.sources_label = QLabel()
+        self.stage_label = QLabel()
+        sb.addWidget(self.project_label, 1)
+        sb.addPermanentWidget(self.sources_label)
+        sb.addPermanentWidget(self.passport_label)
+        sb.addPermanentWidget(self.stage_label)
+        sb.addPermanentWidget(QLabel(f"v{VERSION}"))
+
+    def _build_menu(self):
         bar = self.menuBar()
 
+        def act(menu, text, slot, shortcut=None):
+            a = QAction(text, self)
+            if shortcut:
+                a.setShortcut(QKeySequence(shortcut))
+            a.triggered.connect(slot)
+            menu.addAction(a)
+            return a
+
         game = bar.addMenu("Гра")
-        act_open = QAction("Створити / відкрити гру", self)
-        act_open.setShortcut(QKeySequence("Ctrl+O"))
-        act_open.triggered.connect(lambda: self.project_name.setFocus())
-        act_passport = QAction("Паспорт гри…", self)
-        act_passport.setShortcut(QKeySequence("Ctrl+P"))
-        act_passport.triggered.connect(self._open_passport)
-        act_sources = QAction("Джерела задуму…", self)
-        act_sources.setShortcut(QKeySequence("Ctrl+D"))
-        act_sources.triggered.connect(self._open_sources)
-        act_start = QAction("Старт коридору", self)
-        act_start.setShortcut(QKeySequence("F5"))
-        act_start.triggered.connect(self._start)
-        game.addAction(act_open)
-        game.addAction(act_sources)
-        game.addAction(act_passport)
+        act(game, "Нова гра…", self._new_project, "Ctrl+N")
         game.addSeparator()
-        game.addAction(act_start)
+        act(game, "Джерела задуму…", self._open_sources, "Ctrl+D")
+        act(game, "Паспорт гри…", self._open_passport, "Ctrl+P")
+        game.addSeparator()
+        act(game, "Старт коридору", self._start, "F5")
 
         station = bar.addMenu("Станція")
-        act_check = QAction("Перевірити роз'єми", self)
-        act_check.triggered.connect(self._check_all)
-        act_folder = QAction("Відкрити папку сховища", self)
-        act_folder.triggered.connect(self._open_storage_folder)
-        act_quit = QAction("Вихід", self)
-        act_quit.setShortcut(QKeySequence("Ctrl+Q"))
-        act_quit.triggered.connect(self.close)
-        station.addAction(act_check)
-        station.addAction(act_folder)
+        act(station, "Перевірити роз'єми", self._check_all)
+        act(station, "Відкрити папку сховища", self._open_storage_folder)
         station.addSeparator()
-        station.addAction(act_quit)
+        act(station, "Вихід", self.close, "Ctrl+Q")
+
+        view = bar.addMenu("Вигляд")
+        for d in (self.dock_project, self.dock_inspector, self.dock_console):
+            view.addAction(d.toggleViewAction())
+        view.addSeparator()
+        act(view, "Скинути розкладку панелей", self._reset_layout)
 
         help_menu = bar.addMenu("Довідка")
-        act_about = QAction("Про Haviton", self)
-        act_about.triggered.connect(lambda: QMessageBox.about(
+        act(help_menu, "Про Haviton", lambda: QMessageBox.about(
             self, APP_NAME,
             f"<b>Haviton {VERSION}</b><br>Відкрита станція для створення 3D-ігор за допомогою ШІ.<br>Автор: haviton"))
-        help_menu.addAction(act_about)
 
-    # ---------- панелі ----------
-    def _build_connectors_panel(self) -> QWidget:
-        box = QGroupBox("Роз'єми")
-        lay = QVBoxLayout(box)
-        self.connector_list = QListWidget()
-        self.connector_list.itemDoubleClicked.connect(self._edit_connector)
-        lay.addWidget(self.connector_list)
-        btn_edit = QPushButton("Налаштувати")
-        btn_edit.clicked.connect(lambda: self._edit_connector(self.connector_list.currentItem()))
-        btn_check = QPushButton("Перевірити всі")
-        btn_check.clicked.connect(self._check_all)
-        lay.addWidget(btn_edit)
-        lay.addWidget(btn_check)
-        return box
+    # ================================================================ розкладка панелей
+    def _restore_layout(self):
+        self._default_state = self.saveState()
+        s = QSettings("haviton", "Haviton")
+        if s.value("geometry"):
+            self.restoreGeometry(s.value("geometry"))
+        if s.value("state"):
+            self.restoreState(s.value("state"))
 
-    def _build_center_panel(self) -> QWidget:
-        box = QGroupBox("Оркестратор · коридор етапів")
-        lay = QVBoxLayout(box)
+    def _reset_layout(self):
+        for d in (self.dock_project, self.dock_inspector, self.dock_console):
+            d.setFloating(False)
+            d.show()
+        self.restoreState(self._default_state)
 
-        row = QHBoxLayout()
-        self.project_name = QLineEdit()
-        self.project_name.setPlaceholderText("Назва гри")
-        btn_open = QPushButton("Створити / відкрити гру")
-        btn_open.clicked.connect(self._open_project)
-        row.addWidget(self.project_name)
-        row.addWidget(btn_open)
-        lay.addLayout(row)
+    def closeEvent(self, event):
+        s = QSettings("haviton", "Haviton")
+        s.setValue("geometry", self.saveGeometry())
+        s.setValue("state", self.saveState())
+        super().closeEvent(event)
 
-        self.project_label = QLabel("Гра не вибрана")
-        lay.addWidget(self.project_label)
-
-        srow = QHBoxLayout()
-        self.sources_label = QLabel()
-        self.btn_sources = QPushButton("📚  Джерела задуму")
-        self.btn_sources.clicked.connect(self._open_sources)
-        srow.addWidget(self.sources_label, 1)
-        srow.addWidget(self.btn_sources)
-        lay.addLayout(srow)
-
-        prow = QHBoxLayout()
-        self.passport_label = QLabel()
-        self.btn_passport = QPushButton("📋  Паспорт гри")
-        self.btn_passport.clicked.connect(self._open_passport)
-        prow.addWidget(self.passport_label, 1)
-        prow.addWidget(self.btn_passport)
-        lay.addLayout(prow)
-
-        self.stage_list = QListWidget()
-        lay.addWidget(self.stage_list, 2)
-
-        self.btn_start = QPushButton("▶  Старт коридору")
-        self.btn_start.setObjectName("primary")
-        self.btn_start.clicked.connect(self._start)
-        lay.addWidget(self.btn_start)
-
-        lay.addWidget(QLabel("Журнал"))
-        lay.addWidget(self.log_view, 3)
-        return box
-
-    def _build_workspace_panel(self) -> QWidget:
-        box = QGroupBox("Робочий простір")
-        lay = QVBoxLayout(box)
-        self.storage_label = QLabel()
-        self.storage_label.setWordWrap(True)
-        lay.addWidget(self.storage_label)
-        lay.addWidget(QLabel("Ігри у сховищі:"))
-        self.projects_list = QListWidget()
-        self.projects_list.itemDoubleClicked.connect(
-            lambda it: (self.project_name.setText(it.text()), self._open_project()))
-        lay.addWidget(self.projects_list)
-        btn_folder = QPushButton("Відкрити папку сховища")
-        btn_folder.clicked.connect(self._open_storage_folder)
-        lay.addWidget(btn_folder)
-        return box
-
-    # ---------- оновлення ----------
+    # ================================================================ оновлення
     def refresh_all(self) -> None:
-        self.connector_list.clear()
-        for c in self.orc.connectors:
+        orc = self.orc
+        has_project = orc.project is not None
+
+        # панель інструментів
+        folder = orc.connector("storage").value("folder")
+        self.project_combo.blockSignals(True)
+        self.project_combo.clear()
+        self.project_combo.addItems(GameProject.list_projects(folder))
+        if has_project:
+            self.project_combo.setCurrentIndex(self.project_combo.findText(orc.project.root.name))
+        self.project_combo.blockSignals(False)
+
+        godot = orc.connector("godot").check()
+        ai = orc.connector("ai_model")
+        ai_check = ai.check()
+        self.chip_godot.setText(f"{_dot(DOT[godot.status])} Godot")
+        self.chip_godot.setToolTip(godot.message)
+        self.chip_ai.setText(f"{_dot(DOT[ai_check.status])} {ai.value('model')}")
+        self.chip_ai.setToolTip(ai_check.message)
+        self.chip_budget.setText(f"$ 0 / {ai.value('budget_usd')}")
+        self.chip_budget.setToolTip("Витрачено / бюджет на одну гру")
+        self.btn_play.setEnabled(has_project)
+
+        self._fill_tree()
+
+        # огляд
+        ov = self.overview
+        if has_project:
+            ov.title.setText(orc.project.name)
+            ov.subtitle.setText(str(orc.project.root))
+        else:
+            ov.title.setText("Відкрийте або створіть гру")
+            ov.subtitle.setText("Кнопка «＋ Нова гра» на панелі вгорі або вибір наявної гри зі списку")
+        ov.stepper.set_stages(orc.corridor.stages)
+        p = orc.passport
+        if p:
+            q_done, q_total = p.quick_progress()
+            a_done, a_total = p.filled_total()
+            ov.card_passport.value.setText(f"{q_done}/{q_total}")
+            ov.card_passport.detail.setText(
+                f"обов'язкових полів · усього {a_done}/{a_total}\n" + ("✓ затверджено" if p.approved else "не затверджено"))
+        else:
+            ov.card_passport.value.setText("—")
+            ov.card_passport.detail.setText("спершу виберіть гру")
+        if orc.sources:
+            ov.card_sources.value.setText(f"{len(orc.sources.ready())}/{len(orc.sources.sources)}")
+            ov.card_sources.detail.setText("прочитано · файли, посилання, нотатки")
+        else:
+            ov.card_sources.value.setText("—")
+            ov.card_sources.detail.setText("спершу виберіть гру")
+        ready = sum(1 for c in orc.connectors if c.check().status == Status.READY)
+        ov.card_connectors.value.setText(f"{ready}/{len(orc.connectors)}")
+        ov.card_connectors.detail.setText("готові до роботи")
+        ov.card_passport.button.setEnabled(has_project)
+        ov.card_sources.button.setEnabled(has_project)
+
+        # рядок стану
+        self.project_label.setText(f"Гра: {orc.project.name}" if has_project else "Гра не вибрана")
+        self.passport_label.setText(orc.passport_summary())
+        self.sources_label.setText(orc.sources_summary())
+        done, total = orc.corridor.progress()
+        stage = orc.corridor.current()
+        self.stage_label.setText(f"Етап: {stage.title if stage else 'усі пройдено'} · {done}/{total}")
+
+    def _fill_tree(self):
+        current = self.tree.currentItem().data(0, Qt.UserRole) if self.tree.currentItem() else None
+        self.tree.blockSignals(True)
+        self.tree.clear()
+        orc = self.orc
+
+        def node(parent, text, data, bold=False):
+            it = QTreeWidgetItem([text])
+            it.setData(0, Qt.UserRole, data)
+            if bold:
+                f = it.font(0)
+                f.setBold(True)
+                it.setFont(0, f)
+            if parent:
+                parent.addChild(it)
+            else:
+                self.tree.addTopLevelItem(it)
+            return it
+
+        if orc.project:
+            p = orc.passport
+            node(None, f"📋  Паспорт гри  {'✓' if p and p.approved else '…'}", ("passport",), True)
+            src = node(None, f"📚  Джерела задуму  ({len(orc.sources.sources)})", ("sources",), True)
+            for s in orc.sources.sources:
+                node(src, f"{SOURCE_ICON[s.kind]}  {s.title}", ("source", s.id))
+            cor = node(None, "🧭  Коридор етапів", ("corridor",), True)
+            for i, st in enumerate(orc.corridor.stages):
+                node(cor, f"{STAGE_MARK[st.state]}  {i + 1}. {st.title}", ("stage", i))
+        con = node(None, "🔌  Роз'єми", ("connectors",), True)
+        for c in orc.connectors:
+            mark = {Status.READY: "🟢", Status.NOT_CONFIGURED: "⚪", Status.ERROR: "🔴"}[c.check().status]
+            node(con, f"{mark}  {c.name}", ("connector", c.id))
+        self.tree.expandAll()
+
+        if current:
+            for it in self._iter_items():
+                if it.data(0, Qt.UserRole) == current:
+                    self.tree.setCurrentItem(it)
+                    break
+        self.tree.blockSignals(False)
+        self._tree_selected(self.tree.currentItem())
+
+    def _iter_items(self):
+        stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while stack:
+            it = stack.pop(0)
+            yield it
+            stack.extend(it.child(i) for i in range(it.childCount()))
+
+    def select_in_tree(self, data) -> None:
+        for it in self._iter_items():
+            if it.data(0, Qt.UserRole) == data:
+                self.tree.setCurrentItem(it)
+                return
+
+    # ================================================================ інспектор
+    def _tree_selected(self, item, *_):
+        orc = self.orc
+        if item is None:
+            self.inspector.show_empty()
+            return
+        data = item.data(0, Qt.UserRole)
+        kind = data[0]
+        if kind == "passport" and orc.passport:
+            p = orc.passport
+            q_done, q_total = p.quick_progress()
+            a_done, a_total = p.filled_total()
+            self.inspector.show_item(
+                "📋 Паспорт гри", "Усе, що агент знатиме про гру.",
+                [("Обов'язкові", f"{q_done} з {q_total}"), ("Усього полів", f"{a_done} з {a_total}"),
+                 ("Режим", "швидкий" if p.mode == "quick" else "детальний"),
+                 ("Стан", "затверджено" if p.approved else "не затверджено"),
+                 ("Бракує", ", ".join(p.missing_quick()) or "—")],
+                [("Відкрити паспорт", self._open_passport, True)])
+        elif kind == "source" and orc.sources:
+            s = orc.sources.get(data[1])
+            rows = [("Тип", KIND_LABEL[s.kind]), ("Стан", s.describe())]
+            if s.location:
+                rows.append(("Адреса", s.location))
+            self.inspector.show_item(f"{SOURCE_ICON[s.kind]} {s.title}", "Джерело задуму", rows,
+                                     [("Відкрити джерела", self._open_sources, True)])
+        elif kind == "sources" and orc.sources:
+            self.inspector.show_item("📚 Джерела задуму", "Книги, документи, посилання й нотатки.",
+                                     [("Усього", str(len(orc.sources.sources))),
+                                      ("Прочитано", str(len(orc.sources.ready())))],
+                                     [("Додати або переглянути", self._open_sources, True)])
+        elif kind == "stage":
+            st = orc.corridor.stages[data[1]]
+            needs = ", ".join(orc.connector(c).name for c in st.needs)
+            self.inspector.show_item(f"{data[1] + 1}. {st.title}", st.goal,
+                                     [("Стан", st.state.value), ("Перевірка", st.check), ("Потрібні роз'єми", needs)])
+        elif kind == "corridor":
+            done, total = orc.corridor.progress()
+            self.inspector.show_item("🧭 Коридор етапів", "Шлях агента від задуму до інсталятора.",
+                                     [("Пройдено", f"{done} з {total}")],
+                                     [("▶  Старт коридору", self._start, True)])
+        elif kind == "connector":
+            c = orc.connector(data[1])
             r = c.check()
-            item = QListWidgetItem(f"{STATUS_MARK[r.status]}  {c.name}\n      {c.kind.value} · {r.message}")
-            item.setData(Qt.UserRole, c.id)
-            self.connector_list.addItem(item)
+            rows = [("Вид", c.kind.value), ("Стан", f"{r.status.value} — {r.message}"),
+                    ("Уміє", ", ".join(c.capabilities))]
+            for st in c.settings:
+                v = c.value(st.key)
+                rows.append((st.label, "••••••" if st.secret and v else (v or "—")))
+            self.inspector.show_item(f"🔌 {c.name}", c.description, rows,
+                                     [("Налаштувати", lambda: self._edit_connector_id(c.id), True)])
+        elif kind == "connectors":
+            self.inspector.show_item("🔌 Роз'єми", "Інструменти, підключені до станції.",
+                                     [(c.name, c.check().status.value) for c in orc.connectors],
+                                     [("Перевірити всі", self._check_all, True)])
+        else:
+            self.inspector.show_empty()
 
-        self.stage_list.clear()
-        for i, s in enumerate(self.orc.corridor.stages, 1):
-            self.stage_list.addItem(f"{STAGE_MARK[s.state]}  {i}. {s.title} — {s.goal}\n      перевірка: {s.check}")
+    def _tree_activated(self, item, _col):
+        data = item.data(0, Qt.UserRole)
+        if data[0] == "passport":
+            self._open_passport()
+        elif data[0] in ("sources", "source"):
+            self._open_sources()
+        elif data[0] == "connector":
+            self._edit_connector_id(data[1])
 
-        folder = self.orc.connector("storage").value("folder")
-        self.storage_label.setText(f"Сховище: {folder}")
-        self.projects_list.clear()
-        self.projects_list.addItems(GameProject.list_projects(folder))
-
-        self.passport_label.setText(self.orc.passport_summary())
-        self.btn_passport.setEnabled(self.orc.project is not None)
-        self.sources_label.setText(self.orc.sources_summary())
-        self.btn_sources.setEnabled(self.orc.project is not None)
-
-        done, total = self.orc.corridor.progress()
-        self.statusBar().showMessage(f"Haviton {VERSION} · етапів пройдено: {done} з {total}")
-
+    # ================================================================ дії
     def _append_log(self, text: str) -> None:
         self.log_view.appendPlainText(text)
 
-    # ---------- дії ----------
-    def _edit_connector(self, item) -> None:
-        if item is None:
-            return
-        connector = self.orc.connector(item.data(Qt.UserRole))
-        if ConnectorDialog(connector, self).exec():
-            self.orc.save_settings()
-            r = connector.check()
-            self._append_log(f"Роз'єм «{connector.name}» збережено: {r.message}")
-            self.refresh_all()
+    def _new_project(self):
+        name, ok = QInputDialog.getText(self, "Нова гра", "Назва гри:")
+        if ok and name.strip():
+            self._open_project(name.strip())
 
-    def _check_all(self) -> None:
-        self.orc.check_all()
-        self.refresh_all()
+    def _project_chosen(self, index: int):
+        if index >= 0:
+            self._open_project(self.project_combo.itemText(index))
 
-    def _open_project(self) -> None:
-        name = self.project_name.text().strip()
-        if not name:
-            QMessageBox.information(self, APP_NAME, "Введіть назву гри.")
-            return
+    def _open_project(self, name: str):
         try:
-            project = self.orc.open_project(name)
+            self.orc.open_project(name)
         except OSError as exc:
             QMessageBox.warning(self, APP_NAME, f"Не вдалося створити папку гри:\n{exc}")
             return
-        self.project_label.setText(f"Гра: {project.name}  ·  {project.root}")
         self.refresh_all()
-        if not self.orc.passport.approved:
+        if not self.orc.passport.approved and not self.orc.passport.values.get("idea"):
             self._open_passport()
 
-    def _open_passport(self) -> None:
+    def _edit_connector_id(self, cid: str):
+        connector = self.orc.connector(cid)
+        if ConnectorDialog(connector, self).exec():
+            self.orc.save_settings()
+            self._append_log(f"Роз'єм «{connector.name}» збережено: {connector.check().message}")
+            self.refresh_all()
+
+    def _check_all(self):
+        self.orc.check_all()
+        self.console.setCurrentWidget(self.log_view)
+        self.refresh_all()
+
+    def _open_passport(self):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
             return
-        dlg = PassportDialog(self.orc.passport, self.orc.auto_values(), self.orc.save_passport, self,
-                             source_titles=self.orc.sources.titles())
-        dlg.exec()
+        PassportDialog(self.orc.passport, self.orc.auto_values(), self.orc.save_passport, self,
+                       source_titles=self.orc.sources.titles()).exec()
         self.refresh_all()
 
-    def _open_sources(self) -> None:
+    def _open_sources(self):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
             return
         SourcesDialog(self.orc.sources, log=self._append_log, parent=self).exec()
         self.refresh_all()
 
-    def _start(self) -> None:
+    def _start(self):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
             return
         self.orc.start()
+        self.console.setCurrentWidget(self.log_view)
         self.refresh_all()
 
-    def _open_storage_folder(self) -> None:
+    def _open_storage_folder(self):
         folder = self.orc.connector("storage").value("folder")
         os.makedirs(folder, exist_ok=True)
         if sys.platform.startswith("win"):
