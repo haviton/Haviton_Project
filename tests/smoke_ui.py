@@ -103,4 +103,15 @@ shot(ConnectorDialog(win.orc.connector("ai_model"), win), "5_rozyem_shi.png")
 shot(win, "1_holovne_vikno.png")
 md = open(os.path.join(win.orc.project.root, "design", "passport.md"), encoding="utf-8").read()
 assert "Джерела задуму" in md
+# --- усі розділи паспорта (новий, порожній паспорт: сірим видно приклади) ---
+from haviton.core.passport import Passport  # noqa: E402
+
+view = PassportDialog(Passport(), win.orc.auto_values(), lambda _p: None, win,
+                      source_titles=win.orc.sources.titles())
+view.rb_detail.setChecked(True)
+for i in range(view.section_list.count()):
+    view.section_list.setCurrentRow(i)
+    shot(view, f"pasport_{i + 1:02d}.png")
+view.reject()
+
 print("UI OK:", win.passport_label.text(), "|", win.sources_label.text())
