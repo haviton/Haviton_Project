@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit,
-    QPushButton, QRadioButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+    QPushButton, QRadioButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from ..core.passport import (
@@ -98,11 +98,14 @@ class PassportDialog(QDialog):
     def _build_section_page(self, section) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
+        lay.setAlignment(Qt.AlignTop)
         title = QLabel(f"<b>{section.title}</b>")
         lay.addWidget(title)
         if section.intro:
             intro = QLabel(section.intro)
             intro.setWordWrap(True)
+            # Текст з переносом рядків інакше «роздувається» по висоті й лишає порожнечу під собою.
+            intro.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
             lay.addWidget(intro)
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
