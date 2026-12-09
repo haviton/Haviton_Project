@@ -102,10 +102,10 @@ class PassportDialog(QDialog):
         title = QLabel(f"<b>{section.title}</b>")
         lay.addWidget(title)
         if section.intro:
+            # Без переносу рядків: короткий текст із переносом резервує висоту під кілька рядків
+            # і лишає під собою порожнечу.
             intro = QLabel(section.intro)
-            intro.setWordWrap(True)
-            # Текст з переносом рядків інакше «роздувається» по висоті й лишає порожнечу під собою.
-            intro.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+            intro.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             lay.addWidget(intro)
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
