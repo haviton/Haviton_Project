@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
@@ -19,6 +20,7 @@ from ..core.corridor import StageState
 from ..core.orchestrator import Orchestrator
 from ..core.workspace import GameProject
 from .connector_dialog import ConnectorDialog
+from .passport_dialog import PassportDialog
 
 STATUS_MARK = {
     Status.READY: "🟢",
@@ -51,9 +53,49 @@ class MainWindow(QMainWindow):
         splitter.setSizes([300, 640, 340])
         self.setCentralWidget(splitter)
         self.statusBar().showMessage(f"Haviton {VERSION}")
+        self._build_menu()
 
         self._append_log("Станцію запущено. Налаштуйте роз'єми ліворуч (подвійний клік).")
         self.refresh_all()
+
+    # ---------- меню ----------
+    def _build_menu(self) -> None:
+        bar = self.menuBar()
+
+        game = bar.addMenu("Гра")
+        act_open = QAction("Створити / відкрити гру", self)
+        act_open.setShortcut(QKeySequence("Ctrl+O"))
+        act_open.triggered.connect(lambda: self.project_name.setFocus())
+        act_passport = QAction("Паспорт гри…", self)
+        act_passport.setShortcut(QKeySequence("Ctrl+P"))
+        act_passport.triggered.connect(self._open_passport)
+        act_start = QAction("Старт коридору", self)
+        act_start.setShortcut(QKeySequence("F5"))
+        act_start.triggered.connect(self._start)
+        game.addAction(act_open)
+        game.addAction(act_passport)
+        game.addSeparator()
+        game.addAction(act_start)
+
+        station = bar.addMenu("Станція")
+        act_check = QAction("Перевірити роз'єми", self)
+        act_check.triggered.connect(self._check_all)
+        act_folder = QAction("Відкрити папку сховища", self)
+        act_folder.triggered.connect(self._open_storage_folder)
+        act_quit = QAction("Вихід", self)
+        act_quit.setShortcut(QKeySequence("Ctrl+Q"))
+        act_quit.triggered.connect(self.close)
+        station.addAction(act_check)
+        station.addAction(act_folder)
+        station.addSeparator()
+        station.addAction(act_quit)
+
+        help_menu = bar.addMenu("Довідка")
+        act_about = QAction("Про Haviton", self)
+        act_about.triggered.connect(lambda: QMessageBox.about(
+            self, APP_NAME,
+            f"<b>Haviton {VERSION}</b><br>Відкрита станція для створення 3D-ігор за допомогою ШІ.<br>Автор: haviton"))
+        help_menu.addAction(act_about)
 
     # ---------- панелі ----------
     def _build_connectors_panel(self) -> QWidget:
@@ -85,6 +127,14 @@ class MainWindow(QMainWindow):
 
         self.project_label = QLabel("Гра не вибрана")
         lay.addWidget(self.project_label)
+
+        prow = QHBoxLayout()
+        self.passport_label = QLabel()
+        self.btn_passport = QPushButton("📋  Паспорт гри")
+        self.btn_passport.clicked.connect(self._open_passport)
+        prow.addWidget(self.passport_label, 1)
+        prow.addWidget(self.btn_passport)
+        lay.addLayout(prow)
 
         self.stage_list = QListWidget()
         lay.addWidget(self.stage_list, 2)
@@ -132,6 +182,9 @@ class MainWindow(QMainWindow):
         self.projects_list.clear()
         self.projects_list.addItems(GameProject.list_projects(folder))
 
+        self.passport_label.setText(self.orc.passport_summary())
+        self.btn_passport.setEnabled(self.orc.project is not None)
+
         done, total = self.orc.corridor.progress()
         self.statusBar().showMessage(f"Haviton {VERSION} · етапів пройдено: {done} з {total}")
 
@@ -164,6 +217,16 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, f"Не вдалося створити папку гри:\n{exc}")
             return
         self.project_label.setText(f"Гра: {project.name}  ·  {project.root}")
+        self.refresh_all()
+        if not self.orc.passport.approved:
+            self._open_passport()
+
+    def _open_passport(self) -> None:
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
+            return
+        dlg = PassportDialog(self.orc.passport, self.orc.auto_values(), self.orc.save_passport, self)
+        dlg.exec()
         self.refresh_all()
 
     def _start(self) -> None:

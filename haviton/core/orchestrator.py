@@ -12,8 +12,10 @@ from typing import Callable
 from ..connectors import default_connectors
 from . import config
 from .connector import Connector, Status
-from .corridor import Corridor
+from .corridor import Corridor, StageState
+from .passport import Passport
 from .workspace import GameProject
+from .. import VERSION
 
 
 class Orchestrator:
@@ -21,6 +23,7 @@ class Orchestrator:
         self.connectors: list[Connector] = default_connectors()
         self.corridor = Corridor()
         self.project: GameProject | None = None
+        self.passport: Passport | None = None
         self._log_cb = log or (lambda _t: None)
         self.load_settings()
 
@@ -64,17 +67,67 @@ class Orchestrator:
     def open_project(self, name: str) -> GameProject:
         folder = self.connector("storage").value("folder")
         self.project = GameProject.create(folder, name)
+        self.passport = Passport.load(self.project.root)
+        if not self.passport.values.get("title"):
+            self.passport.values["title"] = name
+        self.corridor = Corridor()
+        self.sync_corridor()
         self.log(f"Відкрито проєкт гри «{name}» у {self.project.root}")
         return self.project
+
+    def sync_corridor(self) -> None:
+        """Етап «Задум» пройдено, коли паспорт гри затверджено."""
+        idea = self.corridor.stages[0]
+        approved = bool(self.passport and self.passport.approved)
+        idea.state = StageState.DONE if approved else StageState.WAITING
+
+    # --- паспорт гри ------------------------------------------------------
+    def auto_values(self) -> dict[str, str]:
+        ai = self.connector("ai_model")
+        return {
+            "engine": "Godot 4",
+            "platform": "Windows 64-bit",
+            "ai_model": f"{ai.value('provider')} · {ai.value('model')}",
+            "budget": ai.value("budget_usd"),
+            "storage": str(self.project.root) if self.project else self.connector("storage").value("folder"),
+            "game_version": f"01{VERSION[2:]}",
+        }
+
+    def save_passport(self, passport: Passport) -> None:
+        if not self.project:
+            return
+        passport.values.update(self.auto_values())
+        self.passport = passport
+        passport.save(self.project.root)
+        self.sync_corridor()
+        q_done, q_total = passport.quick_progress()
+        state = "затверджено" if passport.approved else "чернетка"
+        self.log(f"Паспорт гри збережено: обов'язкові {q_done}/{q_total}, {state}.")
+
+    def passport_summary(self) -> str:
+        if not self.passport:
+            return "Паспорт: гра не вибрана"
+        q_done, q_total = self.passport.quick_progress()
+        a_done, a_total = self.passport.filled_total()
+        state = "✓ затверджено" if self.passport.approved else "не затверджено"
+        return f"Паспорт: обов'язкові {q_done}/{q_total} · усього {a_done}/{a_total} · {state}"
 
     def start(self) -> bool:
         stage = self.corridor.current()
         if stage is None:
             self.log("Усі етапи пройдено.")
             return False
+        if self.passport is None or not self.passport.quick_complete():
+            need = ", ".join(self.passport.missing_quick()) if self.passport else "паспорт"
+            self.log(f"Заповніть обов'язкові поля паспорта гри: {need}")
+            return False
         missing = self.missing_for_current_stage()
         if missing:
             self.log(f"Етап «{stage.title}» не може стартувати. Бракує: {', '.join(missing)}")
             return False
+        if stage.id == "idea" and not self.passport.approved:
+            self.log("Етап «Задум»: агент доповнить паспорт, після чого його треба затвердити. "
+                     "Виконання агентом з'явиться в наступній версії.")
+            return True
         self.log(f"Етап «{stage.title}» готовий до старту. Виконання агентом з'явиться в наступній версії.")
         return True

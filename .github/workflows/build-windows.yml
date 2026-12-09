@@ -26,6 +26,9 @@ jobs:
       - name: Перевірити код
         run: python -m compileall -q haviton run_haviton.py
 
+      - name: Перевірити вікна (без екрана)
+        run: python tests/smoke_ui.py
+
       - name: Зібрати Haviton.exe (PyInstaller)
         run: pyinstaller --noconfirm --windowed --name Haviton run_haviton.py
 
