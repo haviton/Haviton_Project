@@ -31,12 +31,17 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: python tests/smoke_ui.py
 
-      - name: Зберегти знімки вікон
+      - name: Зберегти знімки вікон у гілку screenshots
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: screenshots
-          path: screenshots/
+        shell: pwsh
+        run: |
+          if (-not (Test-Path screenshots)) { exit 0 }
+          $dir = Join-Path $env:RUNNER_TEMP "shots"
+          git init -q -b screenshots $dir
+          Copy-Item screenshots\* $dir
+          git -C $dir add -A
+          git -C $dir -c user.name="haviton-bot" -c user.email="haviton@users.noreply.github.com" commit -q -m "Знімки вікон, збірка ${{ github.run_number }}"
+          git -C $dir push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" screenshots
 
       - name: Зібрати Haviton.exe (PyInstaller)
         run: pyinstaller --noconfirm --windowed --name Haviton run_haviton.py

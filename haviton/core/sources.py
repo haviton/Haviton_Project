@@ -16,7 +16,7 @@ import zipfile
 from dataclasses import asdict, dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse, urlunparse
 from urllib.request import Request, urlopen
 
 FILE = "file"
@@ -146,8 +146,22 @@ def read_file(path: Path) -> tuple[str, int]:
     return _read_txt(path), 0
 
 
+def normalize_url(url: str) -> str:
+    """Адреса з українськими літерами (як у Вікіпедії) → безпечна для запиту."""
+    u = urlparse(url.strip())
+    host = u.hostname.encode("idna").decode("ascii") if u.hostname else ""
+    netloc = host + (f":{u.port}" if u.port else "")
+    return urlunparse((
+        u.scheme, netloc,
+        quote(u.path, safe="/%:@!$&'()*+,;=-._~"),
+        quote(u.params, safe="%=;"),
+        quote(u.query, safe="%=&+/?:@"),
+        quote(u.fragment, safe="%"),
+    ))
+
+
 def read_url(url: str, timeout: int = 30) -> tuple[str, str]:
-    req = Request(url, headers={"User-Agent": "Mozilla/5.0 (Haviton station)"})
+    req = Request(normalize_url(url), headers={"User-Agent": "Mozilla/5.0 (Haviton station)"})
     with urlopen(req, timeout=timeout) as resp:  # noqa: S310 — посилання дає сам користувач
         raw = resp.read(20_000_000)
         charset = resp.headers.get_content_charset() or "utf-8"
