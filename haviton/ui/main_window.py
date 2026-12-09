@@ -21,12 +21,13 @@ from PySide6.QtWidgets import (
 from .. import APP_NAME, VERSION
 from ..core.connector import Status
 from ..core.issues import ERROR, WARNING
-from ..core.corridor import StageState
+from ..core.corridor import DONE, RUNNING, STUCK, WAITING, StageState
 from ..core.orchestrator import Orchestrator
 from ..core.sources import KIND_LABEL
 from ..core.workspace import GameProject
 from . import theme
 from ..bridge.link import GodotLink
+from .agent_runner import AgentRunner
 from .catalog_dialog import CatalogDialog
 from .chat_panel import ChatPanel
 from .library_dialog import LibraryDialog
@@ -120,6 +121,8 @@ class MainWindow(QMainWindow):
         self.log_view.setReadOnly(True)
         self.orc = Orchestrator(log=self._append_log)
         self.godot = GodotLink(self.orc, self)
+        self.orc.godot_link = self.godot
+        self.agent = AgentRunner(self.orc, self)
 
         self._build_toolbar()
         self._build_center()
@@ -166,16 +169,16 @@ class MainWindow(QMainWindow):
         self.btn_play = QToolButton()
         self.btn_play.setObjectName("play")
         self.btn_play.setText("▶  Старт")
-        self.btn_play.setToolTip("Старт коридору етапів (F5)")
+        self.btn_play.setToolTip("Агент працює, доки не знадобиться ваше рішення (F5)")
         self.btn_play.clicked.connect(self._start)
         self.btn_pause = QToolButton()
         self.btn_pause.setText("❚❚")
-        self.btn_pause.setToolTip("Пауза агента")
-        self.btn_pause.setEnabled(False)
+        self.btn_pause.setToolTip("Пауза після поточного кроку")
+        self.btn_pause.clicked.connect(self.agent.pause)
         self.btn_step = QToolButton()
         self.btn_step.setText("▸❚")
-        self.btn_step.setToolTip("Наступний крок")
-        self.btn_step.setEnabled(False)
+        self.btn_step.setToolTip("Виконати один етап (F6)")
+        self.btn_step.clicked.connect(self.agent.step_once)
         for b in (self.btn_play, self.btn_pause, self.btn_step):
             tb.addWidget(b)
         tb.addWidget(self._spacer())
@@ -206,6 +209,12 @@ class MainWindow(QMainWindow):
         self.overview.card_passport.clicked.connect(self._open_passport)
         self.overview.card_sources.clicked.connect(self._open_sources)
         self.overview.card_connectors.clicked.connect(self.open_catalog)
+        d = self.overview.decision
+        d.open_passport.connect(self._open_passport)
+        d.approve_passport.connect(self.approve_passport_and_continue)
+        d.accept_version.connect(self.accept_version)
+        d.send_back.connect(self.send_back)
+        d.unstick.connect(self.unstick)
         self.overview.card_connectors.button.setText("Каталог роз'ємів")
         self.scene_tab = SceneTab(self.godot, self.orc)
         self.scene_view = self.scene_tab.view
@@ -251,7 +260,9 @@ class MainWindow(QMainWindow):
         self.godot_log.setPlaceholderText("Godot ще не на зв'язку. Живий зв'язок Haviton ⇄ Godot — наступний крок розробки.")
         self.agent_log = QPlainTextEdit()
         self.agent_log.setReadOnly(True)
-        self.agent_log.setPlaceholderText("Тут агент розповідатиме, що робить на кожному етапі.")
+        self.agent_log.setPlaceholderText("Тут агент розповідатиме, що робить на кожному етапі й колі.")
+        self.agent.event.connect(self.agent_log.appendPlainText)
+        self.agent.changed.connect(self.refresh_all)
         self.console.addTab(self.log_view, "Журнал")
         self.issues_view = IssuesView()
         self.issues_view.open_location.connect(self.open_code_location)
@@ -304,7 +315,9 @@ class MainWindow(QMainWindow):
         act(game, "Бібліотека ресурсів…", lambda: self.open_library("polyhaven"), "Ctrl+L")
         game.addSeparator()
         act(game, "Зберегти версію гри", self.save_version, "Ctrl+Shift+S")
-        act(game, "Старт коридору", self._start, "F5")
+        act(game, "Старт агента", self._start, "F5")
+        act(game, "Один крок агента", self.agent.step_once, "F6")
+        act(game, "Пауза агента", self.agent.pause)
 
         station = bar.addMenu("Станція")
         act(station, "Каталог роз'ємів…", self.open_catalog, "Ctrl+K")
@@ -383,7 +396,12 @@ class MainWindow(QMainWindow):
         tokens = self.chat.history.tokens_in + self.chat.history.tokens_out
         self.chip_budget.setText(f"{tokens:,} ток. · ліміт ${ai.value('budget_usd')}".replace(",", " "))
         self.chip_budget.setToolTip("Використано токенів у цій грі · бюджет на одну гру")
-        self.btn_play.setEnabled(has_project)
+        run = orc.corridor
+        busy = self.agent.busy or run.status == RUNNING
+        self.btn_play.setEnabled(has_project and not busy and run.status not in (WAITING, DONE))
+        self.btn_play.setText("▶  Продовжити" if run.status in ("пауза", STUCK) else "▶  Старт")
+        self.btn_pause.setEnabled(busy)
+        self.btn_step.setEnabled(has_project and not busy and run.status not in (WAITING, DONE))
 
         self._fill_tree()
         self.scene_tab.refresh_models()
@@ -415,7 +433,8 @@ class MainWindow(QMainWindow):
         else:
             ov.title.setText("Відкрийте або створіть гру")
             ov.subtitle.setText("Кнопка «＋ Нова гра» на панелі вгорі або вибір наявної гри зі списку")
-        ov.stepper.set_stages(orc.corridor.stages)
+        ov.stepper.set_run(orc.corridor if has_project else None)
+        self._fill_agent_panel(has_project)
         p = orc.passport
         if p:
             q_done, q_total = p.quick_progress()
@@ -444,9 +463,9 @@ class MainWindow(QMainWindow):
         self.project_label.setText(f"Гра: {orc.project.name}" if has_project else "Гра не вибрана")
         self.passport_label.setText(orc.passport_summary())
         self.sources_label.setText(orc.sources_summary())
-        done, total = orc.corridor.progress()
         stage = orc.corridor.current()
-        self.stage_label.setText(f"Етап: {stage.title if stage else 'усі пройдено'} · {done}/{total}")
+        self.stage_label.setText(f"{orc.corridor.label()} · {stage.title if stage else '—'} · агент: {orc.corridor.status}"
+                                 if has_project else "Гра не вибрана")
 
     def _fill_tree(self):
         current = self.tree.currentItem().data(0, Qt.UserRole) if self.tree.currentItem() else None
@@ -476,7 +495,7 @@ class MainWindow(QMainWindow):
             sc = node(None, f"🎬  Сцена  ({len(self.godot.scene.items)})", ("scene",), True)
             for it in self.godot.scene.items:
                 node(sc, f"🧊  {it['id']}", ("scene_item", it["id"]))
-            cor = node(None, "🧭  Коридор етапів", ("corridor",), True)
+            cor = node(None, f"🔄  Коридор · {orc.corridor.label()}", ("corridor",), True)
             for i, st in enumerate(orc.corridor.stages):
                 node(cor, f"{STAGE_MARK[st.state]}  {i + 1}. {st.title}", ("stage", i))
         con = node(None, f"🔌  Роз'єми  ({len(orc.active_connectors())})", ("connectors",), True)
@@ -554,10 +573,14 @@ class MainWindow(QMainWindow):
             self.inspector.show_item("🎬 Сцена" if kind == "scene" else f"🧊 {data[1]}", "Живе вікно Godot у вкладці «Сцена».",
                                      rows, [("Відкрити вкладку «Сцена»", lambda: self.tabs.setCurrentWidget(self.scene_tab), True)])
         elif kind == "corridor":
-            done, total = orc.corridor.progress()
-            self.inspector.show_item("🧭 Коридор етапів", "Шлях агента від задуму до інсталятора.",
-                                     [("Пройдено", f"{done} з {total}")],
-                                     [("▶  Старт коридору", self._start, True)])
+            run = orc.corridor
+            self.inspector.show_item("🔄 Коридор-спіраль", "Гра росте версіями й колами: Задум → Дизайн → "
+                                     "Будівництво → Перевірка → Оцінка, з поверненнями назад.",
+                                     [("Версія", f"{run.version_code} {run.version_title}"), ("Коло", str(run.lap)),
+                                      ("Усього кіл", str(run.laps_total)), ("Агент", run.status),
+                                      ("Спроби в малому циклі", f"{run.attempts} з 3"),
+                                      ("Токени", f"{run.tokens_in + run.tokens_out:,}".replace(",", " "))],
+                                     [("▶  Старт агента", self._start, True)])
         elif kind == "connector":
             c = orc.connector(data[1])
             r = c.check()
@@ -682,6 +705,8 @@ class MainWindow(QMainWindow):
             return
         PassportDialog(self.orc.passport, self.orc.auto_values(), self.orc.save_passport, self,
                        source_titles=self.orc.sources.titles()).exec()
+        if self.orc.passport.approved and self.orc.corridor.status == WAITING:
+            self._after_passport()
         self.refresh_all()
 
     def _open_sources(self):
@@ -695,8 +720,72 @@ class MainWindow(QMainWindow):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
             return
-        self.orc.start()
-        self.console.setCurrentWidget(self.log_view)
+        self.console.setCurrentWidget(self.agent_log)
+        self.agent.start()
+
+    # ================================================================ агент: панель і рішення людини
+    def _fill_agent_panel(self, has_project: bool):
+        ov = self.overview
+        run = self.orc.corridor
+        if not has_project:
+            ov.agent_status.setText("Відкрийте гру, щоб запустити агента.")
+            ov.events.setText("")
+            ov.decision.hide()
+            return
+        color = {RUNNING: theme.C["accent"], WAITING: theme.WARN, STUCK: theme.ERR, DONE: theme.OK}.get(run.status, theme.C["muted"])
+        stage = run.current()
+        ov.agent_status.setText(f"<span style='color:{color}'>●</span> Агент: <b>{run.status}</b>"
+                                + (f" · етап «{stage.title}»" if stage else "")
+                                + (f" · спроба {run.attempts + 1} з 3" if run.attempts else ""))
+        icons = {"ok": "✓", "fail": "✗", "back": "↺", "human": "👤", "ai": "◆", "info": "·"}
+        cols = {"ok": theme.OK, "fail": theme.ERR, "back": theme.WARN, "human": theme.BLUE}
+        lines = []
+        for e in run.events[-7:]:
+            col = cols.get(e.kind, theme.C["muted"])
+            text = e.text.replace("<", "&lt;").split("\n")[0]
+            lines.append(f"<span style='color:{col}'>{icons.get(e.kind, '·')}</span> "
+                         f"<span style='color:{theme.C['muted']}'>v{e.version + 1}·к{e.lap}·{e.stage}</span> {text}")
+        ov.events.setText("<br>".join(lines) or "<span style='color:gray'>Натисніть «▶ Старт» — агент почне з «Задуму».</span>")
+        ov.decision.show_for(run)
+
+    def approve_passport_and_continue(self):
+        p = self.orc.passport
+        if not p.quick_complete():
+            self._open_passport()
+            return
+        p.approve()
+        self.orc.save_passport(p)
+        self._after_passport()
+
+    def _after_passport(self):
+        if self.orc.on_passport_approved():
+            self.agent_log.appendPlainText("👤 Паспорт затверджено — агент продовжує")
+            self.agent.start()
+        self.refresh_all()
+
+    def accept_version(self):
+        run = self.orc.corridor
+        if self.orc.connector("git").enabled:
+            self.orc.save_version(f"Прийнято {run.version_code} «{run.version_title}» · коло {run.lap}")
+        has_next = run.accept_version()
+        self.agent_log.appendPlainText(f"👤 Версію прийнято{' — починаємо ' + run.version_code if has_next else ' — гру завершено!'}")
+        if has_next:
+            self.agent.start()
+        self.refresh_all()
+
+    def send_back(self, feedback: str, from_idea: bool):
+        run = self.orc.corridor
+        if from_idea and self.orc.passport:
+            self.orc.passport.unapprove()
+            self.orc.save_passport(self.orc.passport)
+        run.new_lap(feedback, "idea" if from_idea else "design")
+        self.agent_log.appendPlainText(f"👤 Повернуто на доопрацювання: {feedback}")
+        self.agent.start()
+        self.refresh_all()
+
+    def unstick(self, hint: str):
+        self.orc.corridor.unstick(hint)
+        self.agent.start()
         self.refresh_all()
 
     def _open_storage_folder(self):

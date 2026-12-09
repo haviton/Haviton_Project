@@ -49,6 +49,10 @@ def _readable_error(exc: Exception) -> str:
 def ask(provider: str, model: str, api_key: str, system: str, messages: list[dict],
         max_tokens: int = 2048, timeout: int = 120) -> AIReply:
     """messages: [{"role": "user"|"assistant", "content": "..."}]"""
+    if provider.startswith("Тест"):
+        from .fake_model import answer
+        last = messages[-1]["content"] if messages else ""
+        return AIReply(True, answer(system, last))
     if not api_key:
         return AIReply(False, "Вставте API-ключ у роз'єм «ШІ-модель (мозок)» — панель «Проєкт» → «Роз'єми».")
     try:

@@ -1,0 +1,112 @@
+"""Запуск агента з інтерфейсу: ▶ Старт (працює до вашого рішення), ⏸ Пауза, ▸❚ Один крок."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
+
+from ..core.agent import Agent, StepResult
+from ..core.corridor import DONE, IDLE, PAUSED, RUNNING, STUCK, WAITING
+
+
+class _Sig(QObject):
+    done = Signal(object)
+
+
+class _Job(QRunnable):
+    def __init__(self, agent: Agent, snapshot: dict):
+        super().__init__()
+        self.agent, self.snapshot = agent, snapshot
+        self.sig = _Sig()
+
+    def run(self):
+        self.sig.done.emit(self.agent.work(self.snapshot))
+
+
+class AgentRunner(QObject):
+    changed = Signal()
+    event = Signal(str)          # рядок для вкладки «Агент»
+
+    def __init__(self, orchestrator, parent=None):
+        super().__init__(parent)
+        self.orc = orchestrator
+        self.agent = Agent(orchestrator)
+        self.pool = QThreadPool.globalInstance()
+        self.busy = False
+        self.continuous = False
+        self._pause_requested = False
+        self._job = None
+
+    @property
+    def run(self):
+        return self.orc.corridor
+
+    def can_start(self) -> tuple[bool, str]:
+        if not self.orc.project:
+            return False, "Спершу відкрийте гру"
+        if self.run.status == DONE:
+            return False, "Гру завершено"
+        if self.run.status == WAITING:
+            return False, "Агент чекає вашого рішення"
+        stage = self.run.current()
+        missing = self.orc.missing_for_stage(stage.id) if stage else []
+        if missing:
+            return False, "Бракує роз'ємів: " + ", ".join(missing)
+        return True, ""
+
+    def start(self):
+        self._launch(continuous=True)
+
+    def step_once(self):
+        self._launch(continuous=False)
+
+    def pause(self):
+        if self.busy:
+            self._pause_requested = True
+            self.event.emit("⏸ Пауза після поточного кроку…")
+        else:
+            self.continuous = False
+            if self.run.status == RUNNING:
+                self.run.set_status(PAUSED)
+        self.changed.emit()
+
+    def _launch(self, continuous: bool):
+        if self.busy:
+            return
+        ok, why = self.can_start()
+        if not ok:
+            self.event.emit(f"⚠ {why}")
+            self.changed.emit()
+            return
+        self.continuous = continuous
+        self._pause_requested = False
+        if self.run.status in (IDLE, PAUSED, STUCK):
+            self.run.set_status(RUNNING)
+        self._step()
+
+    def _step(self):
+        stage = self.run.current()
+        if stage is None:
+            return
+        self.busy = True
+        self.event.emit(f"▶ {self.run.label()} · етап «{stage.title}»")
+        self.changed.emit()
+        self._job = _Job(self.agent, self.agent.snapshot())
+        self._job.sig.done.connect(self._done)
+        self.pool.start(self._job)
+
+    def _done(self, result: StepResult):
+        self.busy = False
+        before = len(self.run.events)
+        self.agent.apply(result)
+        for e in self.run.events[before:]:
+            mark = {"ok": "✓", "fail": "✗", "back": "↺", "human": "👤", "ai": "◆"}.get(e.kind, "·")
+            self.event.emit(f"{mark} [{e.stage}] {e.text}")
+        status = self.run.status
+        if status == RUNNING and self.continuous and not self._pause_requested:
+            QTimer.singleShot(250, self._step)
+        elif status == RUNNING:
+            self.run.set_status(PAUSED)
+        self.changed.emit()
+
+    def wait(self, ms: int = 120000) -> bool:
+        return self.pool.waitForDone(ms)

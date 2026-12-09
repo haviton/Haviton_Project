@@ -1,0 +1,300 @@
+"""Агент Haviton: виконує етапи коридору-спіралі.
+
+work(snapshot) — важка частина (запит до ШІ, перевірка коду Godot) — йде у фоновому потоці.
+apply(result)  — застосування результату (стан коридору, паспорт, команди Godot) — у головному потоці.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .ai_client import ask
+from .corridor import MAX_ATTEMPTS, STUCK, VERSIONS, WAITING, Corridor
+from .passport import AUTO, FILE, SOURCE, all_fields, quick_fields
+
+DESIGN_SECTIONS = ["Рівні", "Механіки", "Перемога", "Поразка", "Керування"]
+IDEA_EXTRA = ["title", "setting", "levels", "enemies", "items", "atmosphere", "music", "audience", "emotion"]
+SHAPES = {"box", "sphere", "cylinder", "capsule", "plane"}
+
+
+@dataclass
+class StepResult:
+    then: str                    # next | retry | back_build | wait | stuck
+    log: list[tuple[str, str]] = field(default_factory=list)      # (вид, текст)
+    godot: list[dict] = field(default_factory=list)
+    passport_updates: dict = field(default_factory=dict)
+    errors: list[str] = field(default_factory=list)
+    design_file: str = ""
+    tokens: tuple[int, int] = (0, 0)
+    scripts: list[str] = field(default_factory=list)
+
+
+def _json_from(text: str):
+    """Дістає перший JSON-об'єкт з відповіді моделі (навіть якщо навколо є пояснення чи ```)."""
+    text = re.sub(r"```(?:json)?", "", text)
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("у відповіді немає JSON")
+    depth, in_str, esc = 0, False, False
+    for i, ch in enumerate(text[start:], start):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return json.loads(text[start:i + 1])
+    raise ValueError("JSON обірвано")
+
+
+class Agent:
+    def __init__(self, orchestrator):
+        self.orc = orchestrator
+
+    @property
+    def run(self) -> Corridor:
+        return self.orc.corridor
+
+    # ================================================================ підготовка даних (головний потік)
+    def snapshot(self) -> dict:
+        orc = self.orc
+        run = self.run
+        ai = orc.connector("ai_model")
+        godot = orc.connector("godot")
+        root = orc.project.root
+        design_text = ""
+        if run.design_file and (root / run.design_file).exists():
+            design_text = (root / run.design_file).read_text(encoding="utf-8")
+        assets = sorted(str(p.relative_to(root)).replace("\\", "/") for p in (root / "assets").rglob("*")
+                        if p.suffix.lower() in (".gltf", ".glb")) if (root / "assets").exists() else []
+        return {
+            "stage": run.current().id if run.current() else "",
+            "version": run.version, "version_code": run.version_code, "version_title": run.version_title,
+            "version_goal": VERSIONS[min(run.version, len(VERSIONS) - 1)][2],
+            "lap": run.lap, "attempt": run.attempts + 1, "feedback": run.feedback, "errors": list(run.last_errors),
+            "provider": ai.value("provider"), "model": ai.value("model"), "api_key": ai.value("api_key"),
+            "passport_md": orc.passport.to_markdown() if orc.passport else "",
+            "passport_values": dict(orc.passport.values) if orc.passport else {},
+            "passport_approved": bool(orc.passport and orc.passport.approved),
+            "sources_md": orc.sources.to_markdown() if orc.sources else "",
+            "design_text": design_text, "assets": assets, "root": str(root), "title": orc.project.name,
+            "godot_exe": godot.value("godot_path"), "godot_connected": self._godot_connected(),
+            "last_scripts": list(getattr(self, "last_scripts", [])),
+        }
+
+    def _godot_connected(self) -> bool:
+        link = getattr(self.orc, "godot_link", None)
+        return bool(link and link.connected)
+
+    # ================================================================ робота (фоновий потік)
+    def work(self, s: dict) -> StepResult:
+        stage = s["stage"]
+        try:
+            return {"idea": self._idea, "design": self._design, "build": self._build,
+                    "check": self._check, "review": self._review}[stage](s)
+        except Exception as exc:  # noqa: BLE001 — будь-яка помилка етапу йде в малий цикл
+            return StepResult("retry", [("fail", f"Помилка етапу: {exc}")], errors=[str(exc)])
+
+    def _ask(self, s: dict, prompt: str) -> tuple[bool, str, tuple[int, int]]:
+        system = (
+            "Ти — агент станції Haviton: крок за кроком будуєш 3D-гру на Godot 4 разом з людиною, яка не знає коду. "
+            "Пиши українською. Суворо дотримуйся формату відповіді, який просять.\n"
+            f"[[stage:{s['stage']}]] [[attempt:{s['attempt']}]] [[lap:{s['lap']}]] [[version:{s['version_code']}]] "
+            f"[[title:{s['title']}]]\n\n"
+            f"Гра: «{s['title']}». Версія {s['version_code']} «{s['version_title']}»: {s['version_goal']}\n\n"
+            f"{s['passport_md']}\n\n{s['sources_md'][:4000]}"
+        )
+        reply = ask(s["provider"], s["model"], s["api_key"], system, [{"role": "user", "content": prompt}],
+                    max_tokens=6000, timeout=240)
+        return reply.ok, reply.text, (reply.input_tokens, reply.output_tokens)
+
+    # ---------------------------------------------------------------- Задум
+    def _idea(self, s: dict) -> StepResult:
+        if s["passport_approved"]:
+            return StepResult("next", [("ok", "Паспорт гри затверджено — переходжу до дизайну")])
+        values = s["passport_values"]
+        wanted = [f for f in all_fields() if f.kind not in (AUTO, FILE, SOURCE)
+                  and not values.get(f.key, "").strip() and (f.quick or f.key in IDEA_EXTRA)]
+        if not wanted:
+            return StepResult("wait", [("human", "Паспорт заповнено. Перевірте його й натисніть «Затвердити паспорт».")])
+        fields_txt = "\n".join(f'- "{f.key}": {f.label} — {f.hint} (приклад: {f.example})' for f in wanted)
+        ok, text, tokens = self._ask(s, "Заповни порожні поля паспорта гри так, щоб вони пасували до вже заповнених "
+                                        "і до джерел. Відповідай ЛИШЕ JSON-об'єктом {\"ключ\": \"значення\"} для цих ключів:\n"
+                                        + fields_txt)
+        if not ok:
+            return StepResult("stuck", [("fail", f"ШІ-модель недоступна: {text}")], tokens=tokens)
+        data = _json_from(text)
+        updates = {f.key: str(data[f.key]).strip() for f in wanted if str(data.get(f.key, "")).strip()}
+        return StepResult("wait", [("ai", f"Агент запропонував {len(updates)} полів паспорта: "
+                                          + ", ".join(f.label for f in wanted if f.key in updates)),
+                                   ("human", "Перевірте паспорт (Ctrl+P), за потреби виправте й натисніть «Затвердити паспорт».")],
+                          passport_updates=updates, tokens=tokens)
+
+    # ---------------------------------------------------------------- Дизайн
+    def _design(self, s: dict) -> StepResult:
+        prompt = (f"Напиши дизайн-документ для версії {s['version_code']} «{s['version_title']}» у форматі Markdown. "
+                  "Обов'язкові розділи (заголовки другого рівня): " + ", ".join(f"## {x}" for x in DESIGN_SECTIONS) +
+                  ". Коротко й конкретно, щоб за ним можна було збудувати сцену.")
+        if s["lap"] > 1 and s["design_text"]:
+            prompt += f"\n\nПопередня версія документа:\n{s['design_text'][:6000]}"
+        if s["feedback"]:
+            prompt += f"\n\nПобажання людини для цього кола: {s['feedback']}\nДодай розділ «## Що змінено в цьому колі»."
+        if s["errors"]:
+            prompt += "\n\nПопередня спроба не пройшла перевірку: " + "; ".join(s["errors"])
+        ok, text, tokens = self._ask(s, prompt)
+        if not ok:
+            return StepResult("stuck", [("fail", f"ШІ-модель недоступна: {text}")], tokens=tokens)
+        missing = [x for x in DESIGN_SECTIONS if not re.search(r"^#+\s*" + x, text, re.MULTILINE | re.IGNORECASE)]
+        rel = f"design/design_{s['version_code']}_kolo{s['lap']}.md"
+        path = Path(s["root"]) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        if missing:
+            return StepResult("retry", [("fail", "У дизайн-документі бракує розділів: " + ", ".join(missing))],
+                              errors=[f"бракує розділів {', '.join(missing)}"], tokens=tokens, design_file=rel)
+        return StepResult("next", [("ok", f"Дизайн-документ готовий: {rel}")], design_file=rel, tokens=tokens)
+
+    # ---------------------------------------------------------------- Будівництво
+    def _build(self, s: dict) -> StepResult:
+        assets_txt = "\n".join(f"- {Path(a).parent.name}: {a}" for a in s["assets"]) or "(немає)"
+        prompt = (
+            "Збудуй сцену рівня для Godot 4 за дизайн-документом. Відповідай ЛИШЕ JSON:\n"
+            '{"notes": "що зроблено", "objects": [{"id": "унікальна_назва", "shape": "box|sphere|cylinder|capsule|plane", '
+            '"size": [x, y, z], "color": "#rrggbb", "position": [x, y, z]} або {"id": "...", "asset": "назва моделі", '
+            '"position": [x, y, z]}], "scripts": [{"path": "scripts/назва.gd", "code": "GDScript для Godot 4"}]}\n'
+            "Підлога вже є (y = 0), одиниці — метри, гравець стартує біля z = 2, рівень іде в бік від'ємного z.\n"
+            f"Для версії v1 — лише прості фігури; для v2 і далі можна моделі з бібліотеки гри:\n{assets_txt}\n\n"
+            f"Дизайн-документ:\n{s['design_text'][:8000]}"
+        )
+        if s["feedback"]:
+            prompt += f"\n\nПобажання людини: {s['feedback']}"
+        if s["errors"]:
+            prompt += "\n\nПОПЕРЕДНЯ СПРОБА МАЛА ПОМИЛКИ — виправ їх:\n" + "\n".join(s["errors"])
+        ok, text, tokens = self._ask(s, prompt)
+        if not ok:
+            return StepResult("stuck", [("fail", f"ШІ-модель недоступна: {text}")], tokens=tokens)
+        data = _json_from(text)
+        root = Path(s["root"])
+        godot_dir = root / "godot"
+        cmds: list[dict] = [{"cmd": "clear"}]
+        level = []
+        for o in data.get("objects", [])[:200]:
+            oid = re.sub(r"[^\w\-]", "_", str(o.get("id", "obj")))[:40]
+            pos = [float(v) for v in (o.get("position") or [0, 0, 0])[:3]]
+            if o.get("asset"):
+                match = next((a for a in s["assets"] if Path(a).parent.name.lower() == str(o["asset"]).lower()
+                              or Path(a).stem.lower() == str(o["asset"]).lower()), None)
+                if match:
+                    cmds.append({"cmd": "spawn_model", "id": oid, "path": str(root / match), "position": pos})
+                    level.append({"id": oid, "asset": match, "position": pos})
+                continue
+            shape = str(o.get("shape", "box")).lower()
+            shape = shape if shape in SHAPES else "box"
+            size = [max(0.02, float(v)) for v in (o.get("size") or [1, 1, 1])[:3]]
+            color = str(o.get("color", "#9aa0aa"))
+            cmds.append({"cmd": "spawn_shape", "id": oid, "shape": shape, "size": size, "color": color, "position": pos})
+            level.append({"id": oid, "shape": shape, "size": size, "color": color, "position": pos})
+        cmds.append({"cmd": "focus"})
+        scripts = []
+        for sc in data.get("scripts", [])[:20]:
+            rel = str(sc.get("path", "")).replace("\\", "/").lstrip("/")
+            if not rel.endswith(".gd") or ".." in rel:
+                continue
+            p = godot_dir / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(str(sc.get("code", "")), encoding="utf-8")
+            scripts.append(rel)
+        lvl = godot_dir / "haviton" / f"level_{s['version_code']}.json"
+        lvl.parent.mkdir(parents=True, exist_ok=True)
+        lvl.write_text(json.dumps({"objects": level, "notes": data.get("notes", "")}, ensure_ascii=False, indent=2),
+                       encoding="utf-8")
+        msg = f"Збудовано: об'єктів {len(level)}, скриптів {len(scripts)}. {data.get('notes', '')}".strip()
+        log = [("ok", msg)]
+        if not s["godot_connected"]:
+            log.append(("info", "Godot не на зв'язку — сцену покажу, щойно він запуститься"))
+        return StepResult("next", log, godot=cmds, tokens=tokens, scripts=scripts)
+
+    # ---------------------------------------------------------------- Перевірка
+    def _check(self, s: dict) -> StepResult:
+        errors: list[str] = []
+        exe = s["godot_exe"]
+        godot_dir = Path(s["root"]) / "godot"
+        scripts = list(s["last_scripts"])
+        if not scripts and (godot_dir / "scripts").exists():
+            scripts = [str(p.relative_to(godot_dir)).replace("\\", "/") for p in (godot_dir / "scripts").rglob("*.gd")]
+        if not exe or not Path(exe).is_file():
+            return StepResult("stuck", [("fail", "Для перевірки потрібен Godot — вкажіть шлях у роз'ємі «Рушій Godot»")])
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        for rel in scripts:
+            p = subprocess.run([exe, "--headless", "--path", str(godot_dir), "--check-only", "--script", f"res://{rel}"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                               creationflags=flags)
+            out = p.stdout + p.stderr
+            found = []
+            for line in out.splitlines():
+                if "Parse Error" in line or "SCRIPT ERROR" in line or line.strip().startswith("ERROR:"):
+                    found.append(line.strip())
+            if p.returncode != 0 and not found:
+                found.append(f"Godot повернув код {p.returncode}")
+            errors += [f"{rel}: {e}" for e in found[:5]]
+        if errors:
+            return StepResult("back_build", [("fail", "Перевірка знайшла помилки:\n" + "\n".join(errors[:8]))],
+                              errors=errors[:10])
+        note = f"Код перевірено Godot ({len(scripts)} скрипт(и)) — помилок немає"
+        return StepResult("next", [("ok", note)])
+
+    # ---------------------------------------------------------------- Оцінка
+    def _review(self, s: dict) -> StepResult:
+        return StepResult("wait", [("human", f"Версія {s['version_code']} · коло {s['lap']} готова. Подивіться сцену "
+                                              "й вирішіть: прийняти версію чи повернути з побажаннями.")])
+
+    # ================================================================ застосування (головний потік)
+    def apply(self, r: StepResult) -> None:
+        run = self.run
+        run.tokens_in += r.tokens[0]
+        run.tokens_out += r.tokens[1]
+        for kind, text in r.log:
+            run.log(kind, text)
+        if r.passport_updates and self.orc.passport:
+            for k, v in r.passport_updates.items():
+                if not self.orc.passport.values.get(k, "").strip():
+                    self.orc.passport.values[k] = v
+            self.orc.save_passport(self.orc.passport)
+        if r.design_file:
+            run.design_file = r.design_file
+        if r.scripts:
+            self.last_scripts = r.scripts
+        link = getattr(self.orc, "godot_link", None)
+        if r.godot and link:
+            link.apply_level(r.godot)
+
+        if r.then == "next":
+            run.next_stage()
+        elif r.then in ("retry", "back_build"):
+            run.attempts += 1
+            run.last_errors = r.errors
+            if run.attempts >= MAX_ATTEMPTS:
+                run.set_status(STUCK)
+                run.log("fail", f"Після {MAX_ATTEMPTS} спроб помилки лишилися — потрібна ваша допомога "
+                                "(напишіть побажання на «Оцінці» або виправте код у вкладці «Код»)")
+            elif r.then == "back_build":
+                run.goto("build", f"Малий цикл: повертаюся до будівництва, спроба {run.attempts + 1} з {MAX_ATTEMPTS}")
+            else:
+                run.log("back", f"Повторюю етап, спроба {run.attempts + 1} з {MAX_ATTEMPTS}")
+        elif r.then == "wait":
+            run.set_status(WAITING)
+        elif r.then == "stuck":
+            run.set_status(STUCK)
+        run.save()

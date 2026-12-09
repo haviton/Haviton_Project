@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from ..core.connector import CheckResult, Connector, Kind, Setting, Status
 
-PROVIDERS = ["Anthropic (Claude)", "OpenAI (GPT)"]
+PROVIDERS = ["Anthropic (Claude)", "OpenAI (GPT)", "Тест (без ШІ)"]
 
 
 @dataclass
@@ -27,6 +27,8 @@ class AIModelConnector(Connector):
     ])
 
     def check(self) -> CheckResult:
+        if self.value("provider").startswith("Тест"):
+            return CheckResult(Status.READY, "Тестовий режим: готові відповіді без ШІ й без витрат")
         key = self.value("api_key")
         if not key:
             return CheckResult(Status.NOT_CONFIGURED, "Вставте API-ключ")

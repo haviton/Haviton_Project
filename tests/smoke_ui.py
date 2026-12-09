@@ -229,6 +229,61 @@ if godot_exe:
     win.console.setCurrentWidget(win.godot_log)
     shot(win, "0_scena_godot.png")
     shot(win.scene_tab, "10_scena_zblyzka.png")
+
+    # --- агент проходить коридор-спіраль (тестовий режим моделі, справжній Godot) ---
+    from haviton.core.corridor import DONE as R_DONE, STUCK as R_STUCK, WAITING as R_WAITING  # noqa: E402
+
+    ai = win.orc.connector("ai_model")
+    ai.values["provider"] = "Тест (без ШІ)"
+    win.refresh_all()
+
+    def run_agent(label, limit=240):
+        win.agent.start()
+        for _ in range(limit):
+            QTest.qWait(500)
+            if not win.agent.busy and win.orc.corridor.status in (R_WAITING, R_STUCK, R_DONE):
+                break
+        run = win.orc.corridor
+        print(f"[{label}] {run.label()} · етап {run.current().title if run.current() else '—'} · {run.status}")
+        for e in run.events[-8:]:
+            print("    ", e.kind, "|", e.stage, "|", e.text.splitlines()[0][:110])
+        return run
+
+    run = run_agent("коло 1")
+    assert run.status == R_WAITING and run.current().id == "review", f"агент мав дійти до оцінки: {run.status}"
+    assert any(e.kind == "back" for e in run.events), "малий цикл (повернення до будівництва) не спрацював"
+    for _ in range(20):
+        QTest.qWait(250)
+    win.tabs.setCurrentIndex(0)
+    win.console.setCurrentWidget(win.agent_log)
+    win.select_in_tree(("corridor",))
+    shot(win, "11_spiral_ocinka.png")
+    win.tabs.setCurrentWidget(win.scene_tab)
+    shot(win.scene_tab, "11_scena_prototyp.png")
+
+    win.overview.decision.feedback.setPlainText("Додай більше ящиків-укриттів на шляху до маяка")
+    win.overview.decision._b2()          # «Повернути на доопрацювання»
+    run = run_agent("коло 2")
+    assert run.lap == 2 and run.status == R_WAITING, "нове коло не відпрацювало"
+    for _ in range(20):
+        QTest.qWait(250)
+    win.tabs.setCurrentIndex(0)
+    shot(win, "12_kolo2.png")
+    win.tabs.setCurrentWidget(win.scene_tab)
+    shot(win.scene_tab, "12_scena_kolo2.png")
+
+    win.overview.decision._b1()          # «Прийняти версію» → v2
+    run = run_agent("v2")
+    assert run.version == 1, "мала початися версія v2"
+    for _ in range(24):
+        QTest.qWait(250)
+    win.tabs.setCurrentWidget(win.scene_tab)
+    shot(win.scene_tab, "13_scena_v2.png")
+    win.tabs.setCurrentIndex(0)
+    shot(win, "13_v2_ohliad.png")
+    ai.values["provider"] = "Anthropic (Claude)"
+    win.refresh_all()
+
     win.godot.stop()
     QTest.qWait(500)
     win.console.setCurrentIndex(0)

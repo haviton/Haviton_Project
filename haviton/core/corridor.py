@@ -1,12 +1,20 @@
-"""«Коридор» — етапи, якими станція веде агента від задуму до готової гри.
+"""Коридор-спіраль: гра росте версіями й колами, а не прямою лінією.
 
-Агент не переходить на наступний етап, поки поточний не пройшов перевірку.
+  версія (v1 Прототип → v2 Вміст → v3 Полірування)
+    └─ коло (1, 2, 3 …): Задум → Дизайн → Будівництво → Перевірка → Оцінка
+         ├─ малий цикл: Перевірка не пройшла → назад у Будівництво (ліміт спроб)
+         └─ великий цикл: на Оцінці людина повертає з побажаннями → нове коло з Дизайну (або Задуму)
+
+Стан зберігається в папці гри: agent/run.json.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import datetime as dt
+import json
+from dataclasses import asdict, dataclass, field
 from enum import Enum
+from pathlib import Path
 
 
 class StageState(str, Enum):
@@ -22,38 +30,195 @@ class Stage:
     id: str
     title: str
     goal: str
-    check: str          # що має бути правдою, щоб етап вважався пройденим
-    needs: list[str]    # які роз'єми потрібні
+    check: str
+    needs: list[str]
     state: StageState = StageState.WAITING
 
 
 def default_stages() -> list[Stage]:
     return [
-        Stage("idea", "Задум", "Агент доповнює паспорт гри, людина його затверджує",
-              "Паспорт гри затверджено", ["ai_model"]),
-        Stage("design", "Дизайн-документ", "Рівні, механіки, перемога й поразка",
-              "Документ має всі обов'язкові розділи", ["ai_model"]),
-        Stage("scene", "3D-сцена", "Проєкт Godot з першою сценою й керуванням героєм",
-              "Проєкт відкривається й запускається без помилок", ["ai_model", "godot"]),
-        Stage("content", "Вміст", "Моделі, звуки, рівні",
-              "Усі файли на місці, гра запускається", ["ai_model", "godot"]),
-        Stage("game", "Ігровий цикл", "Меню, перемога, поразка, рівні проходяться",
-              "Автотест проходить гру від меню до кінця", ["ai_model", "godot"]),
-        Stage("build", "Збірка", "Експорт для Windows та інсталятор з номером версії",
-              "Інсталятор створено й збережено у сховищі", ["godot", "storage"]),
+        Stage("idea", "Задум", "Агент доповнює паспорт гри, ви затверджуєте", "Паспорт гри затверджено", ["ai_model"]),
+        Stage("design", "Дизайн", "Дизайн-документ цієї версії гри",
+              "Є розділи: рівні, механіки, перемога, поразка, керування", ["ai_model"]),
+        Stage("build", "Будівництво", "Агент будує сцену в Godot і пише код", "Об'єкти в сцені, код записано",
+              ["ai_model", "godot"]),
+        Stage("check", "Перевірка", "Godot перевіряє код, станція шукає помилки", "Немає помилок у коді й сцені", ["godot"]),
+        Stage("review", "Оцінка", "Ви дивитеся результат і вирішуєте",
+              "Версію прийнято або повернуто з побажаннями", []),
     ]
+
+
+VERSIONS = [
+    ("v1", "Прототип", "Сірі фігури замість моделей, але всю гру видно від початку до кінця."),
+    ("v2", "Вміст", "Справжні моделі, текстури й звуки з бібліотек."),
+    ("v3", "Полірування", "Меню, ефекти, баланс і виправлення."),
+]
+
+MAX_ATTEMPTS = 3
+
+# стани агента
+IDLE = "очікує старту"
+RUNNING = "працює"
+PAUSED = "пауза"
+WAITING = "чекає вашого рішення"
+STUCK = "застряг — потрібна допомога"
+DONE = "гру завершено"
+
+
+@dataclass
+class RunEvent:
+    time: str
+    version: int
+    lap: int
+    stage: str
+    kind: str          # info | ok | fail | back | human | ai
+    text: str
 
 
 @dataclass
 class Corridor:
     stages: list[Stage] = field(default_factory=default_stages)
+    version: int = 0           # індекс у VERSIONS
+    lap: int = 1
+    stage: int = 0             # індекс поточного етапу
+    attempts: int = 0          # спроби в малому циклі
+    status: str = IDLE
+    feedback: str = ""         # побажання людини для наступного кола
+    last_errors: list[str] = field(default_factory=list)
+    design_file: str = ""
+    tokens_in: int = 0
+    tokens_out: int = 0
+    events: list[RunEvent] = field(default_factory=list)
+    laps_total: int = 1
+    root: Path | None = field(default=None, repr=False)
+
+    # ---------------------------------------------------------------- збереження
+    @property
+    def file(self) -> Path | None:
+        return self.root / "agent" / "run.json" if self.root else None
+
+    @classmethod
+    def load(cls, project_root: Path | None) -> "Corridor":
+        c = cls(root=Path(project_root) if project_root else None)
+        if not c.file or not c.file.exists():
+            return c
+        try:
+            data = json.loads(c.file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return c
+        for k in ("version", "lap", "stage", "attempts", "status", "feedback", "last_errors", "design_file",
+                  "tokens_in", "tokens_out", "laps_total"):
+            if k in data:
+                setattr(c, k, data[k])
+        c.events = [RunEvent(**e) for e in data.get("events", [])]
+        if c.status == RUNNING:
+            c.status = PAUSED          # програму закрили посеред роботи
+        c._update_states()
+        return c
+
+    def save(self) -> None:
+        if not self.file:
+            return
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        data = {k: getattr(self, k) for k in ("version", "lap", "stage", "attempts", "status", "feedback",
+                                               "last_errors", "design_file", "tokens_in", "tokens_out", "laps_total")}
+        data["events"] = [asdict(e) for e in self.events[-500:]]
+        self.file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # ---------------------------------------------------------------- стан
+    def _update_states(self) -> None:
+        for i, s in enumerate(self.stages):
+            if self.status == DONE or i < self.stage:
+                s.state = StageState.DONE
+            elif i == self.stage:
+                s.state = StageState.FAILED if self.status == STUCK else StageState.ACTIVE
+            else:
+                s.state = StageState.WAITING
 
     def current(self) -> Stage | None:
-        for s in self.stages:
-            if s.state != StageState.DONE:
-                return s
-        return None
+        return None if self.status == DONE else self.stages[self.stage]
 
     def progress(self) -> tuple[int, int]:
-        done = sum(1 for s in self.stages if s.state == StageState.DONE)
-        return done, len(self.stages)
+        return sum(1 for s in self.stages if s.state == StageState.DONE), len(self.stages)
+
+    @property
+    def version_code(self) -> str:
+        return VERSIONS[min(self.version, len(VERSIONS) - 1)][0]
+
+    @property
+    def version_title(self) -> str:
+        return VERSIONS[min(self.version, len(VERSIONS) - 1)][1]
+
+    def label(self) -> str:
+        if self.status == DONE:
+            return "Гру завершено · усі версії прийнято"
+        return f"{self.version_code} {self.version_title} · коло {self.lap}"
+
+    # ---------------------------------------------------------------- переходи
+    def log(self, kind: str, text: str) -> RunEvent:
+        stage_title = self.stages[self.stage].title if self.status != DONE else "—"
+        e = RunEvent(dt.datetime.now().strftime("%d.%m %H:%M:%S"), self.version, self.lap, stage_title, kind, text)
+        self.events.append(e)
+        self.save()
+        return e
+
+    def goto(self, stage_id: str, reason: str = "", kind: str = "info") -> None:
+        idx = next(i for i, s in enumerate(self.stages) if s.id == stage_id)
+        back = idx <= self.stage and stage_id != self.stages[self.stage].id
+        self.stage = idx
+        self._update_states()
+        if reason:
+            self.log("back" if back else kind, reason)
+        self.save()
+
+    def next_stage(self) -> None:
+        self.attempts = 0
+        self.last_errors = []
+        if self.stage < len(self.stages) - 1:
+            self.stage += 1
+        self._update_states()
+        self.save()
+
+    def new_lap(self, feedback: str, to_stage: str = "design") -> None:
+        """Великий цикл: людина повернула версію з побажаннями."""
+        self.feedback = feedback
+        self.lap += 1
+        self.laps_total += 1
+        self.attempts = 0
+        self.last_errors = []
+        self.status = PAUSED
+        self.goto(to_stage)
+        self.log("back", f"Нове коло {self.lap}: повернення до етапу «{self.stages[self.stage].title}». "
+                         f"Побажання: {feedback}")
+
+    def accept_version(self) -> bool:
+        """Версію прийнято. Повертає True, якщо є наступна версія."""
+        self.log("ok", f"Версію {self.version_code} «{self.version_title}» прийнято")
+        self.feedback = ""
+        self.attempts = 0
+        self.last_errors = []
+        if self.version + 1 >= len(VERSIONS):
+            self.status = DONE
+            self._update_states()
+            self.save()
+            return False
+        self.version += 1
+        self.lap = 1
+        self.laps_total += 1
+        self.status = PAUSED
+        self.goto("design")
+        self.log("info", f"Починаємо версію {self.version_code} «{self.version_title}»: {VERSIONS[self.version][2]}")
+        return True
+
+    def unstick(self, hint: str) -> None:
+        """Людина допомогла агенту, що застряг: нові спроби з її підказкою."""
+        self.feedback = (self.feedback + "\n" + hint).strip() if hint else self.feedback
+        self.attempts = 0
+        self.status = PAUSED
+        self._update_states()
+        self.log("human", "Ваша підказка: " + hint if hint else "Ви попросили спробувати ще раз")
+
+    def set_status(self, status: str) -> None:
+        self.status = status
+        self._update_states()
+        self.save()

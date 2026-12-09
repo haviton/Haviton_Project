@@ -162,7 +162,9 @@ class GodotLink(QObject):
             self.log_line.emit(f"✓ Godot {self.godot_version} на зв'язку", False)
             self.send({"cmd": "stream", "on": True, "fps": 10})
             for item in self.scene.items:      # відновлюємо сцену після перезапуску
-                self.send({"cmd": "spawn_model", **item})
+                self.send(item)
+            if self.scene.items:
+                self.send({"cmd": "focus"})
         elif t == "error":
             self.log_line.emit(f"⚠ {msg.get('message')}", True)
             self.orc.add_issue(Issue(ERROR, "Godot", msg.get("message", "")))
@@ -261,7 +263,13 @@ class GodotLink(QObject):
         if not self.orc.project:
             return False
         item = self.scene.add(path)
-        return self.send({"cmd": "spawn_model", **item})
+        return self.send(item)
+
+    def apply_level(self, commands: list[dict]):
+        """Агент збудував рівень: запам'ятати й показати в Godot (якщо він на зв'язку)."""
+        self.scene.replace(commands)
+        for c in commands:
+            self.send(c)
 
     def clear_scene(self):
         self.scene.clear()

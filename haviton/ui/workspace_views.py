@@ -5,11 +5,10 @@ from __future__ import annotations
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy,
     QVBoxLayout, QWidget,
 )
 
-from ..core.corridor import StageState
 from . import theme
 
 
@@ -158,54 +157,216 @@ class GameView(QWidget):
 
 
 # ------------------------------------------------------------------ огляд
-class StageStepper(QWidget):
-    """Коридор етапів у вигляді кроків, з'єднаних лінією."""
+class CycleView(QWidget):
+    """Коридор-спіраль: етапи по колу, у центрі — версія гри й номер кола."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.stages = []
-        self.setMinimumHeight(96)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.run = None
+        self.setMinimumSize(330, 300)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
 
-    def set_stages(self, stages):
-        self.stages = stages
+    def sizeHint(self):
+        from PySide6.QtCore import QSize
+        return QSize(340, 310)
+
+    def set_run(self, run):
+        self.run = run
         self.update()
 
     def paintEvent(self, _event):
-        if not self.stages:
-            return
+        import math
+        from ..core.corridor import STUCK, VERSIONS
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        n = len(self.stages)
-        w = self.width()
-        margin = 46
-        xs = [margin + i * (w - 2 * margin) / max(n - 1, 1) for i in range(n)]
-        y = 30
-        current = next((i for i, s in enumerate(self.stages) if s.state != StageState.DONE), n)
-        for i in range(n - 1):
-            color = QColor(theme.C['accent']) if i < current else QColor(theme.C['border'])
-            p.setPen(QPen(color, 3))
-            p.drawLine(QPointF(xs[i] + 15, y), QPointF(xs[i + 1] - 15, y))
-        for i, s in enumerate(self.stages):
-            done = s.state == StageState.DONE
-            active = i == current
+        c = theme.C
+        w, h = self.width(), self.height()
+        cx, cy, r = w / 2, 140, 98
+        run = self.run
+        stages = run.stages if run else []
+        n = max(len(stages), 1)
+        pts = [QPointF(cx + r * math.cos(-math.pi / 2 + 2 * math.pi * i / n),
+                       cy + r * math.sin(-math.pi / 2 + 2 * math.pi * i / n)) for i in range(n)]
+        current = run.stage if run else -1
+        # кільце
+        p.setPen(QPen(QColor(c["border"]), 3))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QPointF(cx, cy), r, r)
+        # пройдена частина кола
+        if run and current > 0:
+            pen = QPen(QColor(c["accent"]), 4)
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            p.drawArc(QRectF(cx - r, cy - r, 2 * r, 2 * r), 90 * 16, int(-360 * 16 * current / n))
+        # стрілка малого циклу «Перевірка → Будівництво»
+        if run and run.attempts > 0 and len(pts) >= 4:
+            pen = QPen(QColor(theme.ERR), 2, Qt.DashLine)
+            p.setPen(pen)
+            a, b = pts[3], pts[2]
+            mid = QPointF((a.x() + b.x()) / 2 + (cx - (a.x() + b.x()) / 2) * 0.45,
+                          (a.y() + b.y()) / 2 + (cy - (a.y() + b.y()) / 2) * 0.45)
+            from PySide6.QtGui import QPainterPath
+            path = QPainterPath(a)
+            path.quadTo(mid, b)
+            p.drawPath(path)
+        # вузли
+        for i, st in enumerate(stages):
+            pt = pts[i]
+            done = i < current or (run and run.status == "гру завершено")
+            active = i == current and run.status != "гру завершено"
+            stuck = active and run.status == STUCK
             if done:
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(theme.C['accent']))
+                p.setBrush(QColor(c["accent"]))
             elif active:
-                p.setPen(QPen(QColor(theme.C['accent']), 2))
-                p.setBrush(QColor(theme.C['panel_2']))
+                p.setPen(QPen(QColor(theme.ERR if stuck else c["accent"]), 3))
+                p.setBrush(QColor(c["panel_2"]))
             else:
-                p.setPen(QPen(QColor(theme.C["scroll"]), 2))
-                p.setBrush(QColor(theme.C['panel_2']))
-            p.drawEllipse(QPointF(xs[i], y), 14, 14)
-            p.setPen(QColor(theme.C["accent_text"]) if done else QColor(theme.C['text'] if active else theme.C['muted']))
+                p.setPen(QPen(QColor(c["scroll"]), 2))
+                p.setBrush(QColor(c["panel_2"]))
+            rad = 19 if active else 16
+            p.drawEllipse(pt, rad, rad)
+            p.setPen(QColor(c["accent_text"]) if done else QColor(theme.ERR if stuck else c["text"]))
             p.setFont(QFont("Segoe UI", 9, QFont.Bold))
-            p.drawText(QRectF(xs[i] - 14, y - 14, 28, 28), Qt.AlignCenter, "✓" if done else str(i + 1))
-            p.setPen(QColor(theme.C['text'] if (done or active) else theme.C['muted']))
+            p.drawText(QRectF(pt.x() - rad, pt.y() - rad, 2 * rad, 2 * rad), Qt.AlignCenter,
+                       "✓" if done else ("!" if stuck else str(i + 1)))
+            # підпис зовні кола
+            ang = math.atan2(pt.y() - cy, pt.x() - cx)
+            lx, ly = cx + (r + 40) * math.cos(ang), cy + (r + 34) * math.sin(ang)
+            p.setPen(QColor(c["text"] if (done or active) else c["muted"]))
             p.setFont(QFont("Segoe UI", 9, QFont.DemiBold if active else QFont.Normal))
-            p.drawText(QRectF(xs[i] - 70, y + 22, 140, 36), Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, s.title)
+            p.drawText(QRectF(lx - 60, ly - 10, 120, 20), Qt.AlignCenter, st.title)
+        # центр
+        if run:
+            p.setPen(QColor(c["text"]))
+            p.setFont(QFont("Segoe UI", 20, QFont.Bold))
+            p.drawText(QRectF(cx - 70, cy - 40, 140, 34), Qt.AlignCenter, run.version_code)
+            p.setFont(QFont("Segoe UI", 10, QFont.DemiBold))
+            p.drawText(QRectF(cx - 70, cy - 6, 140, 20), Qt.AlignCenter, run.version_title)
+            p.setPen(QColor(c["muted"]))
+            p.setFont(QFont("Segoe UI", 9))
+            p.drawText(QRectF(cx - 70, cy + 14, 140, 20), Qt.AlignCenter, f"коло {run.lap}")
+        # версії внизу
+        x = cx - 3 * 52
+        for i, (code, title, _d) in enumerate(VERSIONS):
+            rect = QRectF(x + i * 104, h - 30, 96, 24)
+            done_v = run and (i < run.version or run.status == "гру завершено")
+            cur_v = run and i == run.version and run.status != "гру завершено"
+            p.setPen(QPen(QColor(c["accent"] if (done_v or cur_v) else c["border"]), 1.5))
+            p.setBrush(QColor(c["accent"]) if done_v else QColor(c["panel_2"]))
+            p.drawRoundedRect(rect, 12, 12)
+            p.setPen(QColor(c["accent_text"]) if done_v else QColor(c["text"] if cur_v else c["muted"]))
+            p.setFont(QFont("Segoe UI", 8, QFont.DemiBold if cur_v else QFont.Normal))
+            p.drawText(rect, Qt.AlignCenter, f"{'✓ ' if done_v else ''}{code} {title}")
         p.end()
+
+
+class DecisionCard(QFrame):
+    """Коли агент чекає людину: затвердити паспорт, оцінити версію або допомогти, якщо застряг."""
+
+    approve_passport = Signal()
+    open_passport = Signal()
+    accept_version = Signal()
+    send_back = Signal(str, bool)     # побажання, почати з «Задуму»
+    unstick = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("decision")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(8)
+        self.title = QLabel()
+        self.title.setObjectName("h2")
+        self.text = QLabel()
+        self.text.setWordWrap(True)
+        self.feedback = QPlainTextEdit()
+        self.feedback.setFixedHeight(70)
+        from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QPushButton
+        self.from_idea = QCheckBox("Почати нове коло з «Задуму» (змінити паспорт гри)")
+        row = QHBoxLayout()
+        self.b1 = QPushButton()
+        self.b1.setObjectName("primary")
+        self.b2 = QPushButton()
+        row.addWidget(self.b1)
+        row.addWidget(self.b2)
+        row.addStretch()
+        for wdg in (self.title, self.text, self.feedback, self.from_idea):
+            lay.addWidget(wdg)
+        lay.addLayout(row)
+        self.b1.clicked.connect(self._b1)
+        self.b2.clicked.connect(self._b2)
+        self.mode = ""
+        self.hide()
+
+    def show_for(self, run) -> None:
+        from ..core.corridor import STUCK, WAITING
+        c = theme.C
+        stage = run.current()
+        mode = ""
+        if run.status == WAITING and stage and stage.id == "idea":
+            mode = "idea"
+        elif run.status == WAITING and stage and stage.id == "review":
+            mode = "review"
+        elif run.status == STUCK:
+            mode = "stuck"
+        if mode != self.mode:
+            self.feedback.clear()
+            self.from_idea.setChecked(False)
+        self.mode = mode
+        if not mode:
+            self.hide()
+            return
+        border = theme.ERR if mode == "stuck" else c["accent"]
+        self.setStyleSheet(f"QFrame#decision {{ background: {c['panel_2']}; border: 2px solid {border}; border-radius: 10px; }}")
+        if mode == "idea":
+            self.title.setText("👤  Потрібне ваше рішення: паспорт гри")
+            self.text.setText("Агент доповнив паспорт. Перевірте його й затвердьте — після цього агент піде далі.")
+            self.feedback.hide()
+            self.from_idea.hide()
+            self.b1.setText("Відкрити паспорт")
+            self.b2.setText("✓ Затвердити як є")
+        elif mode == "review":
+            self.title.setText(f"👤  Оцінка: {run.version_code} «{run.version_title}» · коло {run.lap}")
+            self.text.setText("Подивіться сцену у вкладці «Сцена». Прийміть версію — агент перейде до наступної, "
+                              "або напишіть, що змінити — і почнеться нове коло.")
+            self.feedback.show()
+            self.feedback.setPlaceholderText("Що змінити? Наприклад: «Додай більше ящиків-укриттів», «Маяк задалеко»…")
+            self.from_idea.show()
+            self.b1.setText("✓ Прийняти версію")
+            self.b2.setText("↺ Повернути на доопрацювання")
+        else:
+            self.title.setText("⚠  Агент застряг — потрібна ваша допомога")
+            errs = "\n".join(run.last_errors[:4]) or "див. журнал у вкладці «Агент»"
+            self.text.setText(f"Етап «{stage.title if stage else '—'}» не пройшов після кількох спроб.\n{errs}")
+            self.feedback.show()
+            self.feedback.setPlaceholderText("Підказка агенту (необов'язково), або виправте код у вкладці «Код»")
+            self.from_idea.hide()
+            self.b1.setText("Спробувати ще раз")
+            self.b2.setText("Відкрити паспорт")
+        self.show()
+
+    def _b1(self):
+        txt = self.feedback.toPlainText().strip()
+        if self.mode == "idea":
+            self.open_passport.emit()
+        elif self.mode == "review":
+            self.accept_version.emit()
+        elif self.mode == "stuck":
+            self.unstick.emit(txt)
+
+    def _b2(self):
+        txt = self.feedback.toPlainText().strip()
+        if self.mode == "idea":
+            self.approve_passport.emit()
+        elif self.mode == "review":
+            if txt:
+                self.send_back.emit(txt, self.from_idea.isChecked())
+            else:
+                self.feedback.setFocus()
+                self.feedback.setPlaceholderText("Напишіть, що змінити, — і натисніть ще раз")
+        else:
+            self.open_passport.emit()
 
 
 class Card(QFrame):
@@ -251,13 +412,29 @@ class OverviewView(QScrollArea):
 
         corridor = QFrame()
         corridor.setObjectName("card")
-        cl = QVBoxLayout(corridor)
-        cl.setContentsMargins(16, 12, 16, 8)
-        head = QLabel("🧭  Коридор етапів")
+        cl = QHBoxLayout(corridor)
+        cl.setContentsMargins(16, 12, 16, 12)
+        self.stepper = CycleView()
+        cl.addWidget(self.stepper, 0, Qt.AlignTop)
+        right = QVBoxLayout()
+        head = QLabel("🔄  Коридор-спіраль")
         head.setObjectName("h2")
-        cl.addWidget(head)
-        self.stepper = StageStepper()
-        cl.addWidget(self.stepper)
+        self.agent_status = QLabel()
+        self.agent_status.setWordWrap(True)
+        events_head = QLabel("Останні події агента")
+        events_head.setObjectName("muted")
+        self.events = QLabel()
+        self.events.setWordWrap(True)
+        self.events.setTextFormat(Qt.RichText)
+        self.events.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.decision = DecisionCard()
+        right.addWidget(head)
+        right.addWidget(self.agent_status)
+        right.addSpacing(4)
+        right.addWidget(self.decision)
+        right.addWidget(events_head)
+        right.addWidget(self.events, 1)
+        cl.addLayout(right, 1)
         lay.addWidget(corridor)
 
         grid = QGridLayout()

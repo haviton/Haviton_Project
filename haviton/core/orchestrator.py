@@ -12,7 +12,7 @@ from typing import Callable
 from ..connectors import default_connectors
 from . import config
 from .connector import Connector, Status
-from .corridor import Corridor, StageState
+from .corridor import PAUSED, WAITING, Corridor
 from .issues import ERROR, INFO, WARNING, Issue
 from .passport import Passport
 from .sources import SourceLibrary
@@ -64,6 +64,14 @@ class Orchestrator:
             self.log(f"Роз'єм «{c.name}»: {r.status.value} — {r.message}")
         return result
 
+    def missing_for_stage(self, stage_id: str | None = None) -> list[str]:
+        """Яких роз'ємів бракує для етапу (за замовчуванням — поточного)."""
+        stage = next((st for st in self.corridor.stages if st.id == stage_id), None) if stage_id else self.corridor.current()
+        if not stage:
+            return []
+        return [self.connector(cid).name for cid in stage.needs
+                if self.connector(cid).check().status != Status.READY]
+
     def missing_for_current_stage(self) -> list[str]:
         stage = self.corridor.current()
         if not stage:
@@ -79,16 +87,21 @@ class Orchestrator:
         self.sources = SourceLibrary(self.project.root)
         if not self.passport.values.get("title"):
             self.passport.values["title"] = name
-        self.corridor = Corridor()
-        self.sync_corridor()
-        self.log(f"Відкрито проєкт гри «{name}» у {self.project.root}")
+        self.corridor = Corridor.load(self.project.root)
+        self.external_issues = []
+        self.log(f"Відкрито проєкт гри «{self.project.name}» у {self.project.root}")
         return self.project
 
-    def sync_corridor(self) -> None:
-        """Етап «Задум» пройдено, коли паспорт гри затверджено."""
-        idea = self.corridor.stages[0]
-        approved = bool(self.passport and self.passport.approved)
-        idea.state = StageState.DONE if approved else StageState.WAITING
+    def on_passport_approved(self) -> bool:
+        """Людина затвердила паспорт. Якщо агент чекав на це на «Задумі» — йдемо далі. True — можна продовжити."""
+        run = self.corridor
+        if self.passport and self.passport.approved and run.current() and run.current().id == "idea":
+            run.log("human", "Ви затвердили паспорт гри")
+            run.next_stage()
+            if run.status == WAITING:
+                run.set_status(PAUSED)
+            return True
+        return False
 
     # --- паспорт гри ------------------------------------------------------
     def auto_values(self) -> dict[str, str]:
@@ -108,7 +121,6 @@ class Orchestrator:
         passport.values.update(self.auto_values())
         self.passport = passport
         passport.save(self.project.root, self.sources.to_markdown() if self.sources else "")
-        self.sync_corridor()
         q_done, q_total = passport.quick_progress()
         state = "затверджено" if passport.approved else "чернетка"
         self.log(f"Паспорт гри збережено: обов'язкові {q_done}/{q_total}, {state}.")
@@ -160,8 +172,7 @@ class Orchestrator:
             return "Увімкніть роз'єм «Git · версії гри» в каталозі роз'ємів"
         if git.check().status != Status.READY:
             return git.check().message
-        done, total = self.corridor.progress()
-        msg = message or f"Версія гри: етапів {done}/{total}"
+        msg = message or f"Версія гри: {self.corridor.label()}"
         report = git.save_version(self.project.root, msg)
         self.log(report)
         return report
@@ -192,23 +203,3 @@ class Orchestrator:
 
     def sources_summary(self) -> str:
         return self.sources.summary() if self.sources else "Джерела: гра не вибрана"
-
-    def start(self) -> bool:
-        stage = self.corridor.current()
-        if stage is None:
-            self.log("Усі етапи пройдено.")
-            return False
-        if self.passport is None or not self.passport.quick_complete():
-            need = ", ".join(self.passport.missing_quick()) if self.passport else "паспорт"
-            self.log(f"Заповніть обов'язкові поля паспорта гри: {need}")
-            return False
-        missing = self.missing_for_current_stage()
-        if missing:
-            self.log(f"Етап «{stage.title}» не може стартувати. Бракує: {', '.join(missing)}")
-            return False
-        if stage.id == "idea" and not self.passport.approved:
-            self.log("Етап «Задум»: агент доповнить паспорт, після чого його треба затвердити. "
-                     "Виконання агентом з'явиться в наступній версії.")
-            return True
-        self.log(f"Етап «{stage.title}» готовий до старту. Виконання агентом з'явиться в наступній версії.")
-        return True

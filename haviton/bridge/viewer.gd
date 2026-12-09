@@ -177,7 +177,7 @@ func _handle(cmd: Dictionary) -> void:
 			_send({"type": "removed", "id": id})
 		"clear":
 			for n in models.values():
-				n.queue_free()
+				n.free()
 			models.clear()
 			_send({"type": "cleared"})
 		"orbit":
@@ -203,6 +203,8 @@ func _handle(cmd: Dictionary) -> void:
 				"yaw": yaw, "pitch": pitch, "distance": distance, "models": boxes,
 				"viewport": [get_viewport().size.x, get_viewport().size.y],
 				"current_camera": get_viewport().get_camera_3d() == cam})
+		"spawn_shape":
+			_spawn_shape(cmd)
 		"spawn_box":
 			var mi := MeshInstance3D.new()
 			var bm := BoxMesh.new()
@@ -254,6 +256,51 @@ func _spawn(cmd: Dictionary) -> void:
 	_send({"type": "spawned", "id": id, "name": str(node.name),
 		"size": [snappedf(box.size.x, 0.01), snappedf(box.size.y, 0.01), snappedf(box.size.z, 0.01)]})
 	print("[Haviton] модель у сцені: ", id)
+
+
+func _spawn_shape(cmd: Dictionary) -> void:
+	var id := str(cmd.get("id", "shape"))
+	var sz = cmd.get("size", [1, 1, 1])
+	var size := Vector3(float(sz[0]), float(sz[1]), float(sz[2]))
+	var mesh: PrimitiveMesh
+	match str(cmd.get("shape", "box")):
+		"sphere":
+			var m := SphereMesh.new()
+			m.radius = size.x * 0.5
+			m.height = size.y
+			mesh = m
+		"cylinder":
+			var m := CylinderMesh.new()
+			m.top_radius = size.x * 0.5
+			m.bottom_radius = size.x * 0.5
+			m.height = size.y
+			mesh = m
+		"capsule":
+			var m := CapsuleMesh.new()
+			m.radius = size.x * 0.5
+			m.height = max(size.y, size.x)
+			mesh = m
+		"plane":
+			var m := PlaneMesh.new()
+			m.size = Vector2(size.x, size.z)
+			mesh = m
+		_:
+			var m := BoxMesh.new()
+			m.size = size
+			mesh = m
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.name = id
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color.from_string(str(cmd.get("color", "#9aa0aa")), Color(0.6, 0.62, 0.66))
+	mat.roughness = 0.85
+	mi.material_override = mat
+	var p = cmd.get("position", [0, 0, 0])
+	if models.has(id):
+		models[id].queue_free()
+	add_child(mi)
+	mi.position = Vector3(float(p[0]), float(p[1]), float(p[2]))
+	models[id] = mi
 
 
 func _aabb(n: Node) -> AABB:
