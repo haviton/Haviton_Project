@@ -12,19 +12,22 @@ import sys
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QComboBox, QDockWidget, QFormLayout, QInputDialog, QLabel, QMainWindow,
+    QApplication, QComboBox, QDockWidget, QFormLayout, QInputDialog, QLabel, QMainWindow,
     QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QTabWidget, QToolBar,
     QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .. import APP_NAME, VERSION
 from ..core.connector import Status
+from ..core.issues import ERROR, WARNING
 from ..core.corridor import StageState
 from ..core.orchestrator import Orchestrator
 from ..core.sources import KIND_LABEL
 from ..core.workspace import GameProject
 from . import theme
+from .code_view import CodeView
 from .connector_dialog import ConnectorDialog
+from .issues_view import IssuesView
 from .passport_dialog import PassportDialog
 from .sources_dialog import SourcesDialog
 from .workspace_views import GameView, OverviewView, SceneView
@@ -156,6 +159,11 @@ class MainWindow(QMainWindow):
             tb.addWidget(b)
         tb.addWidget(self._spacer())
 
+        self.btn_theme = QToolButton()
+        self.btn_theme.setToolTip("Світла / темна тема")
+        self.btn_theme.clicked.connect(lambda: self.set_theme("dark" if theme.MODE == "light" else "light"))
+        tb.addWidget(self.btn_theme)
+
         self.chip_godot = QLabel()
         self.chip_ai = QLabel()
         self.chip_budget = QLabel()
@@ -182,6 +190,9 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.overview, "◧  Огляд")
         self.tabs.addTab(self.scene_view, "⬡  Сцена")
         self.tabs.addTab(self.game_view, "▶  Гра")
+        self.code_view = CodeView()
+        self.code_view.saved.connect(lambda path: self._append_log(f"Збережено файл: {path}"))
+        self.tabs.addTab(self.code_view, "‹/›  Код")
         self.setCentralWidget(self.tabs)
 
     def _dock(self, title: str, name: str, widget: QWidget, area) -> QDockWidget:
@@ -212,6 +223,9 @@ class MainWindow(QMainWindow):
         self.agent_log.setReadOnly(True)
         self.agent_log.setPlaceholderText("Тут агент розповідатиме, що робить на кожному етапі.")
         self.console.addTab(self.log_view, "Журнал")
+        self.issues_view = IssuesView()
+        self.issues_view.open_location.connect(self.open_code_location)
+        self.console.addTab(self.issues_view, "Помилки")
         self.console.addTab(self.godot_log, "Godot")
         self.console.addTab(self.agent_log, "Агент")
         self.dock_console = self._dock("Консоль", "dock_console", self.console, Qt.BottomDockWidgetArea)
@@ -226,6 +240,11 @@ class MainWindow(QMainWindow):
         self.sources_label = QLabel()
         self.stage_label = QLabel()
         sb.addWidget(self.project_label, 1)
+        self.issues_button = QPushButton()
+        self.issues_button.setObjectName("flat")
+        self.issues_button.setToolTip("Відкрити вкладку «Помилки»")
+        self.issues_button.clicked.connect(self.show_issues)
+        sb.addPermanentWidget(self.issues_button)
         sb.addPermanentWidget(self.sources_label)
         sb.addPermanentWidget(self.passport_label)
         sb.addPermanentWidget(self.stage_label)
@@ -259,6 +278,11 @@ class MainWindow(QMainWindow):
         view = bar.addMenu("Вигляд")
         for d in (self.dock_project, self.dock_inspector, self.dock_console):
             view.addAction(d.toggleViewAction())
+        view.addSeparator()
+        self.act_light = act(view, "Світла тема", lambda: self.set_theme("light"))
+        self.act_dark = act(view, "Темна тема", lambda: self.set_theme("dark"))
+        for a in (self.act_light, self.act_dark):
+            a.setCheckable(True)
         view.addSeparator()
         act(view, "Скинути розкладку панелей", self._reset_layout)
 
@@ -315,6 +339,20 @@ class MainWindow(QMainWindow):
         self.btn_play.setEnabled(has_project)
 
         self._fill_tree()
+
+        # код і помилки
+        root = orc.project.root if has_project else None
+        if root != self.code_view.root:
+            self.code_view.set_root(root)
+        issues = orc.collect_issues()
+        self.issues_view.set_issues(issues)
+        n_err = sum(1 for i in issues if i.level == ERROR)
+        n_warn = sum(1 for i in issues if i.level == WARNING)
+        self.console.setTabText(self.console.indexOf(self.issues_view), f"Помилки ({n_err + n_warn})")
+        self.issues_button.setText(f"⛔ {n_err}   ⚠ {n_warn}")
+        self.btn_theme.setText("☾" if theme.MODE == "light" else "☀")
+        self.act_light.setChecked(theme.MODE == "light")
+        self.act_dark.setChecked(theme.MODE == "dark")
 
         # огляд
         ov = self.overview
@@ -476,6 +514,26 @@ class MainWindow(QMainWindow):
             self._open_sources()
         elif data[0] == "connector":
             self._edit_connector_id(data[1])
+
+    # ================================================================ тема, код, помилки
+    def set_theme(self, mode: str) -> None:
+        theme.apply(QApplication.instance(), mode)
+        QSettings("haviton", "Haviton").setValue("theme", mode)
+        self.code_view.retheme()
+        for w in (self.scene_view, self.game_view, self.overview.stepper):
+            w.update()
+        self.refresh_all()
+
+    def show_issues(self) -> None:
+        self.dock_console.show()
+        self.console.setCurrentWidget(self.issues_view)
+
+    def open_code_location(self, file: str, line: int) -> None:
+        if not self.orc.project:
+            return
+        same = {i.line for i in self.orc.collect_issues() if i.file == file and i.line and i.level == ERROR}
+        self.tabs.setCurrentWidget(self.code_view)
+        self.code_view.open_file(self.orc.project.root / file, line, same)
 
     # ================================================================ дії
     def _append_log(self, text: str) -> None:

@@ -13,6 +13,7 @@ from ..connectors import default_connectors
 from . import config
 from .connector import Connector, Status
 from .corridor import Corridor, StageState
+from .issues import ERROR, INFO, WARNING, Issue
 from .passport import Passport
 from .sources import SourceLibrary
 from .workspace import GameProject
@@ -26,6 +27,7 @@ class Orchestrator:
         self.project: GameProject | None = None
         self.passport: Passport | None = None
         self.sources: SourceLibrary | None = None
+        self.external_issues: list[Issue] = []   # від Godot і агента
         self._log_cb = log or (lambda _t: None)
         self.load_settings()
 
@@ -114,6 +116,36 @@ class Orchestrator:
         a_done, a_total = self.passport.filled_total()
         state = "✓ затверджено" if self.passport.approved else "не затверджено"
         return f"Паспорт: обов'язкові {q_done}/{q_total} · усього {a_done}/{a_total} · {state}"
+
+    # --- помилки й попередження --------------------------------------------
+    def add_issue(self, issue: Issue) -> None:
+        self.external_issues.append(issue)
+
+    def clear_issues(self, source: str | None = None) -> None:
+        self.external_issues = [i for i in self.external_issues if source and i.source != source]
+
+    def collect_issues(self) -> list[Issue]:
+        """Усе, що зараз заважає або варто знати: роз'єми, джерела, паспорт + повідомлення Godot/агента."""
+        issues: list[Issue] = []
+        for c in self.connectors:
+            r = c.check()
+            if r.status == Status.ERROR:
+                issues.append(Issue(ERROR, "Станція", f"Роз'єм «{c.name}»: {r.message}"))
+            elif r.status == Status.NOT_CONFIGURED:
+                issues.append(Issue(WARNING, "Станція", f"Роз'єм «{c.name}» не налаштовано: {r.message}"))
+        if self.sources:
+            for s in self.sources.sources:
+                if s.status == "помилка":
+                    issues.append(Issue(WARNING, "Станція", f"Джерело «{s.title}»: {s.message}"))
+        if self.passport:
+            missing = self.passport.missing_quick()
+            if missing:
+                issues.append(Issue(WARNING, "Станція", "Паспорт гри: не заповнено " + ", ".join(missing)))
+            elif not self.passport.approved:
+                issues.append(Issue(INFO, "Станція", "Паспорт гри заповнено — його можна затвердити"))
+        elif not self.project:
+            issues.append(Issue(INFO, "Станція", "Створіть або відкрийте гру, щоб почати"))
+        return issues + self.external_issues
 
     def sources_summary(self) -> str:
         return self.sources.summary() if self.sources else "Джерела: гра не вибрана"

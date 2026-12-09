@@ -28,9 +28,9 @@ class SceneView(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
         g = QLinearGradient(0, 0, 0, h)
-        g.setColorAt(0, QColor("#2a2e38"))
-        g.setColorAt(0.55, QColor("#1c1f26"))
-        g.setColorAt(1, QColor("#121317"))
+        g.setColorAt(0, QColor(theme.C["scene_top"]))
+        g.setColorAt(0.55, QColor(theme.C["scene_mid"]))
+        g.setColorAt(1, QColor(theme.C["scene_bottom"]))
         p.fillRect(self.rect(), g)
 
         horizon = h * 0.42
@@ -38,7 +38,7 @@ class SceneView(QWidget):
         # лінії, що сходяться до горизонту
         for i in range(-24, 25):
             alpha = 70 if i % 4 else 120
-            p.setPen(QPen(QColor(120, 128, 145, alpha), 1))
+            p.setPen(QPen(QColor(*theme.C["scene_grid"], alpha), 1))
             p.drawLine(QPointF(cx + i * 18, horizon), QPointF(cx + i * w / 6, h))
         # поперечні лінії з перспективою
         y = horizon
@@ -46,7 +46,7 @@ class SceneView(QWidget):
         k = 0
         while y < h:
             alpha = 60 if k % 4 else 110
-            p.setPen(QPen(QColor(120, 128, 145, alpha), 1))
+            p.setPen(QPen(QColor(*theme.C["scene_grid"], alpha), 1))
             p.drawLine(QPointF(0, y), QPointF(w, y))
             y += step
             step *= 1.18
@@ -72,10 +72,10 @@ class SceneView(QWidget):
             p.drawText(QPointF(gx + dx * 1.3 - 4, gy + dy * 1.3 + 4), label)
 
         # підпис
-        p.setPen(QColor(theme.TEXT))
+        p.setPen(QColor(theme.C['text']))
         p.setFont(QFont("Segoe UI", 13, QFont.DemiBold))
         p.drawText(QRectF(0, h * 0.16, w, 30), Qt.AlignCenter, self.title)
-        p.setPen(QColor(theme.MUTED))
+        p.setPen(QColor(theme.C['muted']))
         p.setFont(QFont("Segoe UI", 9))
         p.drawText(QRectF(w * 0.15, h * 0.16 + 30, w * 0.7, 44), Qt.AlignCenter | Qt.TextWordWrap, self.hint)
         p.end()
@@ -85,16 +85,16 @@ class GameView(QWidget):
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(self.rect(), QColor("#0d0e11"))
+        p.fillRect(self.rect(), QColor(theme.C["game_bg"]))
         w, h = self.width(), self.height()
         r = 34
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(240, 138, 44, 60))
         p.drawEllipse(QPointF(w / 2, h / 2 - 20), r, r)
-        p.setBrush(QColor(theme.ACCENT))
+        p.setBrush(QColor(theme.C['accent']))
         tri = [QPointF(w / 2 - 9, h / 2 - 34), QPointF(w / 2 - 9, h / 2 - 6), QPointF(w / 2 + 15, h / 2 - 20)]
         p.drawPolygon(tri)
-        p.setPen(QColor(theme.MUTED))
+        p.setPen(QColor("#9aa0ab"))
         p.setFont(QFont("Segoe UI", 10))
         p.drawText(QRectF(0, h / 2 + 24, w, 24), Qt.AlignCenter,
                    "Тут з'явиться гра, коли Godot її запустить")
@@ -127,7 +127,7 @@ class StageStepper(QWidget):
         y = 30
         current = next((i for i, s in enumerate(self.stages) if s.state != StageState.DONE), n)
         for i in range(n - 1):
-            color = QColor(theme.ACCENT) if i < current else QColor(theme.BORDER)
+            color = QColor(theme.C['accent']) if i < current else QColor(theme.C['border'])
             p.setPen(QPen(color, 3))
             p.drawLine(QPointF(xs[i] + 15, y), QPointF(xs[i + 1] - 15, y))
         for i, s in enumerate(self.stages):
@@ -135,18 +135,18 @@ class StageStepper(QWidget):
             active = i == current
             if done:
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(theme.ACCENT))
+                p.setBrush(QColor(theme.C['accent']))
             elif active:
-                p.setPen(QPen(QColor(theme.ACCENT), 2))
-                p.setBrush(QColor(theme.PANEL_2))
+                p.setPen(QPen(QColor(theme.C['accent']), 2))
+                p.setBrush(QColor(theme.C['panel_2']))
             else:
-                p.setPen(QPen(QColor("#3a3e48"), 2))
-                p.setBrush(QColor(theme.PANEL_2))
+                p.setPen(QPen(QColor(theme.C["scroll"]), 2))
+                p.setBrush(QColor(theme.C['panel_2']))
             p.drawEllipse(QPointF(xs[i], y), 14, 14)
-            p.setPen(QColor("#1a1205") if done else QColor(theme.TEXT if active else theme.MUTED))
+            p.setPen(QColor(theme.C["accent_text"]) if done else QColor(theme.C['text'] if active else theme.C['muted']))
             p.setFont(QFont("Segoe UI", 9, QFont.Bold))
             p.drawText(QRectF(xs[i] - 14, y - 14, 28, 28), Qt.AlignCenter, "✓" if done else str(i + 1))
-            p.setPen(QColor(theme.TEXT if (done or active) else theme.MUTED))
+            p.setPen(QColor(theme.C['text'] if (done or active) else theme.C['muted']))
             p.setFont(QFont("Segoe UI", 9, QFont.DemiBold if active else QFont.Normal))
             p.drawText(QRectF(xs[i] - 70, y + 22, 140, 36), Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, s.title)
         p.end()

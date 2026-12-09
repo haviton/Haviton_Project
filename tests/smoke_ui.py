@@ -100,7 +100,46 @@ dlg._close()
 win.refresh_all()
 assert "затверджено" in win.passport_label.text()
 win.orc.check_all()
+
+# --- приклад коду гри й помилки від Godot (для знімків; у роботі їх створюватиме агент і Godot) ---
+from haviton.core.issues import ERROR, Issue  # noqa: E402
+
+godot_dir = win.orc.project.root / "godot"
+(godot_dir / "scripts").mkdir(parents=True, exist_ok=True)
+(godot_dir / "scripts" / "player.gd").write_text("""extends CharacterBody3D
+## Герой: юнга Джим. Ходить, стрибає, підбирає предмети.
+
+@export var speed: float = 5.0
+@export var jump_velocity: float = 4.5
+var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
+var coins := 0
+
+signal coin_collected(total: int)
+
+
+func _physics_process(delta: float) -> void:
+	if not is_on_floor():
+		velocity.y -= gravity * delta
+	if Input.is_action_just_pressed("jump") and is_on_floor():
+		velocity.y = jump_velocity
+
+	var input_dir := Input.get_vector("left", "right", "forward", "back")
+	var direction := (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
+	velocity.x = direction.x * speed
+	velocity.z = direction.z * speed
+	move_and_slide()
+
+
+func collect_coin() -> void:
+	coins += 1
+	coin_collected.emit(coins)
+	$Sounds/Coin.play()  # звук монети
+""", encoding="utf-8")
+(godot_dir / "project.godot").write_text('config_version=5\n\n[application]\nconfig/name="Острів скарбів"\n', encoding="utf-8")
+win.orc.add_issue(Issue(ERROR, "Godot", "Вузол «Sounds/Coin» не знайдено в сцені player.tscn",
+                        "godot/scripts/player.gd", 30))
 win.refresh_all()
+
 win.select_in_tree(("passport",))
 win.tabs.setCurrentIndex(0)
 shot(win, "0_redaktor_ohliad.png")
@@ -108,9 +147,16 @@ win.select_in_tree(("connector", "ai_model"))
 win.tabs.setCurrentIndex(1)
 shot(win, "0_redaktor_scena.png")
 win.select_in_tree(("stage", 1))
-win.tabs.setCurrentIndex(2)
+win.show_issues()
+win.open_code_location("godot/scripts/player.gd", 30)
+shot(win, "0_redaktor_kod.png")
+
+win.set_theme("dark")
+shot(win, "0_temna_kod.png")
+win.tabs.setCurrentIndex(0)
 win.console.setCurrentIndex(0)
-shot(win, "0_redaktor_hra.png")
+shot(win, "0_temna_ohliad.png")
+win.set_theme("light")
 win.tabs.setCurrentIndex(0)
 shot(ConnectorDialog(win.orc.connector("ai_model"), win), "5_rozyem_shi.png")
 md = open(os.path.join(win.orc.project.root, "design", "passport.md"), encoding="utf-8").read()
