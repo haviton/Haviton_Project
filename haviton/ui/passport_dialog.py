@@ -124,6 +124,8 @@ class PassportDialog(QDialog):
             lay.addWidget(intro)
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        form.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
+        form.setLabelAlignment(Qt.AlignLeft | Qt.AlignTop)
         for f in section.fields:
             if quick and not f.quick:
                 continue
@@ -134,8 +136,8 @@ class PassportDialog(QDialog):
             form.addRow(label, w)
             self.rows[f.key] = (label, w)
         self.forms[section.key] = form
-        lay.addLayout(form)
-        lay.addStretch()
+        lay.addLayout(form, 0)
+        lay.addStretch(1)
         note = QLabel("* — обов'язкове в швидкому режимі. Наведіть мишу на поле, щоб побачити підказку.")
         note.setStyleSheet("color: #9a9ca5;")
         lay.addWidget(note)
@@ -156,6 +158,7 @@ class PassportDialog(QDialog):
             w = QPlainTextEdit(value)
             w.setPlaceholderText(f.example)
             w.setFixedHeight(80)
+            w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             w.textChanged.connect(self._refresh)
             self.widgets[f.key] = w
             return w
