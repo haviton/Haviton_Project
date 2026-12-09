@@ -137,7 +137,7 @@ func collect_coin() -> void:
 """, encoding="utf-8")
 (godot_dir / "project.godot").write_text('config_version=5\n\n[application]\nconfig/name="Острів скарбів"\n', encoding="utf-8")
 win.orc.add_issue(Issue(ERROR, "Godot", "Вузол «Sounds/Coin» не знайдено в сцені player.tscn",
-                        "godot/scripts/player.gd", 30))
+                        "godot/scripts/player.gd", 28))
 win.refresh_all()
 
 win.select_in_tree(("passport",))
@@ -148,7 +148,7 @@ win.tabs.setCurrentIndex(1)
 shot(win, "0_redaktor_scena.png")
 win.select_in_tree(("stage", 1))
 win.show_issues()
-win.open_code_location("godot/scripts/player.gd", 30)
+win.open_code_location("godot/scripts/player.gd", 28)
 shot(win, "0_redaktor_kod.png")
 
 win.set_theme("dark")

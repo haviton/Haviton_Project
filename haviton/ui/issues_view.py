@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QPushButton, QTreeWidget
 from ..core.issues import ERROR, INFO, WARNING, Issue
 from . import theme
 
-ICON = {ERROR: "⛔", WARNING: "⚠", INFO: "ℹ"}
+ICON = {ERROR: "⛔", WARNING: "⚠️", INFO: "ℹ️"}
 COLOR = {ERROR: theme.ERR, WARNING: theme.WARN, INFO: theme.BLUE}
 
 

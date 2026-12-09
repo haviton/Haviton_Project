@@ -291,7 +291,12 @@ class CodeView(QWidget):
         self.saved.emit(str(self.path))
 
     def retheme(self):
+        was_loading, self._loading = self._loading, True
+        modified = self.btn_save.isEnabled()
         self.highlighter.rebuild()
+        self._loading = was_loading
+        if self.path:
+            self._show_name(modified=modified)
         self.editor._highlight_line()
         self.editor.gutter.update()
 
