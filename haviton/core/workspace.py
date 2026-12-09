@@ -33,7 +33,7 @@ class GameProject:
                 "created": dt.datetime.now().isoformat(timespec="seconds"),
                 "versions": [],
             }, ensure_ascii=False, indent=2), encoding="utf-8")
-        return cls(root, name)
+        return cls(root, cls.display_name(str(storage_folder), root.name) if meta.exists() else name)
 
     @staticmethod
     def list_projects(storage_folder: str) -> list[str]:
@@ -41,6 +41,14 @@ class GameProject:
         if not base.is_dir():
             return []
         return sorted(p.name for p in base.iterdir() if (p / "haviton.json").exists())
+
+    @staticmethod
+    def display_name(storage_folder: str, folder_name: str) -> str:
+        try:
+            meta = json.loads((Path(storage_folder) / folder_name / "haviton.json").read_text(encoding="utf-8"))
+            return meta.get("name") or folder_name
+        except (OSError, ValueError):
+            return folder_name
 
     def log(self, text: str) -> None:
         stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")

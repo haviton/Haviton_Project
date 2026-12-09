@@ -67,10 +67,17 @@ class Inspector(QWidget):
 
     def _clear(self):
         while self.form.rowCount():
-            self.form.removeRow(0)
+            row = self.form.takeRow(0)
+            for item in (row.labelItem, row.fieldItem):
+                if item and item.widget():
+                    item.widget().hide()
+                    item.widget().setParent(None)
+                    item.widget().deleteLater()
         while self.buttons.count():
             w = self.buttons.takeAt(0).widget()
             if w:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
 
     def show_item(self, title: str, subtitle: str, rows: list[tuple[str, str]],
@@ -145,11 +152,11 @@ class MainWindow(QMainWindow):
         self.btn_play.setToolTip("Старт коридору етапів (F5)")
         self.btn_play.clicked.connect(self._start)
         self.btn_pause = QToolButton()
-        self.btn_pause.setText("⏸")
+        self.btn_pause.setText("❚❚")
         self.btn_pause.setToolTip("Пауза агента")
         self.btn_pause.setEnabled(False)
         self.btn_step = QToolButton()
-        self.btn_step.setText("⏭")
+        self.btn_step.setText("▸❚")
         self.btn_step.setToolTip("Наступний крок")
         self.btn_step.setEnabled(False)
         for b in (self.btn_play, self.btn_pause, self.btn_step):
@@ -297,9 +304,10 @@ class MainWindow(QMainWindow):
         folder = orc.connector("storage").value("folder")
         self.project_combo.blockSignals(True)
         self.project_combo.clear()
-        self.project_combo.addItems(GameProject.list_projects(folder))
+        for folder_name in GameProject.list_projects(folder):
+            self.project_combo.addItem(GameProject.display_name(folder, folder_name), folder_name)
         if has_project:
-            self.project_combo.setCurrentIndex(self.project_combo.findText(orc.project.root.name))
+            self.project_combo.setCurrentIndex(self.project_combo.findData(orc.project.root.name))
         self.project_combo.blockSignals(False)
 
         godot = orc.connector("godot").check()
@@ -487,7 +495,7 @@ class MainWindow(QMainWindow):
 
     def _project_chosen(self, index: int):
         if index >= 0:
-            self._open_project(self.project_combo.itemText(index))
+            self._open_project(self.project_combo.itemData(index) or self.project_combo.itemText(index))
 
     def _open_project(self, name: str):
         try:

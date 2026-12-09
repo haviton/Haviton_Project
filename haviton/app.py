@@ -16,8 +16,7 @@ STYLE = theme.STYLE
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setStyle("Fusion")
-    app.setStyleSheet(STYLE)
+    theme.apply(app)
     win = MainWindow()
     win.show()
     return app.exec()

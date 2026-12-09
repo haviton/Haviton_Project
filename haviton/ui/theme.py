@@ -15,7 +15,6 @@ ERR = "#f0616d"
 STYLE = f"""
 * {{ font-family: "Segoe UI", "Inter", sans-serif; font-size: 9.5pt; color: {TEXT}; }}
 QMainWindow, QDialog {{ background: {BG}; }}
-QWidget {{ background: transparent; }}
 QMainWindow::separator {{ background: {BG}; width: 4px; height: 4px; }}
 QMainWindow::separator:hover {{ background: {ACCENT}; }}
 
@@ -52,6 +51,8 @@ QTreeWidget, QListWidget {{ background: {PANEL}; border: none; outline: 0; }}
 QTreeWidget::item, QListWidget::item {{ padding: 4px 2px; border-radius: 4px; }}
 QTreeWidget::item:selected, QListWidget::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; }}
 QTreeWidget::item:hover, QListWidget::item:hover {{ background: #24272e; }}
+QTreeView::branch {{ background: {PANEL}; }}
+QTreeView::branch:selected {{ background: {PANEL}; }}
 QHeaderView::section {{ background: {PANEL}; border: none; color: {MUTED}; }}
 
 QLineEdit, QPlainTextEdit, QComboBox {{ background: {PANEL_2}; border: 1px solid {BORDER}; border-radius: 6px;
@@ -92,3 +93,24 @@ QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 QToolTip {{ background: {PANEL}; color: {TEXT}; border: 1px solid {BORDER}; padding: 6px; border-radius: 6px; }}
 """
+
+
+def apply(app) -> None:
+    """Темна палітра для всіх вікон + таблиця стилів."""
+    from PySide6.QtGui import QColor, QPalette
+
+    app.setStyle("Fusion")
+    pal = QPalette()
+    for role, color in (
+        (QPalette.Window, PANEL), (QPalette.WindowText, TEXT), (QPalette.Base, PANEL_2),
+        (QPalette.AlternateBase, PANEL), (QPalette.Text, TEXT), (QPalette.Button, PANEL_2),
+        (QPalette.ButtonText, TEXT), (QPalette.ToolTipBase, PANEL), (QPalette.ToolTipText, TEXT),
+        (QPalette.PlaceholderText, "#6b6f7a"), (QPalette.Highlight, ACCENT), (QPalette.HighlightedText, "#1a1205"),
+        (QPalette.Link, ACCENT),
+    ):
+        pal.setColor(role, QColor(color))
+    pal.setColor(QPalette.Disabled, QPalette.Text, QColor("#5b5f69"))
+    pal.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#5b5f69"))
+    pal.setColor(QPalette.Disabled, QPalette.WindowText, QColor("#5b5f69"))
+    app.setPalette(pal)
+    app.setStyleSheet(STYLE)

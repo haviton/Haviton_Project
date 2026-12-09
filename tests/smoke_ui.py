@@ -20,7 +20,6 @@ os.makedirs(SHOTS, exist_ok=True)
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from haviton.app import STYLE  # noqa: E402
 from haviton.core.passport import quick_fields  # noqa: E402
 from haviton.core.sources import OK  # noqa: E402
 from haviton.ui.connector_dialog import ConnectorDialog  # noqa: E402
@@ -29,8 +28,9 @@ from haviton.ui.passport_dialog import PassportDialog  # noqa: E402
 from haviton.ui.sources_dialog import SourcesDialog  # noqa: E402
 
 app = QApplication(sys.argv)
-app.setStyle("Fusion")
-app.setStyleSheet(STYLE)
+from haviton.ui import theme  # noqa: E402
+
+theme.apply(app)
 f = app.font()
 f.setFamily("Segoe UI")
 app.setFont(f)
