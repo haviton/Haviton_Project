@@ -36,7 +36,8 @@ void fragment() {
 	col = mix(col, axis_x, ax);
 	col = mix(col, axis_z, az);
 	ALBEDO = col;
-	ROUGHNESS = 0.92;
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.05;
 }
 """
 
@@ -75,7 +76,7 @@ func _build_world() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.9
+	env.ambient_light_energy = 0.55
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	var we := WorldEnvironment.new()
 	we.environment = env
@@ -83,7 +84,7 @@ func _build_world() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, -35, 0)
-	sun.light_energy = 1.25
+	sun.light_energy = 1.0
 	sun.shadow_enabled = true
 	add_child(sun)
 
@@ -180,6 +181,31 @@ func _handle(cmd: Dictionary) -> void:
 		"stream":
 			streaming = bool(cmd.get("on", true))
 			stream_fps = clamp(float(cmd.get("fps", stream_fps)), 1.0, 30.0)
+		"info":
+			var boxes := {}
+			for id in models:
+				var b := _aabb(models[id])
+				boxes[id] = {"pos": [b.position.x, b.position.y, b.position.z], "size": [b.size.x, b.size.y, b.size.z],
+					"meshes": models[id].find_children("*", "MeshInstance3D", true, false).size()}
+			var o := cam.global_position
+			_send({"type": "info", "camera": [o.x, o.y, o.z], "target": [target.x, target.y, target.z],
+				"yaw": yaw, "pitch": pitch, "distance": distance, "models": boxes,
+				"viewport": [get_viewport().size.x, get_viewport().size.y],
+				"current_camera": get_viewport().get_camera_3d() == cam})
+		"spawn_box":
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.8, 0.8, 0.8)
+			mi.mesh = bm
+			var m := StandardMaterial3D.new()
+			m.albedo_color = Color(0.9, 0.2, 0.2)
+			mi.material_override = m
+			add_child(mi)
+			var bp = cmd.get("position", [0, 0.4, 0])
+			mi.position = Vector3(float(bp[0]), float(bp[1]), float(bp[2]))
+			models[str(cmd.get("id", "box"))] = mi
+			_frame_all()
+			_send({"type": "spawned", "id": str(cmd.get("id", "box")), "name": "Box", "size": [0.8, 0.8, 0.8]})
 		"list":
 			var items := []
 			for id in models:

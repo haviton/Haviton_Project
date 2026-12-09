@@ -218,8 +218,20 @@ if godot_exe:
     print("Godot повідомлення:", [m.get("type") for m in got][-6:], "кадр:", win.scene_view.image is not None,
           f"{win.godot.fps:.1f} к/с")
     assert any(m.get("type") == "spawned" for m in got), "модель не з'явилася в сцені Godot"
+    win.godot.send({"cmd": "info"})
+    QTest.qWait(1500)
+    print("Godot info 1:", [m for m in got if m.get("type") == "info"][-1:])
+    if win.scene_view.image is not None:
+        win.scene_view.image.save(os.path.join(SHOTS, "debug_kadr_1.png"))
+    win.godot.send({"cmd": "spawn_box", "id": "test_box", "position": [1.5, 0.4, 0]})
+    QTest.qWait(1500)
+    win.godot.send({"cmd": "info"})
+    QTest.qWait(1500)
+    print("Godot info 2:", [m for m in got if m.get("type") == "info"][-1:])
+    if win.scene_view.image is not None:
+        win.scene_view.image.save(os.path.join(SHOTS, "debug_kadr_2.png"))
+    win.godot.send({"cmd": "remove", "id": "test_box"})
     win.godot.orbit(-140, 12)
-    win.godot.zoom(1)
     QTest.qWait(1500)
     win.refresh_all()
     win.select_in_tree(("scene",))
