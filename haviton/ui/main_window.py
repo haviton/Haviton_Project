@@ -40,64 +40,57 @@ def _dot(color: str) -> str:
 
 
 class Inspector(QWidget):
-    """Права панель: властивості вибраного елемента та дії з ним."""
+    """Права панель: властивості вибраного елемента та дії з ним.
+
+    Вміст будується заново при кожному виборі — так не лишається слідів попереднього елемента.
+    """
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.lay = QVBoxLayout(self)
-        self.lay.setContentsMargins(14, 12, 14, 12)
-        self.title = QLabel()
-        self.title.setObjectName("h2")
-        self.title.setWordWrap(True)
-        self.subtitle = QLabel()
-        self.subtitle.setObjectName("muted")
-        self.subtitle.setWordWrap(True)
-        self.form = QFormLayout()
-        self.form.setLabelAlignment(Qt.AlignLeft)
-        self.form.setVerticalSpacing(8)
-        self.buttons = QVBoxLayout()
-        self.lay.addWidget(self.title)
-        self.lay.addWidget(self.subtitle)
-        self.lay.addSpacing(8)
-        self.lay.addLayout(self.form)
-        self.lay.addSpacing(10)
-        self.lay.addLayout(self.buttons)
-        self.lay.addStretch()
+        self.outer = QVBoxLayout(self)
+        self.outer.setContentsMargins(0, 0, 0, 0)
+        self.body: QWidget | None = None
         self.show_empty()
-
-    def _clear(self):
-        while self.form.rowCount():
-            row = self.form.takeRow(0)
-            for item in (row.labelItem, row.fieldItem):
-                if item and item.widget():
-                    item.widget().hide()
-                    item.widget().setParent(None)
-                    item.widget().deleteLater()
-        while self.buttons.count():
-            w = self.buttons.takeAt(0).widget()
-            if w:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
 
     def show_item(self, title: str, subtitle: str, rows: list[tuple[str, str]],
                   actions: list[tuple[str, object, bool]] = ()):
-        self._clear()
-        self.title.setText(title)
-        self.subtitle.setText(subtitle)
+        if self.body is not None:
+            self.outer.removeWidget(self.body)
+            self.body.hide()
+            self.body.deleteLater()
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(14, 12, 14, 12)
+        t = QLabel(title)
+        t.setObjectName("h2")
+        t.setWordWrap(True)
+        sub = QLabel(subtitle)
+        sub.setObjectName("muted")
+        sub.setWordWrap(True)
+        lay.addWidget(t)
+        lay.addWidget(sub)
+        lay.addSpacing(8)
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignLeft)
+        form.setVerticalSpacing(8)
         for k, v in rows:
             key = QLabel(k)
             key.setObjectName("muted")
             val = QLabel(v)
             val.setWordWrap(True)
             val.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            self.form.addRow(key, val)
+            form.addRow(key, val)
+        lay.addLayout(form)
+        lay.addSpacing(10)
         for text, slot, primary in actions:
             b = QPushButton(text)
             if primary:
                 b.setObjectName("primary")
             b.clicked.connect(slot)
-            self.buttons.addWidget(b)
+            lay.addWidget(b)
+        lay.addStretch()
+        self.outer.addWidget(body)
+        self.body = body
 
     def show_empty(self):
         self.show_item("Інспектор", "Виберіть елемент у панелі «Проєкт», щоб побачити його властивості.", [])
