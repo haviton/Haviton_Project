@@ -190,6 +190,48 @@ hist = win.orc.connector("git").history(win.orc.project.root)
 assert hist, "Git не зберіг версію"
 win.refresh_all()
 
+# --- живий зв'язок з Godot ---
+godot_exe = os.environ.get("HAVITON_TEST_GODOT")
+if godot_exe:
+    g = win.orc.connector("godot")
+    g.values["godot_path"] = godot_exe
+    g.values["render_driver"] = os.environ.get("HAVITON_TEST_DRIVER", "opengl3_angle")
+    win.refresh_all()
+    got = []
+    win.godot.message.connect(lambda m: got.append(m))
+    assert win.godot.start(), win.godot.state
+    for _ in range(120):
+        QTest.qWait(500)
+        if win.godot.connected:
+            break
+    print("Godot:", win.godot.state, win.godot.godot_version)
+    assert win.godot.connected, f"Godot не вийшов на зв'язок: {win.godot.state}\n{win.godot_log.toPlainText()[-2000:]}"
+    win.tabs.setCurrentWidget(win.scene_tab)
+    win.refresh_all()
+    model = next((win.orc.project.root / "assets").rglob("*.gltf"), None)
+    if model:
+        win.godot.spawn_model(model)
+    for _ in range(80):
+        QTest.qWait(500)
+        if any(m.get("type") == "spawned" for m in got) and win.scene_view.image is not None:
+            break
+    print("Godot повідомлення:", [m.get("type") for m in got][-6:], "кадр:", win.scene_view.image is not None,
+          f"{win.godot.fps:.1f} к/с")
+    assert any(m.get("type") == "spawned" for m in got), "модель не з'явилася в сцені Godot"
+    win.godot.orbit(-140, 12)
+    win.godot.zoom(1)
+    QTest.qWait(1500)
+    win.refresh_all()
+    win.select_in_tree(("scene",))
+    win.console.setCurrentWidget(win.godot_log)
+    shot(win, "0_scena_godot.png")
+    shot(win.scene_tab, "10_scena_zblyzka.png")
+    win.godot.stop()
+    QTest.qWait(500)
+    win.console.setCurrentIndex(0)
+else:
+    print("HAVITON_TEST_GODOT не задано — перевірку Godot пропущено")
+
 # --- ШІ-асистент ---
 from haviton.core.chat import ASSISTANT, SYSTEM, USER, ChatMessage  # noqa: E402
 

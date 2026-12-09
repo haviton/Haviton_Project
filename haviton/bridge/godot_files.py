@@ -1,0 +1,54 @@
+"""Файли Godot-проєкту, які потрібні для живого зв'язку: project.godot (якщо немає) і переглядач Haviton."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+HERE = Path(__file__).parent
+VIEWER_SCENE = "res://haviton/viewer.tscn"
+
+VIEWER_TSCN = """[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://haviton/viewer.gd" id="1_viewer"]
+
+[node name="HavitonViewer" type="Node3D"]
+script = ExtResource("1_viewer")
+"""
+
+
+def project_godot(name: str) -> str:
+    safe = name.replace('"', "'")
+    return f"""; Godot-проєкт гри, створений станцією Haviton.
+config_version=5
+
+[application]
+
+config/name="{safe}"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=960
+window/size/viewport_height=540
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+"""
+
+
+def ensure_viewer(godot_dir: Path, game_name: str) -> Path:
+    """Готує папку Godot-проєкту гри до живого зв'язку. Повертає шлях до папки."""
+    godot_dir = Path(godot_dir)
+    godot_dir.mkdir(parents=True, exist_ok=True)
+    proj = godot_dir / "project.godot"
+    text = proj.read_text(encoding="utf-8") if proj.exists() else ""
+    if "config_version" not in text:
+        proj.write_text(project_godot(game_name), encoding="utf-8")
+    hv = godot_dir / "haviton"
+    hv.mkdir(exist_ok=True)
+    (hv / "viewer.gd").write_text((HERE / "viewer.gd").read_text(encoding="utf-8"), encoding="utf-8")
+    (hv / "viewer.tscn").write_text(VIEWER_TSCN, encoding="utf-8")
+    (hv / ".gdignore").unlink(missing_ok=True)
+    return godot_dir

@@ -15,18 +15,60 @@ from . import theme
 
 # ------------------------------------------------------------------ сцена
 class SceneView(QWidget):
-    """Заготовка вікна сцени: перспективна сітка й осі, як у 3D-редакторах."""
+    """Вікно сцени. Коли Godot на зв'язку — показує його живі кадри й передає рухи миші;
+    інакше малює заготовку з перспективною сіткою й осями."""
+
+    orbit = Signal(float, float)
+    zoom = Signal(float)
 
     def __init__(self, title: str, hint: str, parent=None):
         super().__init__(parent)
         self.title = title
         self.hint = hint
+        self.image = None
+        self.overlay = ""
+        self._drag = None
         self.setMinimumSize(320, 240)
+        self.setMouseTracking(False)
+
+    def set_frame(self, image) -> None:
+        self.image = image
+        self.update()
+
+    def clear_frame(self) -> None:
+        self.image = None
+        self.update()
+
+    def mousePressEvent(self, e):
+        self._drag = e.position()
+
+    def mouseMoveEvent(self, e):
+        if self._drag is not None and self.image is not None:
+            d = e.position() - self._drag
+            self._drag = e.position()
+            self.orbit.emit(d.x(), d.y())
+
+    def mouseReleaseEvent(self, _e):
+        self._drag = None
+
+    def wheelEvent(self, e):
+        if self.image is not None:
+            self.zoom.emit(e.angleDelta().y() / 120.0)
 
     def paintEvent(self, _event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
         w, h = self.width(), self.height()
+        if self.image is not None:
+            p.fillRect(self.rect(), QColor("#111216"))
+            img = self.image
+            scale = max(w / img.width(), h / img.height())   # заповнити вікно без смуг
+            tw, th = img.width() * scale, img.height() * scale
+            p.drawImage(QRectF((w - tw) / 2, (h - th) / 2, tw, th), img)
+            self._paint_overlay(p, w)
+            p.end()
+            return
         g = QLinearGradient(0, 0, 0, h)
         g.setColorAt(0, QColor(theme.C["scene_top"]))
         g.setColorAt(0.55, QColor(theme.C["scene_mid"]))
@@ -78,7 +120,21 @@ class SceneView(QWidget):
         p.setPen(QColor(theme.C['muted']))
         p.setFont(QFont("Segoe UI", 9))
         p.drawText(QRectF(w * 0.15, h * 0.16 + 30, w * 0.7, 44), Qt.AlignCenter | Qt.TextWordWrap, self.hint)
+        self._paint_overlay(p, w)
         p.end()
+
+    def _paint_overlay(self, p: QPainter, w: int):
+        if not self.overlay:
+            return
+        p.setFont(QFont("Segoe UI", 9))
+        fm = p.fontMetrics()
+        tw = fm.horizontalAdvance(self.overlay) + 24
+        rect = QRectF(12, 12, tw, 26)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(15, 16, 20, 170))
+        p.drawRoundedRect(rect, 13, 13)
+        p.setPen(QColor("#f2f3f5"))
+        p.drawText(rect, Qt.AlignCenter, self.overlay)
 
 
 class GameView(QWidget):

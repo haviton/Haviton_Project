@@ -26,6 +26,21 @@ jobs:
       - name: Перевірити код
         run: python -m compileall -q haviton run_haviton.py
 
+      - name: Завантажити Godot для перевірки живого зв'язку
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://api.github.com/repos/godotengine/godot/releases/latest
+          $asset = $rel.assets | Where-Object { $_.name -match 'win64\.exe\.zip$' -and $_.name -notmatch 'mono' } | Select-Object -First 1
+          Write-Host "Godot: $($rel.tag_name) -> $($asset.name)"
+          Invoke-WebRequest $asset.browser_download_url -OutFile "$env:RUNNER_TEMP\godot.zip"
+          Expand-Archive "$env:RUNNER_TEMP\godot.zip" -DestinationPath "$env:RUNNER_TEMP\godot"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\godot" -Recurse -Filter "*_console.exe" | Select-Object -First 1
+          if (-not $exe) { $exe = Get-ChildItem "$env:RUNNER_TEMP\godot" -Recurse -Filter "*.exe" | Select-Object -First 1 }
+          "HAVITON_TEST_GODOT=$($exe.FullName)" >> $env:GITHUB_ENV
+          & $exe.FullName --version
+
       - name: Перевірити вікна (без екрана)
         env:
           PYTHONIOENCODING: utf-8
@@ -44,7 +59,7 @@ jobs:
           git -C $dir push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" screenshots
 
       - name: Зібрати Haviton.exe (PyInstaller)
-        run: pyinstaller --noconfirm --windowed --name Haviton run_haviton.py
+        run: pyinstaller --noconfirm --windowed --name Haviton --add-data "haviton/bridge/viewer.gd;haviton/bridge" run_haviton.py
 
       - name: Встановити Inno Setup
         run: choco install innosetup --no-progress -y

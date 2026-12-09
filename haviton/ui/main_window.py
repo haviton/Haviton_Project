@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -25,6 +26,7 @@ from ..core.orchestrator import Orchestrator
 from ..core.sources import KIND_LABEL
 from ..core.workspace import GameProject
 from . import theme
+from ..bridge.link import GodotLink
 from .catalog_dialog import CatalogDialog
 from .chat_panel import ChatPanel
 from .library_dialog import LibraryDialog
@@ -32,9 +34,10 @@ from .code_view import CodeView
 from .connector_dialog import ConnectorDialog
 from .issues_view import IssuesView
 from .passport_dialog import PassportDialog
+from .scene_tab import SceneTab
 from .sources_dialog import SourcesDialog
 from .theme_switch import ThemeSwitch
-from .workspace_views import GameView, OverviewView, SceneView
+from .workspace_views import GameView, OverviewView
 
 DOT = {Status.READY: theme.OK, Status.NOT_CONFIGURED: theme.MUTED, Status.ERROR: theme.ERR, Status.OFF: theme.MUTED}
 STAGE_MARK = {StageState.WAITING: "○", StageState.ACTIVE: "▶", StageState.CHECKING: "…",
@@ -116,6 +119,7 @@ class MainWindow(QMainWindow):
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.orc = Orchestrator(log=self._append_log)
+        self.godot = GodotLink(self.orc, self)
 
         self._build_toolbar()
         self._build_center()
@@ -203,10 +207,11 @@ class MainWindow(QMainWindow):
         self.overview.card_sources.clicked.connect(self._open_sources)
         self.overview.card_connectors.clicked.connect(self.open_catalog)
         self.overview.card_connectors.button.setText("Каталог роз'ємів")
-        self.scene_view = SceneView("Сцена", "Тут буде 3D-сцена гри з Godot: Haviton показуватиме, що будує агент.")
+        self.scene_tab = SceneTab(self.godot, self.orc)
+        self.scene_view = self.scene_tab.view
         self.game_view = GameView()
         self.tabs.addTab(self.overview, "◧  Огляд")
-        self.tabs.addTab(self.scene_view, "⬡  Сцена")
+        self.tabs.addTab(self.scene_tab, "⬡  Сцена")
         self.tabs.addTab(self.game_view, "▶  Гра")
         self.code_view = CodeView()
         self.code_view.saved.connect(lambda path: self._append_log(f"Збережено файл: {path}"))
@@ -253,6 +258,11 @@ class MainWindow(QMainWindow):
         self.console.addTab(self.godot_log, "Godot")
         self.console.addTab(self.agent_log, "Агент")
         self.dock_console = self._dock("Консоль", "dock_console", self.console, Qt.BottomDockWidgetArea)
+
+        self.godot.log_line.connect(lambda text, err: self.godot_log.appendPlainText(("⛔ " if err else "") + text))
+        self.godot.state_changed.connect(lambda _s: self.refresh_all())
+        self.godot.issues_changed.connect(self.refresh_all)
+        self.godot.message.connect(lambda m: self.refresh_all() if m.get("type") in ("spawned", "cleared") else None)
 
         self.resizeDocks([self.dock_project, self.dock_inspector], [270, 400], Qt.Horizontal)
         self.resizeDocks([self.dock_console], [220], Qt.Vertical)
@@ -334,6 +344,7 @@ class MainWindow(QMainWindow):
         self.restoreState(self._default_state)
 
     def closeEvent(self, event):
+        self.godot.stop()
         s = QSettings("haviton", "Haviton")
         s.setValue("geometry", self.saveGeometry())
         s.setValue("state", self.saveState())
@@ -357,8 +368,15 @@ class MainWindow(QMainWindow):
         godot = orc.connector("godot").check()
         ai = orc.connector("ai_model")
         ai_check = ai.check()
-        self.chip_godot.setText(f"{_dot(DOT[godot.status])} Godot")
-        self.chip_godot.setToolTip(godot.message)
+        if self.godot.connected:
+            self.chip_godot.setText(f"{_dot(theme.OK)} Godot · на зв'язку")
+            self.chip_godot.setToolTip(f"Godot {self.godot.godot_version}: живий зв'язок працює")
+        elif self.godot.state.startswith("помилка"):
+            self.chip_godot.setText(f"{_dot(theme.ERR)} Godot")
+            self.chip_godot.setToolTip(self.godot.state)
+        else:
+            self.chip_godot.setText(f"{_dot(DOT[godot.status])} Godot")
+            self.chip_godot.setToolTip(godot.message)
         self.chip_ai.setText(f"{_dot(DOT[ai_check.status])} {ai.value('model')}")
         self.chip_ai.setToolTip(ai_check.message)
         tokens = self.chat.history.tokens_in + self.chat.history.tokens_out
@@ -367,6 +385,7 @@ class MainWindow(QMainWindow):
         self.btn_play.setEnabled(has_project)
 
         self._fill_tree()
+        self.scene_tab.refresh_models()
 
         # код і помилки
         root = orc.project.root if has_project else None
@@ -453,6 +472,9 @@ class MainWindow(QMainWindow):
             src = node(None, f"📚  Джерела задуму  ({len(orc.sources.sources)})", ("sources",), True)
             for s in orc.sources.sources:
                 node(src, f"{SOURCE_ICON[s.kind]}  {s.title}", ("source", s.id))
+            sc = node(None, f"🎬  Сцена  ({len(self.godot.scene.items)})", ("scene",), True)
+            for it in self.godot.scene.items:
+                node(sc, f"🧊  {it['id']}", ("scene_item", it["id"]))
             cor = node(None, "🧭  Коридор етапів", ("corridor",), True)
             for i, st in enumerate(orc.corridor.stages):
                 node(cor, f"{STAGE_MARK[st.state]}  {i + 1}. {st.title}", ("stage", i))
@@ -519,6 +541,17 @@ class MainWindow(QMainWindow):
             needs = ", ".join(orc.connector(c).name for c in st.needs)
             self.inspector.show_item(f"{data[1] + 1}. {st.title}", st.goal,
                                      [("Стан", st.state.value), ("Перевірка", st.check), ("Потрібні роз'єми", needs)])
+        elif kind in ("scene", "scene_item"):
+            link = self.godot
+            rows = [("Godot", link.state + (f" · {link.godot_version}" if link.godot_version else "")),
+                    ("Об'єктів", str(len(link.scene.items)))]
+            if kind == "scene_item":
+                it = next((i for i in link.scene.items if i["id"] == data[1]), None)
+                if it:
+                    rows += [("Файл", str(Path(it["path"]).relative_to(orc.project.root))),
+                             ("Позиція", ", ".join(str(v) for v in it["position"]))]
+            self.inspector.show_item("🎬 Сцена" if kind == "scene" else f"🧊 {data[1]}", "Живе вікно Godot у вкладці «Сцена».",
+                                     rows, [("Відкрити вкладку «Сцена»", lambda: self.tabs.setCurrentWidget(self.scene_tab), True)])
         elif kind == "corridor":
             done, total = orc.corridor.progress()
             self.inspector.show_item("🧭 Коридор етапів", "Шлях агента від задуму до інсталятора.",
@@ -622,7 +655,11 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, APP_NAME, f"Не вдалося створити папку гри:\n{exc}")
             return
+        if self.godot.state != "зупинено":
+            self.godot.stop()
         self.refresh_all()
+        if self.orc.connector("godot").check().status == Status.READY:
+            self.godot.start()      # Godot стартує разом з грою — живий зв'язок одразу
         if not self.orc.passport.approved and not self.orc.passport.values.get("idea"):
             self._open_passport()
 

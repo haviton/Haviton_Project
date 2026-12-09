@@ -1,0 +1,254 @@
+extends Node3D
+## Haviton Viewer — живий зв'язок станції Haviton з Godot.
+## Цей файл створює й оновлює станція Haviton. Не змінюйте його вручну.
+##
+## Godot з'єднується з Haviton через WebSocket (лише 127.0.0.1), надсилає кадри сцени
+## й повідомлення, а від Haviton приймає команди: додати модель, обертати камеру тощо.
+
+const BRIDGE_VERSION := 1
+
+var ws := WebSocketPeer.new()
+var connected := false
+var streaming := true
+var stream_fps := 8.0
+var _frame_timer := 0.0
+
+var cam: Camera3D
+var yaw := -35.0
+var pitch := -20.0
+var distance := 6.0
+var target := Vector3(0, 0.5, 0)
+var models := {}   # id -> Node3D
+
+const GRID_SHADER := """
+shader_type spatial;
+uniform vec3 base_color = vec3(0.36, 0.39, 0.44);
+uniform vec3 line_color = vec3(0.58, 0.61, 0.67);
+uniform vec3 axis_x = vec3(0.85, 0.30, 0.32);
+uniform vec3 axis_z = vec3(0.30, 0.52, 0.90);
+void fragment() {
+	vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec2 g = abs(fract(wp.xz - 0.5) - 0.5) / max(fwidth(wp.xz), vec2(0.0001));
+	float line = 1.0 - min(min(g.x, g.y), 1.0);
+	vec3 col = mix(base_color, line_color, line * 0.75);
+	float ax = 1.0 - min(abs(wp.z) / max(fwidth(wp.z) * 1.5, 0.0001), 1.0);
+	float az = 1.0 - min(abs(wp.x) / max(fwidth(wp.x) * 1.5, 0.0001), 1.0);
+	col = mix(col, axis_x, ax);
+	col = mix(col, axis_z, az);
+	ALBEDO = col;
+	ROUGHNESS = 0.92;
+}
+"""
+
+
+func _ready() -> void:
+	var port := 0
+	var hidden := false
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--haviton-port="):
+			port = int(a.get_slice("=", 1))
+		elif a == "--haviton-hidden":
+			hidden = true
+	_build_world()
+	if hidden:
+		# Вікно Godot ховається за межами екрана: картинку показує Haviton.
+		DisplayServer.window_set_position(Vector2i(-32000, -32000))
+	if port > 0:
+		ws.outbound_buffer_size = 1 << 23
+		ws.inbound_buffer_size = 1 << 20
+		var url := "ws://127.0.0.1:%d" % port
+		var err := ws.connect_to_url(url)
+		print("[Haviton] з'єднання з ", url, " → код ", err)
+	else:
+		print("[Haviton] запущено без Haviton (немає --haviton-port)")
+
+
+func _build_world() -> void:
+	var env := Environment.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.38, 0.55, 0.80)
+	sky_mat.sky_horizon_color = Color(0.78, 0.84, 0.92)
+	sky_mat.ground_horizon_color = Color(0.62, 0.64, 0.68)
+	sky_mat.ground_bottom_color = Color(0.25, 0.26, 0.29)
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.9
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-50, -35, 0)
+	sun.light_energy = 1.25
+	sun.shadow_enabled = true
+	add_child(sun)
+
+	var ground := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(60, 60)
+	ground.mesh = plane
+	var sh := Shader.new()
+	sh.code = GRID_SHADER
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	ground.material_override = mat
+	ground.name = "HavitonGround"
+	add_child(ground)
+
+	cam = Camera3D.new()
+	cam.fov = 55
+	add_child(cam)
+	cam.make_current()
+	_update_camera()
+
+
+func _update_camera() -> void:
+	var orbit := Basis.from_euler(Vector3(deg_to_rad(pitch), deg_to_rad(yaw), 0))
+	cam.global_transform = Transform3D(orbit, target + orbit.z * distance)
+
+
+func _process(delta: float) -> void:
+	ws.poll()
+	var ws_state := ws.get_ready_state()
+	if ws_state == WebSocketPeer.STATE_OPEN:
+		if not connected:
+			connected = true
+			_send({"type": "hello", "bridge": BRIDGE_VERSION,
+				"godot": Engine.get_version_info().get("string", ""),
+				"renderer": str(ProjectSettings.get_setting("rendering/renderer/rendering_method", ""))})
+			print("[Haviton] на зв'язку")
+		while ws.get_available_packet_count() > 0:
+			var pkt := ws.get_packet()
+			if ws.was_string_packet():
+				var cmd = JSON.parse_string(pkt.get_string_from_utf8())
+				if typeof(cmd) == TYPE_DICTIONARY:
+					_handle(cmd)
+		if streaming:
+			_frame_timer += delta
+			if _frame_timer >= 1.0 / stream_fps:
+				_frame_timer = 0.0
+				_send_frame()
+	elif ws_state == WebSocketPeer.STATE_CLOSED and connected:
+		print("[Haviton] зв'язок закрито — Godot завершує роботу")
+		get_tree().quit()
+
+
+func _send(data: Dictionary) -> void:
+	if ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		ws.send_text(JSON.stringify(data))
+
+
+func _send_frame() -> void:
+	if ws.get_current_outbound_buffered_amount() > 2_000_000:
+		return   # Haviton ще не встиг прочитати попередній кадр
+	var img := get_viewport().get_texture().get_image()
+	if img == null or img.is_empty():
+		return
+	ws.send(img.save_jpg_to_buffer(0.82), WebSocketPeer.WRITE_MODE_BINARY)
+
+
+func _handle(cmd: Dictionary) -> void:
+	match str(cmd.get("cmd", "")):
+		"ping":
+			_send({"type": "pong"})
+		"spawn_model":
+			_spawn(cmd)
+		"remove":
+			var id := str(cmd.get("id", ""))
+			if models.has(id):
+				models[id].queue_free()
+				models.erase(id)
+			_send({"type": "removed", "id": id})
+		"clear":
+			for n in models.values():
+				n.queue_free()
+			models.clear()
+			_send({"type": "cleared"})
+		"orbit":
+			yaw -= float(cmd.get("dx", 0)) * 0.35
+			pitch = clamp(pitch - float(cmd.get("dy", 0)) * 0.35, -85.0, -2.0)
+			_update_camera()
+		"zoom":
+			distance = clamp(distance * pow(1.15, -float(cmd.get("steps", 0))), 0.4, 300.0)
+			_update_camera()
+		"focus":
+			_frame_all()
+		"stream":
+			streaming = bool(cmd.get("on", true))
+			stream_fps = clamp(float(cmd.get("fps", stream_fps)), 1.0, 30.0)
+		"list":
+			var items := []
+			for id in models:
+				items.append({"id": id, "name": str(models[id].name)})
+			_send({"type": "scene", "items": items})
+		"quit":
+			get_tree().quit()
+		_:
+			_send({"type": "error", "message": "Невідома команда: %s" % str(cmd.get("cmd", ""))})
+
+
+func _spawn(cmd: Dictionary) -> void:
+	var path := str(cmd.get("path", ""))
+	var id := str(cmd.get("id", path))
+	var doc := GLTFDocument.new()
+	var gstate := GLTFState.new()
+	var err := doc.append_from_file(path, gstate)
+	if err != OK:
+		_send({"type": "error", "message": "Не вдалося завантажити модель %s (код %d)" % [path, err]})
+		push_error("Haviton: не вдалося завантажити модель " + path)
+		return
+	var node := doc.generate_scene(gstate)
+	if node == null:
+		_send({"type": "error", "message": "Модель порожня: %s" % path})
+		return
+	if models.has(id):
+		models[id].queue_free()
+	var p = cmd.get("position", [0, 0, 0])
+	add_child(node)
+	if node is Node3D:
+		node.position = Vector3(float(p[0]), float(p[1]), float(p[2]))
+	models[id] = node
+	var box := _aabb(node)
+	_frame_all()
+	_send({"type": "spawned", "id": id, "name": str(node.name),
+		"size": [snappedf(box.size.x, 0.01), snappedf(box.size.y, 0.01), snappedf(box.size.z, 0.01)]})
+	print("[Haviton] модель у сцені: ", id)
+
+
+func _aabb(n: Node) -> AABB:
+	var box := AABB()
+	var first := true
+	var items: Array = n.find_children("*", "VisualInstance3D", true, false)
+	if n is VisualInstance3D:
+		items.append(n)
+	for c in items:
+		var b: AABB = c.global_transform * c.get_aabb()
+		if first:
+			box = b
+			first = false
+		else:
+			box = box.merge(b)
+	return box
+
+
+func _frame_all() -> void:
+	var box := AABB()
+	var first := true
+	for n in models.values():
+		var b := _aabb(n)
+		if b.size == Vector3.ZERO:
+			continue
+		if first:
+			box = b
+			first = false
+		else:
+			box = box.merge(b)
+	if first:
+		return
+	target = box.get_center()
+	distance = max(box.size.length() * 1.3, 1.2)
+	_update_camera()
