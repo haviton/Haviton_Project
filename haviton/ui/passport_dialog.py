@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.passport import (
-    AUTO, CHOICE, CRITERIA_TITLE, DONE_CRITERIA, FILE, LONG, SECTIONS, Field, Passport,
+    AUTO, CHOICE, CRITERIA_TITLE, DONE_CRITERIA, FILE, LONG, SECTIONS, SOURCE, Field, Passport,
 )
 
 
@@ -23,8 +23,10 @@ def _nonempty(values: dict[str, str]) -> dict[str, str]:
 
 
 class PassportDialog(QDialog):
-    def __init__(self, passport: Passport, auto_values: dict[str, str], save_cb, parent=None):
+    def __init__(self, passport: Passport, auto_values: dict[str, str], save_cb, parent=None,
+                 source_titles: list[str] | None = None):
         super().__init__(parent)
+        self.source_titles = source_titles or []
         self.passport = passport
         self.auto_values = auto_values
         self.save_cb = save_cb
@@ -135,6 +137,16 @@ class PassportDialog(QDialog):
             w.setPlaceholderText(f.example)
             w.setFixedHeight(80)
             w.textChanged.connect(self._refresh)
+            self.widgets[f.key] = w
+            return w
+        if f.kind == SOURCE:
+            w = QComboBox()
+            w.addItem("")
+            w.addItems(self.source_titles)
+            w.setCurrentText(value)
+            if not self.source_titles:
+                w.setPlaceholderText("спершу додайте джерела в меню «Гра → Джерела задуму»")
+            w.currentTextChanged.connect(self._refresh)
             self.widgets[f.key] = w
             return w
         if f.kind == CHOICE:

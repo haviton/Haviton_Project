@@ -1,27 +1,71 @@
-"""Перевірка вікон без екрана: запускається в GitHub Actions перед збіркою інсталятора."""
+"""Перевірка вікон без екрана: запускається в GitHub Actions перед збіркою інсталятора.
+
+Також робить знімки вікон у папку screenshots/, щоб їх можна було переглянути без комп'ютера.
+"""
 
 import os
 import sys
 import tempfile
+import zipfile
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 tmp = tempfile.mkdtemp()
 os.environ["APPDATA"] = tmp
+SHOTS = os.path.join(ROOT, "screenshots")
+os.makedirs(SHOTS, exist_ok=True)
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from haviton.core.passport import quick_fields  # noqa: E402
+from haviton.core.sources import OK  # noqa: E402
 from haviton.ui.main_window import MainWindow  # noqa: E402
 from haviton.ui.passport_dialog import PassportDialog  # noqa: E402
+from haviton.ui.sources_dialog import SourcesDialog  # noqa: E402
 
 app = QApplication(sys.argv)
+
+
+def shot(widget, name):
+    widget.show()
+    app.processEvents()
+    widget.grab().save(os.path.join(SHOTS, name))
+
+
 win = MainWindow()
 win.orc.connector("storage").values["folder"] = os.path.join(tmp, "store")
-win.orc.open_project("Тестова гра")
+win.orc.open_project("Острів скарбів")
 win.refresh_all()
 
-dlg = PassportDialog(win.orc.passport, win.orc.auto_values(), win.orc.save_passport, win)
+# --- джерела ---
+book = os.path.join(tmp, "ostriv.txt")
+with open(book, "w", encoding="utf-8") as f:
+    f.write("Глава 1. Старий пірат у трактирі «Адмірал Бенбоу».\nГлава 2. Карта острова.")
+docx = os.path.join(tmp, "notes.docx")
+with zipfile.ZipFile(docx, "w") as z:
+    z.writestr("word/document.xml", "<w:document><w:body><w:p><w:r><w:t>Ідеї рівнів</w:t></w:r></w:p></w:body></w:document>")
+
+src = SourcesDialog(win.orc.sources, log=win._append_log, parent=win)
+src._read(win.orc.sources.add_file(book))
+src._read(win.orc.sources.add_file(docx))
+src._read(win.orc.sources.add_url("https://uk.wikipedia.org/wiki/Острів_скарбів"))
+win.orc.sources.add_note("Мій задум", "Морська пригода для підлітків, без крові.")
+src.wait_all(60000)
+app.processEvents()
+src.refresh()
+for s in win.orc.sources.sources:
+    print("джерело:", s.title, "|", s.describe())
+statuses = {s.kind: s.status for s in win.orc.sources.sources}
+assert statuses["file"] == OK and statuses["note"] == OK, "файли або нотатка не прочитані"
+src.list.setCurrentRow(0)
+shot(src, "2_dzherela.png")
+src.accept()
+
+# --- паспорт ---
+dlg = PassportDialog(win.orc.passport, win.orc.auto_values(), win.orc.save_passport, win,
+                     source_titles=win.orc.sources.titles())
+assert dlg.widgets["book_file"].count() == len(win.orc.sources.sources) + 1
 dlg.rb_detail.setChecked(True)
 dlg.rb_quick.setChecked(True)
 for f in quick_fields():
@@ -29,12 +73,17 @@ for f in quick_fields():
     if hasattr(w, "setPlainText"):
         w.setPlainText("тест")
     elif hasattr(w, "setCurrentText"):
-        w.setCurrentText("тест")
+        w.setCurrentText("Пригода")
     else:
         w.setText("тест")
+shot(dlg, "3_pasport.png")
 dlg._approve()
 assert win.orc.passport.approved, "паспорт не затверджено"
 dlg._close()
+
 win.refresh_all()
 assert "затверджено" in win.passport_label.text()
-print("UI OK:", win.passport_label.text())
+shot(win, "1_holovne_vikno.png")
+md = open(os.path.join(win.orc.project.root, "design", "passport.md"), encoding="utf-8").read()
+assert "Джерела задуму" in md
+print("UI OK:", win.passport_label.text(), "|", win.sources_label.text())

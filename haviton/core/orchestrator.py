@@ -14,6 +14,7 @@ from . import config
 from .connector import Connector, Status
 from .corridor import Corridor, StageState
 from .passport import Passport
+from .sources import SourceLibrary
 from .workspace import GameProject
 from .. import VERSION
 
@@ -24,6 +25,7 @@ class Orchestrator:
         self.corridor = Corridor()
         self.project: GameProject | None = None
         self.passport: Passport | None = None
+        self.sources: SourceLibrary | None = None
         self._log_cb = log or (lambda _t: None)
         self.load_settings()
 
@@ -68,6 +70,7 @@ class Orchestrator:
         folder = self.connector("storage").value("folder")
         self.project = GameProject.create(folder, name)
         self.passport = Passport.load(self.project.root)
+        self.sources = SourceLibrary(self.project.root)
         if not self.passport.values.get("title"):
             self.passport.values["title"] = name
         self.corridor = Corridor()
@@ -98,7 +101,7 @@ class Orchestrator:
             return
         passport.values.update(self.auto_values())
         self.passport = passport
-        passport.save(self.project.root)
+        passport.save(self.project.root, self.sources.to_markdown() if self.sources else "")
         self.sync_corridor()
         q_done, q_total = passport.quick_progress()
         state = "затверджено" if passport.approved else "чернетка"
@@ -111,6 +114,9 @@ class Orchestrator:
         a_done, a_total = self.passport.filled_total()
         state = "✓ затверджено" if self.passport.approved else "не затверджено"
         return f"Паспорт: обов'язкові {q_done}/{q_total} · усього {a_done}/{a_total} · {state}"
+
+    def sources_summary(self) -> str:
+        return self.sources.summary() if self.sources else "Джерела: гра не вибрана"
 
     def start(self) -> bool:
         stage = self.corridor.current()

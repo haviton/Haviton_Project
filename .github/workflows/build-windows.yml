@@ -31,6 +31,13 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: python tests/smoke_ui.py
 
+      - name: Зберегти знімки вікон
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots/
+
       - name: Зібрати Haviton.exe (PyInstaller)
         run: pyinstaller --noconfirm --windowed --name Haviton run_haviton.py
 

@@ -1,0 +1,305 @@
+"""Джерела задуму гри: книги, документи, посилання й нотатки.
+
+Станція витягує з кожного джерела текст і кладе його в папку гри sources/,
+щоб агент міг читати його на етапі «Задум».
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import html
+import json
+import re
+import threading
+import uuid
+import zipfile
+from dataclasses import asdict, dataclass, field
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+FILE = "file"
+URL = "url"
+NOTE = "note"
+
+KIND_LABEL = {FILE: "Файл", URL: "Посилання", NOTE: "Нотатка"}
+
+FILE_TYPES = "Книги й документи (*.pdf *.epub *.docx *.txt *.md *.html *.htm);;Усі файли (*)"
+
+PENDING = "очікує"
+READING = "читаю…"
+OK = "прочитано"
+ERROR = "помилка"
+
+
+# ---------------------------------------------------------------- витяг тексту
+class _TextFromHtml(HTMLParser):
+    SKIP = {"script", "style", "noscript", "head", "nav", "footer", "svg"}
+    BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "section", "article"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.skip = 0
+        self.title = ""
+        self._in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skip += 1
+        if tag == "title":
+            self._in_title = True
+        if tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self.skip:
+            self.skip -= 1
+        if tag == "title":
+            self._in_title = False
+        if tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+        if not self.skip:
+            self.parts.append(data)
+
+    def text(self) -> str:
+        raw = "".join(self.parts)
+        raw = re.sub(r"[ \t\r\f\v]+", " ", raw)
+        raw = re.sub(r"\n\s*\n+", "\n\n", raw)
+        return raw.strip()
+
+
+def html_to_text(markup: str) -> tuple[str, str]:
+    p = _TextFromHtml()
+    p.feed(markup)
+    return p.text(), p.title.strip()
+
+
+def _read_txt(path: Path) -> str:
+    data = path.read_bytes()
+    for enc in ("utf-8-sig", "cp1251", "latin-1"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", "replace")
+
+
+def _read_docx(path: Path) -> str:
+    with zipfile.ZipFile(path) as z:
+        xml = z.read("word/document.xml").decode("utf-8")
+    xml = re.sub(r"</w:p>", "\n", xml)
+    xml = re.sub(r"<w:tab/>", "\t", xml)
+    text = re.sub(r"<[^>]+>", "", xml)
+    return html.unescape(text).strip()
+
+
+def _read_epub(path: Path) -> str:
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        order: list[str] = []
+        try:
+            container = z.read("META-INF/container.xml").decode("utf-8")
+            opf_path = re.search(r'full-path="([^"]+)"', container).group(1)
+            opf = z.read(opf_path).decode("utf-8")
+            base = opf_path.rsplit("/", 1)[0] + "/" if "/" in opf_path else ""
+            items = dict(re.findall(r'<item\b[^>]*?id="([^"]+)"[^>]*?href="([^"]+)"', opf))
+            items.update({i: h for h, i in re.findall(r'<item\b[^>]*?href="([^"]+)"[^>]*?id="([^"]+)"', opf)})
+            for idref in re.findall(r'<itemref\b[^>]*?idref="([^"]+)"', opf):
+                if idref in items:
+                    order.append(base + items[idref])
+        except Exception:  # noqa: BLE001 — нестандартна книга: читаємо всі сторінки підряд
+            order = []
+        if not order:
+            order = sorted(n for n in names if n.lower().endswith((".xhtml", ".html", ".htm")))
+        chapters = []
+        for name in order:
+            if name in names:
+                chapters.append(html_to_text(z.read(name).decode("utf-8", "replace"))[0])
+    return "\n\n".join(c for c in chapters if c)
+
+
+def _read_pdf(path: Path) -> tuple[str, int]:
+    from pypdf import PdfReader
+
+    reader = PdfReader(str(path))
+    pages = [p.extract_text() or "" for p in reader.pages]
+    return "\n\n".join(pages).strip(), len(pages)
+
+
+def read_file(path: Path) -> tuple[str, int]:
+    """Повертає (текст, кількість сторінок або 0)."""
+    ext = path.suffix.lower()
+    if ext == ".pdf":
+        return _read_pdf(path)
+    if ext == ".epub":
+        return _read_epub(path), 0
+    if ext == ".docx":
+        return _read_docx(path), 0
+    if ext in (".html", ".htm"):
+        return html_to_text(_read_txt(path))[0], 0
+    return _read_txt(path), 0
+
+
+def read_url(url: str, timeout: int = 30) -> tuple[str, str]:
+    req = Request(url, headers={"User-Agent": "Mozilla/5.0 (Haviton station)"})
+    with urlopen(req, timeout=timeout) as resp:  # noqa: S310 — посилання дає сам користувач
+        raw = resp.read(20_000_000)
+        charset = resp.headers.get_content_charset() or "utf-8"
+        ctype = resp.headers.get_content_type()
+    if ctype == "application/pdf":
+        import io
+
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(raw))
+        return "\n\n".join(p.extract_text() or "" for p in reader.pages), ""
+    page = raw.decode(charset, "replace")
+    if ctype == "text/plain":
+        return page, ""
+    return html_to_text(page)
+
+
+# ---------------------------------------------------------------- модель
+@dataclass
+class Source:
+    id: str
+    kind: str
+    title: str
+    location: str = ""      # шлях до файлу або посилання
+    note: str = ""          # текст нотатки
+    status: str = PENDING
+    message: str = ""
+    chars: int = 0
+    pages: int = 0
+    added: str = field(default_factory=lambda: dt.datetime.now().isoformat(timespec="seconds"))
+
+    def describe(self) -> str:
+        if self.status == OK:
+            size = f"{self.pages} стор., " if self.pages else ""
+            return f"{OK}: {size}{self.chars:,} символів".replace(",", " ")
+        if self.status == ERROR:
+            return f"{ERROR}: {self.message}"
+        return self.status
+
+
+class SourceLibrary:
+    FILE_NAME = "sources.json"
+
+    def __init__(self, project_root: Path):
+        self.root = Path(project_root)
+        self.text_dir = self.root / "sources"
+        self.text_dir.mkdir(parents=True, exist_ok=True)
+        self.sources: list[Source] = []
+        self._lock = threading.Lock()
+        self.load()
+
+    # --- збереження ---
+    def load(self) -> None:
+        try:
+            data = json.loads((self.root / self.FILE_NAME).read_text(encoding="utf-8"))
+            self.sources = [Source(**s) for s in data.get("sources", [])]
+        except (OSError, ValueError, TypeError):
+            self.sources = []
+
+    def save(self) -> None:
+        with self._lock:
+            data = {"sources": [asdict(s) for s in self.sources]}
+            (self.root / self.FILE_NAME).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # --- додавання ---
+    def _new_id(self) -> str:
+        return uuid.uuid4().hex[:8]
+
+    def add_file(self, path: str) -> Source:
+        s = Source(self._new_id(), FILE, Path(path).stem, location=path)
+        self.sources.append(s)
+        self.save()
+        return s
+
+    def add_url(self, url: str) -> Source:
+        url = url.strip()
+        if not urlparse(url).scheme:
+            url = "https://" + url
+        s = Source(self._new_id(), URL, urlparse(url).netloc or url, location=url)
+        self.sources.append(s)
+        self.save()
+        return s
+
+    def add_note(self, title: str, text: str) -> Source:
+        s = Source(self._new_id(), NOTE, title or "Нотатка", note=text)
+        self.sources.append(s)
+        self.save()
+        self.extract(s)
+        return s
+
+    def remove(self, sid: str) -> None:
+        self.sources = [s for s in self.sources if s.id != sid]
+        txt = self.text_path(sid)
+        if txt.exists():
+            txt.unlink()
+        self.save()
+
+    def get(self, sid: str) -> Source | None:
+        return next((s for s in self.sources if s.id == sid), None)
+
+    def text_path(self, sid: str) -> Path:
+        return self.text_dir / f"{sid}.txt"
+
+    def text(self, sid: str) -> str:
+        try:
+            return self.text_path(sid).read_text(encoding="utf-8")
+        except OSError:
+            return ""
+
+    # --- читання (може йти у фоновому потоці) ---
+    def extract(self, s: Source) -> Source:
+        try:
+            pages = 0
+            if s.kind == FILE:
+                path = Path(s.location)
+                if not path.is_file():
+                    raise FileNotFoundError("файл не знайдено")
+                text, pages = read_file(path)
+            elif s.kind == URL:
+                text, title = read_url(s.location)
+                if title and s.title == (urlparse(s.location).netloc or s.location):
+                    s.title = title[:120]
+            else:
+                text = s.note
+            if not text.strip():
+                raise ValueError("текст не знайдено (можливо, це скан без тексту)")
+            header = f"Джерело: {s.title}\n{s.location}\n\n" if s.location else f"Джерело: {s.title}\n\n"
+            self.text_path(s.id).write_text(header + text, encoding="utf-8")
+            s.status, s.message, s.chars, s.pages = OK, "", len(text), pages
+        except Exception as exc:  # noqa: BLE001
+            s.status, s.message = ERROR, str(exc)[:200] or exc.__class__.__name__
+        self.save()
+        return s
+
+    # --- для паспорта й агента ---
+    def ready(self) -> list[Source]:
+        return [s for s in self.sources if s.status == OK]
+
+    def titles(self) -> list[str]:
+        return [s.title for s in self.sources]
+
+    def summary(self) -> str:
+        if not self.sources:
+            return "Джерела: немає"
+        return f"Джерела: {len(self.ready())} з {len(self.sources)} прочитано"
+
+    def to_markdown(self) -> str:
+        if not self.sources:
+            return ""
+        lines = ["## Джерела задуму", ""]
+        for s in self.sources:
+            where = f" — {s.location}" if s.location else ""
+            text = f" → текст: sources/{s.id}.txt" if s.status == OK else f" ({s.describe()})"
+            lines.append(f"- **{KIND_LABEL[s.kind]}: {s.title}**{where}{text}")
+        return "\n".join(lines) + "\n"

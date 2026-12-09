@@ -21,6 +21,7 @@ from ..core.orchestrator import Orchestrator
 from ..core.workspace import GameProject
 from .connector_dialog import ConnectorDialog
 from .passport_dialog import PassportDialog
+from .sources_dialog import SourcesDialog
 
 STATUS_MARK = {
     Status.READY: "🟢",
@@ -69,10 +70,14 @@ class MainWindow(QMainWindow):
         act_passport = QAction("Паспорт гри…", self)
         act_passport.setShortcut(QKeySequence("Ctrl+P"))
         act_passport.triggered.connect(self._open_passport)
+        act_sources = QAction("Джерела задуму…", self)
+        act_sources.setShortcut(QKeySequence("Ctrl+D"))
+        act_sources.triggered.connect(self._open_sources)
         act_start = QAction("Старт коридору", self)
         act_start.setShortcut(QKeySequence("F5"))
         act_start.triggered.connect(self._start)
         game.addAction(act_open)
+        game.addAction(act_sources)
         game.addAction(act_passport)
         game.addSeparator()
         game.addAction(act_start)
@@ -127,6 +132,14 @@ class MainWindow(QMainWindow):
 
         self.project_label = QLabel("Гра не вибрана")
         lay.addWidget(self.project_label)
+
+        srow = QHBoxLayout()
+        self.sources_label = QLabel()
+        self.btn_sources = QPushButton("📚  Джерела задуму")
+        self.btn_sources.clicked.connect(self._open_sources)
+        srow.addWidget(self.sources_label, 1)
+        srow.addWidget(self.btn_sources)
+        lay.addLayout(srow)
 
         prow = QHBoxLayout()
         self.passport_label = QLabel()
@@ -184,6 +197,8 @@ class MainWindow(QMainWindow):
 
         self.passport_label.setText(self.orc.passport_summary())
         self.btn_passport.setEnabled(self.orc.project is not None)
+        self.sources_label.setText(self.orc.sources_summary())
+        self.btn_sources.setEnabled(self.orc.project is not None)
 
         done, total = self.orc.corridor.progress()
         self.statusBar().showMessage(f"Haviton {VERSION} · етапів пройдено: {done} з {total}")
@@ -225,8 +240,16 @@ class MainWindow(QMainWindow):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
             return
-        dlg = PassportDialog(self.orc.passport, self.orc.auto_values(), self.orc.save_passport, self)
+        dlg = PassportDialog(self.orc.passport, self.orc.auto_values(), self.orc.save_passport, self,
+                             source_titles=self.orc.sources.titles())
         dlg.exec()
+        self.refresh_all()
+
+    def _open_sources(self) -> None:
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
+            return
+        SourcesDialog(self.orc.sources, log=self._append_log, parent=self).exec()
         self.refresh_all()
 
     def _start(self) -> None:

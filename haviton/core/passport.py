@@ -17,6 +17,7 @@ CHOICE = "choice"
 FILE = "file"
 AUTO = "auto"        # заповнює станція з налаштувань роз'ємів
 CHECKS = "checks"    # список критеріїв з галочками
+SOURCE = "source"    # вибір із вікна «Джерела задуму»
 
 
 @dataclass
@@ -131,7 +132,7 @@ SECTIONS: list[Section] = [
         F("hero_voice", "Озвучка героя", "Чи «говорить» герой", "Лише короткі писки"),
     ]),
     Section("book", "10. Книга → сюжет", "Заповнюється, лише якщо гра будується за книгою.", [
-        F("book_file", "Файл книги", "PDF, EPUB, TXT або DOCX", "", kind=FILE),
+        F("book_file", "Головна книга", "Виберіть зі списку «Джерела задуму» (меню Гра)", "", kind=SOURCE),
         F("book_part", "Частина книги", "Уся книга чи окремі глави", "Глави 1–8"),
         F("book_events", "Ключові події", "Які події стануть рівнями", "Карта, корабель, острів, скарб", kind=LONG),
         F("book_hero", "Герой гри", "За кого грає гравець", "Джим Гокінс"),
@@ -240,7 +241,7 @@ class Passport:
         p.approved_at = data.get("approved_at", "")
         return p
 
-    def save(self, project_root: Path) -> None:
+    def save(self, project_root: Path, extra_md: str = "") -> None:
         root = Path(project_root)
         data = {
             "values": self.values,
@@ -252,7 +253,7 @@ class Passport:
         }
         (root / self.FILE_NAME).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         (root / "design").mkdir(parents=True, exist_ok=True)
-        (root / "design" / "passport.md").write_text(self.to_markdown(), encoding="utf-8")
+        (root / "design" / "passport.md").write_text(self.to_markdown() + ("\n" + extra_md if extra_md else ""), encoding="utf-8")
 
     def to_markdown(self) -> str:
         """Текст паспорта, який отримає агент."""
