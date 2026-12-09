@@ -1,0 +1,48 @@
+"""Робочий простір: папка гри у сховищі з версіями, файлами й журналом."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+SUBFOLDERS = ["design", "godot", "assets/models", "assets/sounds", "assets/textures", "builds", "logs"]
+
+
+def slugify(name: str) -> str:
+    slug = re.sub(r"[^\w\-]+", "_", name.strip(), flags=re.UNICODE).strip("_")
+    return slug or "game"
+
+
+@dataclass
+class GameProject:
+    root: Path
+    name: str
+
+    @classmethod
+    def create(cls, storage_folder: str, name: str) -> "GameProject":
+        root = Path(storage_folder) / slugify(name)
+        for sub in SUBFOLDERS:
+            (root / sub).mkdir(parents=True, exist_ok=True)
+        meta = root / "haviton.json"
+        if not meta.exists():
+            meta.write_text(json.dumps({
+                "name": name,
+                "created": dt.datetime.now().isoformat(timespec="seconds"),
+                "versions": [],
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+        return cls(root, name)
+
+    @staticmethod
+    def list_projects(storage_folder: str) -> list[str]:
+        base = Path(storage_folder)
+        if not base.is_dir():
+            return []
+        return sorted(p.name for p in base.iterdir() if (p / "haviton.json").exists())
+
+    def log(self, text: str) -> None:
+        stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(self.root / "logs" / "station.log", "a", encoding="utf-8") as f:
+            f.write(f"[{stamp}] {text}\n")
