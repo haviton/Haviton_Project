@@ -81,7 +81,7 @@ class LibraryDialog(QDialog):
         self.details.setWordWrap(True)
         self.credit = QLabel("")
         self.credit.setObjectName("muted")
-        self.btn_get = QPushButton("⬇  Завантажити в гру")
+        self.btn_get = QPushButton("↓  Завантажити в гру")
         self.btn_get.setObjectName("primary")
         self.btn_get.setEnabled(False)
         self.btn_get.clicked.connect(self.download)
