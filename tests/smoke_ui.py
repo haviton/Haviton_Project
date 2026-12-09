@@ -219,20 +219,14 @@ if godot_exe:
           f"{win.godot.fps:.1f} к/с")
     assert any(m.get("type") == "spawned" for m in got), "модель не з'явилася в сцені Godot"
     win.godot.send({"cmd": "info"})
-    QTest.qWait(1500)
-    print("Godot info 1:", [m for m in got if m.get("type") == "info"][-1:])
-    if win.scene_view.image is not None:
-        win.scene_view.image.save(os.path.join(SHOTS, "debug_kadr_1.png"))
-    win.godot.send({"cmd": "spawn_box", "id": "test_box", "position": [1.5, 0.4, 0]})
-    QTest.qWait(1500)
-    win.godot.send({"cmd": "info"})
-    QTest.qWait(1500)
-    print("Godot info 2:", [m for m in got if m.get("type") == "info"][-1:])
-    if win.scene_view.image is not None:
-        win.scene_view.image.save(os.path.join(SHOTS, "debug_kadr_2.png"))
-    win.godot.send({"cmd": "remove", "id": "test_box"})
-    win.godot.orbit(-140, 12)
-    QTest.qWait(1500)
+    QTest.qWait(800)
+    print("Godot info:", [m for m in got if m.get("type") == "info"][-1:])
+    win.godot.orbit(-60, 8)
+    n0 = getattr(win.godot, "frames_received", 0)
+    for _ in range(40):          # чекаємо кілька свіжих кадрів після повороту камери
+        QTest.qWait(250)
+        if getattr(win.godot, "frames_received", 0) >= n0 + 4:
+            break
     win.refresh_all()
     win.select_in_tree(("scene",))
     win.console.setCurrentWidget(win.godot_log)

@@ -10,8 +10,10 @@ const BRIDGE_VERSION := 1
 var ws := WebSocketPeer.new()
 var connected := false
 var streaming := true
-var stream_fps := 8.0
+var stream_fps := 10.0
 var _frame_timer := 0.0
+var _awaiting_ack := false      # чекаємо, поки Haviton покаже попередній кадр
+var _ack_wait := 0.0
 
 var cam: Camera3D
 var yaw := -35.0
@@ -22,15 +24,15 @@ var models := {}   # id -> Node3D
 
 const GRID_SHADER := """
 shader_type spatial;
-uniform vec3 base_color = vec3(0.36, 0.39, 0.44);
-uniform vec3 line_color = vec3(0.58, 0.61, 0.67);
+uniform vec3 base_color = vec3(0.30, 0.31, 0.33);
+uniform vec3 line_color = vec3(0.46, 0.47, 0.50);
 uniform vec3 axis_x = vec3(0.85, 0.30, 0.32);
 uniform vec3 axis_z = vec3(0.30, 0.52, 0.90);
 void fragment() {
 	vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec2 g = abs(fract(wp.xz - 0.5) - 0.5) / max(fwidth(wp.xz), vec2(0.0001));
 	float line = 1.0 - min(min(g.x, g.y), 1.0);
-	vec3 col = mix(base_color, line_color, line * 0.75);
+	vec3 col = mix(base_color, line_color, line * 0.6);
 	float ax = 1.0 - min(abs(wp.z) / max(fwidth(wp.z) * 1.5, 0.0001), 1.0);
 	float az = 1.0 - min(abs(wp.x) / max(fwidth(wp.x) * 1.5, 0.0001), 1.0);
 	col = mix(col, axis_x, ax);
@@ -75,8 +77,9 @@ func _build_world() -> void:
 	sky.sky_material = sky_mat
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.55
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.62, 0.63, 0.66)
+	env.ambient_light_energy = 0.75
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	var we := WorldEnvironment.new()
 	we.environment = env
@@ -130,7 +133,11 @@ func _process(delta: float) -> void:
 					_handle(cmd)
 		if streaming:
 			_frame_timer += delta
-			if _frame_timer >= 1.0 / stream_fps:
+			if _awaiting_ack:
+				_ack_wait += delta
+				if _ack_wait > 1.5:      # підтвердження загубилося — не зависаємо
+					_awaiting_ack = false
+			elif _frame_timer >= 1.0 / stream_fps:
 				_frame_timer = 0.0
 				_send_frame()
 	elif ws_state == WebSocketPeer.STATE_CLOSED and connected:
@@ -144,16 +151,20 @@ func _send(data: Dictionary) -> void:
 
 
 func _send_frame() -> void:
-	if ws.get_current_outbound_buffered_amount() > 2_000_000:
-		return   # Haviton ще не встиг прочитати попередній кадр
+	if ws.get_current_outbound_buffered_amount() > 400_000:
+		return
 	var img := get_viewport().get_texture().get_image()
 	if img == null or img.is_empty():
 		return
 	ws.send(img.save_jpg_to_buffer(0.82), WebSocketPeer.WRITE_MODE_BINARY)
+	_awaiting_ack = true
+	_ack_wait = 0.0
 
 
 func _handle(cmd: Dictionary) -> void:
 	match str(cmd.get("cmd", "")):
+		"ack":
+			_awaiting_ack = false
 		"ping":
 			_send({"type": "pong"})
 		"spawn_model":

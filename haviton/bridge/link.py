@@ -160,7 +160,7 @@ class GodotLink(QObject):
             self.godot_version = msg.get("godot", "")
             self._set_state("на зв'язку")
             self.log_line.emit(f"✓ Godot {self.godot_version} на зв'язку", False)
-            self.send({"cmd": "stream", "on": True, "fps": 8})
+            self.send({"cmd": "stream", "on": True, "fps": 10})
             for item in self.scene.items:      # відновлюємо сцену після перезапуску
                 self.send({"cmd": "spawn_model", **item})
         elif t == "error":
@@ -179,7 +179,9 @@ class GodotLink(QObject):
         now = time.monotonic()
         self._frames = [t for t in self._frames if now - t < 2.0] + [now]
         self.fps = len(self._frames) / 2.0
+        self.frames_received = getattr(self, "frames_received", 0) + 1
         self.frame.emit(img)
+        self.send({"cmd": "ack"})      # готові до наступного кадру
 
     def _on_disconnected(self):
         if self.socket is not None:
