@@ -208,11 +208,20 @@ class PassportDialog(QDialog):
 
     def _apply_mode(self) -> None:
         quick = self.rb_quick.isChecked()
-        for s in SECTIONS:
-            form = self.forms[s.key]
-            for f in s.fields:
+        for sec in SECTIONS:
+            form = self.forms[sec.key]
+            # Перебудовуємо форму лише з видимих полів, щоб приховані не лишали порожнього місця.
+            while form.rowCount():
+                form.takeRow(0)
+            for f in sec.fields:
                 label, w = self.rows[f.key]
-                form.setRowVisible(w, f.quick or not quick)
+                if f.quick or not quick:
+                    form.addRow(label, w)
+                    label.show()
+                    w.show()
+                else:
+                    label.hide()
+                    w.hide()
         # у швидкому режимі показуємо лише розділи з обов'язковими полями (+ критерії)
         for i, s in enumerate(SECTIONS):
             has_quick = any(f.quick for f in s.fields)

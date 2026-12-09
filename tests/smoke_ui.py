@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from haviton.app import STYLE  # noqa: E402
 from haviton.core.passport import quick_fields  # noqa: E402
 from haviton.core.sources import OK  # noqa: E402
+from haviton.ui.connector_dialog import ConnectorDialog  # noqa: E402
 from haviton.ui.main_window import MainWindow  # noqa: E402
 from haviton.ui.passport_dialog import PassportDialog  # noqa: E402
 from haviton.ui.sources_dialog import SourcesDialog  # noqa: E402
@@ -83,13 +84,19 @@ for f in quick_fields():
         w.setCurrentText("Пригода")
     else:
         w.setText("тест")
-shot(dlg, "3_pasport.png")
+shot(dlg, "3_pasport_shvydkyi.png")
+dlg.rb_detail.setChecked(True)
+dlg.section_list.setCurrentRow(0)
+shot(dlg, "4_pasport_detalnyi.png")
+dlg.rb_quick.setChecked(True)
 dlg._approve()
 assert win.orc.passport.approved, "паспорт не затверджено"
 dlg._close()
 
+win.project_label.setText(f"Гра: {win.orc.project.name}  ·  {win.orc.project.root}")
 win.refresh_all()
 assert "затверджено" in win.passport_label.text()
+shot(ConnectorDialog(win.orc.connector("ai_model"), win), "5_rozyem_shi.png")
 shot(win, "1_holovne_vikno.png")
 md = open(os.path.join(win.orc.project.root, "design", "passport.md"), encoding="utf-8").read()
 assert "Джерела задуму" in md
