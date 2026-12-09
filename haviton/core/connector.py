@@ -15,12 +15,22 @@ class Kind(str, Enum):
     INPUT = "Вхідні дані"
     STORAGE = "Сховище"
     COMPILER = "Компілятор"
+    MODELS_3D = "3D-моделі"
+    GRAPHICS = "Графіка й текстури"
+    AUDIO = "Звук і музика"
+    VERSIONS = "Версії"
 
 
 class Status(str, Enum):
     NOT_CONFIGURED = "не налаштовано"
     READY = "готовий"
     ERROR = "помилка"
+    OFF = "вимкнено"
+
+
+FREE = "Безкоштовно"
+FREEMIUM = "Є безкоштовний ліміт"
+PAID = "Платно"
 
 
 @dataclass
@@ -58,6 +68,22 @@ class Connector:
     capabilities: list[str] = field(default_factory=list)
     settings: list[Setting] = field(default_factory=list)
     values: dict[str, str] = field(default_factory=dict)
+    icon: str = "🔌"
+    pricing: str = FREE
+    website: str = ""
+    ready_in_station: bool = True      # False — є в каталозі, але ще в розробці
+    core: bool = False                 # обов'язковий роз'єм, не вимикається
+    default_on: bool = False
+
+    @property
+    def enabled(self) -> bool:
+        if self.core:
+            return True
+        return self.values.get("enabled", "1" if self.default_on else "0") == "1"
+
+    def set_enabled(self, on: bool) -> None:
+        if not self.core:
+            self.values["enabled"] = "1" if on else "0"
 
     def value(self, key: str) -> str:
         for s in self.settings:

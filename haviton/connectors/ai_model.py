@@ -16,6 +16,9 @@ class AIModelConnector(Connector):
     kind: Kind = Kind.AI_MODEL
     description: str = "Думає, пише код і приймає творчі рішення. Оплата — за токени через ваш API-ключ."
     capabilities: list[str] = field(default_factory=lambda: ["план", "код", "сюжет", "виправлення"])
+    icon: str = "🧠"
+    pricing: str = "Платно (свій API-ключ)"
+    core: bool = True
     settings: list[Setting] = field(default_factory=lambda: [
         Setting("provider", "Постачальник", default=PROVIDERS[0]),
         Setting("model", "Модель", default="claude-opus-5-5"),

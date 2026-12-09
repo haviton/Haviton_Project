@@ -38,6 +38,10 @@ class Orchestrator:
             self.project.log(text)
 
     # --- налаштування ---------------------------------------------------
+    def active_connectors(self) -> list[Connector]:
+        """Увімкнені в каталозі й готові в станції роз'єми."""
+        return [c for c in self.connectors if c.enabled and c.ready_in_station]
+
     def connector(self, cid: str) -> Connector:
         return next(c for c in self.connectors if c.id == cid)
 
@@ -54,7 +58,7 @@ class Orchestrator:
     # --- перевірки ------------------------------------------------------
     def check_all(self) -> dict[str, Status]:
         result = {}
-        for c in self.connectors:
+        for c in self.active_connectors():
             r = c.check()
             result[c.id] = r.status
             self.log(f"Роз'єм «{c.name}»: {r.status.value} — {r.message}")
@@ -127,7 +131,7 @@ class Orchestrator:
     def collect_issues(self) -> list[Issue]:
         """Усе, що зараз заважає або варто знати: роз'єми, джерела, паспорт + повідомлення Godot/агента."""
         issues: list[Issue] = []
-        for c in self.connectors:
+        for c in self.active_connectors():
             r = c.check()
             if r.status == Status.ERROR:
                 issues.append(Issue(ERROR, "Станція", f"Роз'єм «{c.name}»: {r.message}"))
@@ -146,6 +150,21 @@ class Orchestrator:
         elif not self.project:
             issues.append(Issue(INFO, "Станція", "Створіть або відкрийте гру, щоб почати"))
         return issues + self.external_issues
+
+    # --- версії гри (Git) ---------------------------------------------------------
+    def save_version(self, message: str = "") -> str:
+        git = self.connector("git")
+        if not self.project:
+            return "Спершу відкрийте гру"
+        if not git.enabled:
+            return "Увімкніть роз'єм «Git · версії гри» в каталозі роз'ємів"
+        if git.check().status != Status.READY:
+            return git.check().message
+        done, total = self.corridor.progress()
+        msg = message or f"Версія гри: етапів {done}/{total}"
+        report = git.save_version(self.project.root, msg)
+        self.log(report)
+        return report
 
     # --- контекст для ШІ-асистента ----------------------------------------------
     def assistant_system(self, with_passport: bool = True, file: tuple[str, str] | None = None,

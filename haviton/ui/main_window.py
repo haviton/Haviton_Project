@@ -25,7 +25,9 @@ from ..core.orchestrator import Orchestrator
 from ..core.sources import KIND_LABEL
 from ..core.workspace import GameProject
 from . import theme
+from .catalog_dialog import CatalogDialog
 from .chat_panel import ChatPanel
+from .library_dialog import LibraryDialog
 from .code_view import CodeView
 from .connector_dialog import ConnectorDialog
 from .issues_view import IssuesView
@@ -34,7 +36,7 @@ from .sources_dialog import SourcesDialog
 from .theme_switch import ThemeSwitch
 from .workspace_views import GameView, OverviewView, SceneView
 
-DOT = {Status.READY: theme.OK, Status.NOT_CONFIGURED: theme.MUTED, Status.ERROR: theme.ERR}
+DOT = {Status.READY: theme.OK, Status.NOT_CONFIGURED: theme.MUTED, Status.ERROR: theme.ERR, Status.OFF: theme.MUTED}
 STAGE_MARK = {StageState.WAITING: "○", StageState.ACTIVE: "▶", StageState.CHECKING: "…",
               StageState.DONE: "✓", StageState.FAILED: "✗"}
 SOURCE_ICON = {"file": "📄", "url": "🔗", "note": "📝"}
@@ -145,6 +147,16 @@ class MainWindow(QMainWindow):
         btn_new.setText("＋ Нова гра")
         btn_new.clicked.connect(self._new_project)
         tb.addWidget(btn_new)
+        btn_catalog = QToolButton()
+        btn_catalog.setText("🧩 Роз'єми")
+        btn_catalog.setToolTip("Каталог роз'ємів (Ctrl+K)")
+        btn_catalog.clicked.connect(self.open_catalog)
+        tb.addWidget(btn_catalog)
+        self.btn_version = QToolButton()
+        self.btn_version.setText("⎇ Версія")
+        self.btn_version.setToolTip("Зберегти версію гри (Git)")
+        self.btn_version.clicked.connect(self.save_version)
+        tb.addWidget(self.btn_version)
 
         tb.addWidget(self._spacer())
         self.btn_play = QToolButton()
@@ -189,7 +201,8 @@ class MainWindow(QMainWindow):
         self.overview = OverviewView()
         self.overview.card_passport.clicked.connect(self._open_passport)
         self.overview.card_sources.clicked.connect(self._open_sources)
-        self.overview.card_connectors.clicked.connect(self._check_all)
+        self.overview.card_connectors.clicked.connect(self.open_catalog)
+        self.overview.card_connectors.button.setText("Каталог роз'ємів")
         self.scene_view = SceneView("Сцена", "Тут буде 3D-сцена гри з Godot: Haviton показуватиме, що будує агент.")
         self.game_view = GameView()
         self.tabs.addTab(self.overview, "◧  Огляд")
@@ -277,10 +290,13 @@ class MainWindow(QMainWindow):
         game.addSeparator()
         act(game, "Джерела задуму…", self._open_sources, "Ctrl+D")
         act(game, "Паспорт гри…", self._open_passport, "Ctrl+P")
+        act(game, "Бібліотека ресурсів…", lambda: self.open_library("polyhaven"), "Ctrl+L")
         game.addSeparator()
+        act(game, "Зберегти версію гри", self.save_version, "Ctrl+Shift+S")
         act(game, "Старт коридору", self._start, "F5")
 
         station = bar.addMenu("Станція")
+        act(station, "Каталог роз'ємів…", self.open_catalog, "Ctrl+K")
         act(station, "Перевірити роз'єми", self._check_all)
         act(station, "Відкрити папку сховища", self._open_storage_folder)
         station.addSeparator()
@@ -396,9 +412,11 @@ class MainWindow(QMainWindow):
         else:
             ov.card_sources.value.setText("—")
             ov.card_sources.detail.setText("спершу виберіть гру")
-        ready = sum(1 for c in orc.connectors if c.check().status == Status.READY)
-        ov.card_connectors.value.setText(f"{ready}/{len(orc.connectors)}")
-        ov.card_connectors.detail.setText("готові до роботи")
+        active = orc.active_connectors()
+        ready = sum(1 for c in active if c.check().status == Status.READY)
+        ov.card_connectors.value.setText(f"{ready}/{len(active)}")
+        ov.card_connectors.detail.setText(f"готові до роботи · у каталозі {len(orc.connectors)}")
+        self.btn_version.setEnabled(has_project and orc.connector("git").enabled)
         ov.card_passport.button.setEnabled(has_project)
         ov.card_sources.button.setEnabled(has_project)
 
@@ -438,9 +456,9 @@ class MainWindow(QMainWindow):
             cor = node(None, "🧭  Коридор етапів", ("corridor",), True)
             for i, st in enumerate(orc.corridor.stages):
                 node(cor, f"{STAGE_MARK[st.state]}  {i + 1}. {st.title}", ("stage", i))
-        con = node(None, "🔌  Роз'єми", ("connectors",), True)
-        for c in orc.connectors:
-            mark = {Status.READY: "🟢", Status.NOT_CONFIGURED: "⚪", Status.ERROR: "🔴"}[c.check().status]
+        con = node(None, f"🔌  Роз'єми  ({len(orc.active_connectors())})", ("connectors",), True)
+        for c in orc.active_connectors():
+            mark = {Status.READY: "🟢", Status.NOT_CONFIGURED: "⚪", Status.ERROR: "🔴", Status.OFF: "⚫"}[c.check().status]
             node(con, f"{mark}  {c.name}", ("connector", c.id))
         self.tree.expandAll()
 
@@ -514,12 +532,14 @@ class MainWindow(QMainWindow):
             for st in c.settings:
                 v = c.value(st.key)
                 rows.append((st.label, "••••••" if st.secret and v else (v or "—")))
-            self.inspector.show_item(f"🔌 {c.name}", c.description, rows,
-                                     [("Налаштувати", lambda: self._edit_connector_id(c.id), True)])
+            actions = [("Налаштувати", lambda: self._edit_connector_id(c.id), True)]
+            if hasattr(c, "search"):
+                actions.append(("Бібліотека…", lambda: self.open_library(c.id), False))
+            self.inspector.show_item(f"{c.icon} {c.name}", c.description, rows, actions)
         elif kind == "connectors":
             self.inspector.show_item("🔌 Роз'єми", "Інструменти, підключені до станції.",
-                                     [(c.name, c.check().status.value) for c in orc.connectors],
-                                     [("Перевірити всі", self._check_all, True)])
+                                     [(c.name, c.check().status.value) for c in orc.active_connectors()],
+                                     [("Каталог роз'ємів", self.open_catalog, True), ("Перевірити всі", self._check_all, False)])
         else:
             self.inspector.show_empty()
 
@@ -531,6 +551,8 @@ class MainWindow(QMainWindow):
             self._open_sources()
         elif data[0] == "connector":
             self._edit_connector_id(data[1])
+        elif data[0] == "connectors":
+            self.open_catalog()
 
     # ================================================================ тема, код, помилки
     def set_theme(self, mode: str) -> None:
@@ -540,6 +562,27 @@ class MainWindow(QMainWindow):
         self.chat.rebuild()
         for w in (self.scene_view, self.game_view, self.overview.stepper):
             w.update()
+        self.refresh_all()
+
+    def open_catalog(self):
+        CatalogDialog(self.orc, self._edit_connector_id, self.open_library, self).exec()
+        self.orc.save_settings()
+        self.refresh_all()
+
+    def open_library(self, cid: str = "polyhaven"):
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
+            return
+        if not (self.orc.connector("polyhaven").enabled or self.orc.connector("freesound").enabled):
+            QMessageBox.information(self, APP_NAME, "Підключіть Poly Haven або Freesound у каталозі роз'ємів.")
+            self.open_catalog()
+            return
+        LibraryDialog(self.orc, cid, log=self._append_log, parent=self).exec()
+        self.refresh_all()
+
+    def save_version(self):
+        report = self.orc.save_version()
+        self.statusBar().showMessage(report, 6000)
         self.refresh_all()
 
     def _current_file(self):

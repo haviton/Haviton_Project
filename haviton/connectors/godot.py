@@ -16,6 +16,9 @@ class GodotConnector(Connector):
     kind: Kind = Kind.ENGINE
     description: str = "Будує 3D-сцени, запускає гру й експортує її для Windows."
     capabilities: list[str] = field(default_factory=lambda: ["3D-сцена", "запуск", "експорт"])
+    icon: str = "🎮"
+    website: str = "https://godotengine.org"
+    core: bool = True
     settings: list[Setting] = field(default_factory=lambda: [
         Setting("godot_path", "Шлях до Godot (.exe)", is_path=True,
                 default=r"C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe"),

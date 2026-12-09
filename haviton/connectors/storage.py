@@ -20,6 +20,8 @@ class StorageConnector(Connector):
     kind: Kind = Kind.STORAGE
     description: str = "Папка для проєктів ігор, версій і файлів. Може бути мережевий диск (ORICO)."
     capabilities: list[str] = field(default_factory=lambda: ["версії", "файли", "резервні копії"])
+    icon: str = "🗄"
+    core: bool = True
     settings: list[Setting] = field(default_factory=lambda: [
         Setting("folder", "Папка сховища", is_folder=True, default=_default_folder()),
     ])

@@ -152,6 +152,44 @@ win.show_issues()
 win.open_code_location("godot/scripts/player.gd", 28)
 shot(win, "0_redaktor_kod.png")
 
+# --- каталог роз'ємів, бібліотека ресурсів, версії ---
+from haviton.ui.catalog_dialog import CatalogDialog  # noqa: E402
+from haviton.ui.library_dialog import LibraryDialog  # noqa: E402
+
+for cid in ("polyhaven", "freesound", "git"):
+    win.orc.connector(cid).set_enabled(True)
+win.orc.save_settings()
+cat = CatalogDialog(win.orc, lambda _c: None, lambda _c: None, win)
+shot(cat, "8_katalog.png")
+cat.cats.setCurrentRow(3)   # 3D-моделі
+shot(cat, "8_katalog_3d.png")
+cat.accept()
+
+lib = LibraryDialog(win.orc, "polyhaven", parent=win)
+lib.query.setText("barrel")
+lib.search()
+lib.wait(90000)
+QTest.qWait(300)
+lib.wait(60000)
+QTest.qWait(300)
+print("Poly Haven barrel:", len(lib.assets), lib.status.text())
+if lib.assets:
+    lib.list.setCurrentRow(0)
+    shot(lib, "9_biblioteka.png")
+    lib.download()
+    lib.wait(180000)
+    QTest.qWait(300)
+    print("завантаження:", lib.status.text())
+    credits = win.orc.project.root / "assets" / "credits.json"
+    assert credits.exists(), "немає assets/credits.json після завантаження"
+    shot(lib, "9_biblioteka_zavantazheno.png")
+lib.accept()
+
+print("версія:", win.orc.save_version("Перша версія з ресурсами"))
+hist = win.orc.connector("git").history(win.orc.project.root)
+assert hist, "Git не зберіг версію"
+win.refresh_all()
+
 # --- ШІ-асистент ---
 from haviton.core.chat import ASSISTANT, SYSTEM, USER, ChatMessage  # noqa: E402
 
