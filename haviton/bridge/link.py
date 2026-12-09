@@ -60,7 +60,10 @@ class GodotLink(QObject):
 
     def _set_state(self, s: str):
         self.state = s
-        self.state_changed.emit(s)
+        try:
+            self.state_changed.emit(s)
+        except RuntimeError:
+            pass        # програма вже закривається
 
     # ------------------------------------------------------------------ запуск і зупинка
     def start(self) -> bool:
@@ -97,12 +100,16 @@ class GodotLink(QObject):
         self.proc.setProcessChannelMode(QProcess.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self._read_output)
         self.proc.finished.connect(self._on_finished)
-        self.proc.errorOccurred.connect(lambda e: self._set_state(f"помилка: Godot не запустився ({e.name})"))
+        self.proc.errorOccurred.connect(self._on_proc_error)
         self.log_line.emit(f"▶ {exe} {' '.join(args)}", False)
         self.proc.start(exe, args)
         self._set_state("запуск…")
         self._watchdog.start(60000)
         return True
+
+    def _on_proc_error(self, err):
+        if not self._stopping:
+            self._set_state(f"помилка: Godot не запустився ({getattr(err, 'name', err)})")
 
     def stop(self):
         self._stopping = True
@@ -115,7 +122,8 @@ class GodotLink(QObject):
                 pass
         if self.proc is not None:
             for sig, slot in ((self.proc.finished, self._on_finished),
-                              (self.proc.readyReadStandardOutput, self._read_output)):
+                              (self.proc.readyReadStandardOutput, self._read_output),
+                              (self.proc.errorOccurred, self._on_proc_error)):
                 try:
                     sig.disconnect(slot)
                 except (RuntimeError, TypeError):

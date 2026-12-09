@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -18,10 +19,24 @@ logs/
 """
 
 
+QUIET = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=", "-c", "gc.auto=0",
+         "-c", "core.fsmonitor=false", "-c", "credential.interactive=never"]
+
+
 def _run(args: list[str], cwd: Path, timeout: int = 60) -> tuple[int, str]:
+    """Git без жодних запитань: без вводу, редактора, підпису й фонового прибирання."""
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    p = subprocess.run(args, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=timeout, creationflags=flags)
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "GCM_INTERACTIVE": "never",
+           "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
+    if args and args[0] and len(args) > 1:
+        args = [args[0], *QUIET, *args[1:]]
+    try:
+        p = subprocess.run(args, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, creationflags=flags, stdin=subprocess.DEVNULL, env=env)
+    except subprocess.TimeoutExpired:
+        return 124, f"Git не відповів за {timeout} с"
+    except OSError as exc:
+        return 127, f"Не вдалося запустити Git: {exc}"
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
@@ -75,7 +90,7 @@ class GitConnector(Connector):
         author = self.value("author") or "haviton"
         _run([self._git(), "add", "-A"], root)
         code, out = _run([self._git(), "-c", f"user.name={author}", "-c", f"user.email={author}@users.noreply.github.com",
-                          "commit", "-m", message], root)
+                          "commit", "--no-verify", "-m", message], root, timeout=45)
         if code != 0 and "nothing to commit" in out:
             return "Змін немає — нова версія не потрібна"
         if code != 0:

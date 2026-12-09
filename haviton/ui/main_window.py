@@ -766,7 +766,11 @@ class MainWindow(QMainWindow):
     def accept_version(self):
         run = self.orc.corridor
         if self.orc.connector("git").enabled:
-            self.orc.save_version(f"Прийнято {run.version_code} «{run.version_title}» · коло {run.lap}")
+            try:
+                report = self.orc.save_version(f"Прийнято {run.version_code} «{run.version_title}» · коло {run.lap}")
+            except Exception as exc:  # noqa: BLE001 — збереження в Git не повинно зупиняти роботу
+                report = f"Не вдалося зберегти версію в Git: {exc}"
+            self.agent_log.appendPlainText(f"💾 {report}")
         has_next = run.accept_version()
         self.agent_log.appendPlainText(f"👤 Версію прийнято{' — починаємо ' + run.version_code if has_next else ' — гру завершено!'}")
         if has_next:
