@@ -25,6 +25,7 @@ from ..core.orchestrator import Orchestrator
 from ..core.sources import KIND_LABEL
 from ..core.workspace import GameProject
 from . import theme
+from .chat_panel import ChatPanel
 from .code_view import CodeView
 from .connector_dialog import ConnectorDialog
 from .issues_view import IssuesView
@@ -215,6 +216,12 @@ class MainWindow(QMainWindow):
         self.inspector = Inspector()
         self.dock_inspector = self._dock("Інспектор", "dock_inspector", self.inspector, Qt.RightDockWidgetArea)
 
+        self.chat = ChatPanel(self.orc, current_file=self._current_file)
+        self.chat.tokens_changed.connect(self.refresh_all)
+        self.dock_chat = self._dock("ШІ-асистент", "dock_chat", self.chat, Qt.RightDockWidgetArea)
+        self.tabifyDockWidget(self.dock_inspector, self.dock_chat)
+        self.dock_chat.raise_()
+
         self.console = QTabWidget()
         self.console.setDocumentMode(True)
         self.godot_log = QPlainTextEdit()
@@ -231,7 +238,7 @@ class MainWindow(QMainWindow):
         self.console.addTab(self.agent_log, "Агент")
         self.dock_console = self._dock("Консоль", "dock_console", self.console, Qt.BottomDockWidgetArea)
 
-        self.resizeDocks([self.dock_project, self.dock_inspector], [280, 320], Qt.Horizontal)
+        self.resizeDocks([self.dock_project, self.dock_inspector], [270, 400], Qt.Horizontal)
         self.resizeDocks([self.dock_console], [220], Qt.Vertical)
 
     def _build_statusbar(self):
@@ -277,7 +284,7 @@ class MainWindow(QMainWindow):
         act(station, "Вихід", self.close, "Ctrl+Q")
 
         view = bar.addMenu("Вигляд")
-        for d in (self.dock_project, self.dock_inspector, self.dock_console):
+        for d in (self.dock_project, self.dock_inspector, self.dock_chat, self.dock_console):
             view.addAction(d.toggleViewAction())
         view.addSeparator()
         self.act_light = act(view, "Світла тема", lambda: self.set_theme("light"))
@@ -302,7 +309,7 @@ class MainWindow(QMainWindow):
             self.restoreState(s.value("state"))
 
     def _reset_layout(self):
-        for d in (self.dock_project, self.dock_inspector, self.dock_console):
+        for d in (self.dock_project, self.dock_inspector, self.dock_chat, self.dock_console):
             d.setFloating(False)
             d.show()
         self.restoreState(self._default_state)
@@ -335,8 +342,9 @@ class MainWindow(QMainWindow):
         self.chip_godot.setToolTip(godot.message)
         self.chip_ai.setText(f"{_dot(DOT[ai_check.status])} {ai.value('model')}")
         self.chip_ai.setToolTip(ai_check.message)
-        self.chip_budget.setText(f"$ 0 / {ai.value('budget_usd')}")
-        self.chip_budget.setToolTip("Витрачено / бюджет на одну гру")
+        tokens = self.chat.history.tokens_in + self.chat.history.tokens_out
+        self.chip_budget.setText(f"{tokens:,} ток. · ліміт ${ai.value('budget_usd')}".replace(",", " "))
+        self.chip_budget.setToolTip("Використано токенів у цій грі · бюджет на одну гру")
         self.btn_play.setEnabled(has_project)
 
         self._fill_tree()
@@ -345,6 +353,10 @@ class MainWindow(QMainWindow):
         root = orc.project.root if has_project else None
         if root != self.code_view.root:
             self.code_view.set_root(root)
+        if root != self.chat.history.root:
+            self.chat.set_project(root)
+        else:
+            self.chat.refresh()
         issues = orc.collect_issues()
         self.issues_view.set_issues(issues)
         n_err = sum(1 for i in issues if i.level == ERROR)
@@ -522,9 +534,17 @@ class MainWindow(QMainWindow):
         theme.apply(QApplication.instance(), mode)
         QSettings("haviton", "Haviton").setValue("theme", mode)
         self.code_view.retheme()
+        self.chat.rebuild()
         for w in (self.scene_view, self.game_view, self.overview.stepper):
             w.update()
         self.refresh_all()
+
+    def _current_file(self):
+        cv = self.code_view
+        if not cv.path:
+            return None
+        name = cv.path.relative_to(cv.root) if cv.root and cv.root in cv.path.parents else cv.path.name
+        return str(name), cv.editor.toPlainText()
 
     def show_issues(self) -> None:
         self.dock_console.show()

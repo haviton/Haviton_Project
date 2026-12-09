@@ -18,6 +18,7 @@ os.environ["APPDATA"] = tmp
 SHOTS = os.path.join(ROOT, "screenshots")
 os.makedirs(SHOTS, exist_ok=True)
 
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from haviton.core.passport import quick_fields  # noqa: E402
@@ -151,7 +152,40 @@ win.show_issues()
 win.open_code_location("godot/scripts/player.gd", 28)
 shot(win, "0_redaktor_kod.png")
 
-from PySide6.QtTest import QTest  # noqa: E402
+# --- ШІ-асистент ---
+from haviton.core.chat import ASSISTANT, SYSTEM, USER, ChatMessage  # noqa: E402
+
+win.chat.input.setPlainText("Привіт")
+win.chat.send()
+win.chat.wait(30000)
+QTest.qWait(200)
+last = win.chat.history.messages[-1]
+assert last.role == SYSTEM and "API-ключ" in last.text, f"без ключа мала бути підказка, а є: {last}"
+
+# приклад розмови для знімка (без ключа справжня модель не відповідає)
+win.chat.clear()
+win.chat._add_bubble(ChatMessage(USER, "Запропонуй 3 ідеї рівнів для нашої гри"))
+win.chat._add_bubble(ChatMessage(ASSISTANT, """Ось три рівні для «Острова скарбів»:
+
+1. **Трактир «Адмірал Бенбоу»** — Джим шукає скриню пірата, ховаючись від Чорного Пса.
+2. **Шхуна «Іспаньйола»** — підслухати змову в бочці з яблуками й не видати себе.
+3. **Острів** — знайти скарб за картою, обминаючи пастки й людей Сільвера.
+
+Для схованки в бочці знадобиться простий сценарій:
+
+```gdscript
+func _on_barrel_entered(body):
+	if body.is_in_group("player"):
+		body.hidden = true
+```"""))
+win.chat.history.tokens_in, win.chat.history.tokens_out = 1840, 312
+win.dock_chat.raise_()
+win.refresh_all()
+win.tabs.setCurrentIndex(0)
+win.console.setCurrentIndex(0)
+shot(win, "0_shi_asystent.png")
+shot(win.dock_chat, "7_shi_panel.png")
+
 from PySide6.QtWidgets import QToolBar  # noqa: E402
 
 toolbar = win.findChild(QToolBar)
@@ -162,6 +196,8 @@ assert win.theme_switch.isChecked()
 from haviton.ui import theme as _t  # noqa: E402
 assert _t.MODE == "dark", "перемикач не ввімкнув темну тему"
 shot(toolbar, "6_peremykach_temna.png")
+shot(win, "0_temna_shi.png")
+win.tabs.setCurrentWidget(win.code_view)
 shot(win, "0_temna_kod.png")
 win.tabs.setCurrentIndex(0)
 win.console.setCurrentIndex(0)

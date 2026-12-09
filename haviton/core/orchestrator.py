@@ -147,6 +147,30 @@ class Orchestrator:
             issues.append(Issue(INFO, "Станція", "Створіть або відкрийте гру, щоб почати"))
         return issues + self.external_issues
 
+    # --- контекст для ШІ-асистента ----------------------------------------------
+    def assistant_system(self, with_passport: bool = True, file: tuple[str, str] | None = None,
+                         with_issues: bool = False) -> str:
+        parts = [
+            "Ти — ШІ-асистент станції Haviton, яка допомагає людині без знання коду створювати 3D-ігри на рушії Godot 4. "
+            "Відповідай українською, коротко й по суті, простими словами. Код пиши на GDScript (Godot 4) у блоках ```gdscript."
+        ]
+        if self.project:
+            parts.append(f"Поточна гра: «{self.project.name}».")
+        if with_passport and self.passport:
+            parts.append("Паспорт гри:\n" + self.passport.to_markdown())
+        if with_passport and self.sources and self.sources.sources:
+            parts.append(self.sources.to_markdown())
+        if file:
+            name, text = file
+            parts.append(f"Відкритий файл {name}:\n```\n{text[:12000]}\n```")
+        if with_issues:
+            issues = self.collect_issues()
+            if issues:
+                parts.append("Поточні помилки й попередження:\n" + "\n".join(
+                    f"- [{i.level}] {i.source}: {i.message}" + (f" ({i.file}:{i.line})" if i.file else "")
+                    for i in issues))
+        return "\n\n".join(parts)
+
     def sources_summary(self) -> str:
         return self.sources.summary() if self.sources else "Джерела: гра не вибрана"
 
