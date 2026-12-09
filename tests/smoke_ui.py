@@ -73,8 +73,10 @@ src.accept()
 # --- паспорт ---
 dlg = PassportDialog(win.orc.passport, win.orc.auto_values(), win.orc.save_passport, win,
                      source_titles=win.orc.sources.titles())
-assert dlg.widgets["book_file"].count() == len(win.orc.sources.sources) + 1
+assert "book_file" not in dlg.widgets, "у швидкому режимі не мало бути полів детального"
 dlg.rb_detail.setChecked(True)
+assert dlg.widgets["book_file"].count() == len(win.orc.sources.sources) + 1
+dlg.widgets["source"].setText("Книга Стівенсона")
 dlg.rb_quick.setChecked(True)
 for f in quick_fields():
     w = dlg.widgets[f.key]
@@ -90,6 +92,7 @@ dlg.section_list.setCurrentRow(0)
 shot(dlg, "4_pasport_detalnyi.png")
 dlg.rb_quick.setChecked(True)
 dlg._approve()
+assert win.orc.passport.values.get("source") == "Книга Стівенсона", "поле загубилося при перемиканні режиму"
 assert win.orc.passport.approved, "паспорт не затверджено"
 dlg._close()
 

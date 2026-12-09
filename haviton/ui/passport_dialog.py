@@ -63,9 +63,8 @@ class PassportDialog(QDialog):
         self.pages = QStackedWidget()
         for s in SECTIONS:
             self.section_list.addItem(s.title)
-            self.pages.addWidget(self._build_section_page(s))
         self.section_list.addItem(CRITERIA_TITLE)
-        self.pages.addWidget(self._build_criteria_page())
+        self._build_pages()
         self.section_list.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.section_list.setCurrentRow(0)
         body.addWidget(self.section_list)
@@ -95,7 +94,23 @@ class PassportDialog(QDialog):
         self._refresh()
 
     # ---------- побудова ----------
-    def _build_section_page(self, section) -> QWidget:
+    def _build_pages(self) -> None:
+        """Сторінки будуються лише з полів поточного режиму, щоб не було порожніх місць."""
+        quick = self.rb_quick.isChecked()
+        current = self.pages.currentIndex()
+        while self.pages.count():
+            w = self.pages.widget(0)
+            self.pages.removeWidget(w)
+            w.deleteLater()
+        self.widgets.clear()
+        self.rows.clear()
+        for sec in SECTIONS:
+            self.pages.addWidget(self._build_section_page(sec, quick))
+        self.pages.addWidget(self._build_criteria_page())
+        if current >= 0:
+            self.pages.setCurrentIndex(current)
+
+    def _build_section_page(self, section, quick: bool) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setAlignment(Qt.AlignTop)
@@ -110,6 +125,8 @@ class PassportDialog(QDialog):
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         for f in section.fields:
+            if quick and not f.quick:
+                continue
             label = QLabel(f.label + (" *" if f.quick else ""))
             label.setToolTip(f.hint)
             w = self._make_widget(f)
@@ -211,20 +228,9 @@ class PassportDialog(QDialog):
 
     def _apply_mode(self) -> None:
         quick = self.rb_quick.isChecked()
-        for sec in SECTIONS:
-            form = self.forms[sec.key]
-            # Перебудовуємо форму лише з видимих полів, щоб приховані не лишали порожнього місця.
-            while form.rowCount():
-                form.takeRow(0)
-            for f in sec.fields:
-                label, w = self.rows[f.key]
-                if f.quick or not quick:
-                    form.addRow(label, w)
-                    label.show()
-                    w.show()
-                else:
-                    label.hide()
-                    w.hide()
+        if self.widgets:
+            self._collect()
+            self._build_pages()
         # у швидкому режимі показуємо лише розділи з обов'язковими полями (+ критерії)
         for i, s in enumerate(SECTIONS):
             has_quick = any(f.quick for f in s.fields)
@@ -243,8 +249,10 @@ class PassportDialog(QDialog):
             else:
                 val = w.text()
             self.passport.values[key] = val.strip()
-        self.passport.criteria = {c: cb.isChecked() for c, cb in self.criteria_boxes.items()}
-        self.passport.extra_criteria = self.extra.toPlainText()
+        if hasattr(self, "criteria_boxes"):
+            self.passport.criteria = {c: cb.isChecked() for c, cb in self.criteria_boxes.items()}
+        if hasattr(self, "extra"):
+            self.passport.extra_criteria = self.extra.toPlainText()
         self.passport.mode = "quick" if self.rb_quick.isChecked() else "detailed"
 
     def _refresh(self, *_args) -> None:
