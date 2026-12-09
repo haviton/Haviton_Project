@@ -107,6 +107,9 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{APP_NAME} — станція для створення 3D-ігор · {VERSION}")
         self.resize(1440, 860)
         self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks)
+        # як в Unity: бічні панелі на всю висоту, консоль лише під робочою зоною
+        self.setCorner(Qt.BottomLeftCorner, Qt.LeftDockWidgetArea)
+        self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
 
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)

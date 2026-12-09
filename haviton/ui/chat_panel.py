@@ -14,7 +14,7 @@ from . import theme
 
 QUICK_PROMPTS = [
     ("📋 Доповни паспорт", "Подивись на паспорт гри й запропонуй, як заповнити порожні поля. Коротко, списком."),
-    ("🗺 Ідеї для рівнів", "Запропонуй 3 ідеї рівнів для цієї гри: назва, що робить гравець, головна перешкода."),
+    ("💡 Ідеї для рівнів", "Запропонуй 3 ідеї рівнів для цієї гри: назва, що робить гравець, головна перешкода."),
     ("⛔ Поясни помилку", "Поясни простими словами поточні помилки й що з ними зробити."),
 ]
 
@@ -72,7 +72,8 @@ class Bubble(QFrame):
             body.setStyleSheet(f"color: {c['muted']};")
         lay.addWidget(head)
         lay.addWidget(body)
-        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        body.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
 
 
 class Toggle(QPushButton):
