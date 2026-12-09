@@ -79,8 +79,9 @@ func _build_world() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.62, 0.63, 0.66)
-	env.ambient_light_energy = 0.75
+	env.ambient_light_energy = 0.5
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_white = 1.6
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
