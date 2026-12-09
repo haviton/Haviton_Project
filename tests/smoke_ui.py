@@ -11,6 +11,8 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if os.path.isdir(r"C:\Windows\Fonts"):
+    os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
 tmp = tempfile.mkdtemp()
 os.environ["APPDATA"] = tmp
 SHOTS = os.path.join(ROOT, "screenshots")
@@ -18,6 +20,7 @@ os.makedirs(SHOTS, exist_ok=True)
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from haviton.app import STYLE  # noqa: E402
 from haviton.core.passport import quick_fields  # noqa: E402
 from haviton.core.sources import OK  # noqa: E402
 from haviton.ui.main_window import MainWindow  # noqa: E402
@@ -25,6 +28,10 @@ from haviton.ui.passport_dialog import PassportDialog  # noqa: E402
 from haviton.ui.sources_dialog import SourcesDialog  # noqa: E402
 
 app = QApplication(sys.argv)
+app.setStyleSheet(STYLE)
+f = app.font()
+f.setFamily("Segoe UI")
+app.setFont(f)
 
 
 def shot(widget, name):
