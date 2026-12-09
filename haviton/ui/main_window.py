@@ -30,6 +30,7 @@ from .connector_dialog import ConnectorDialog
 from .issues_view import IssuesView
 from .passport_dialog import PassportDialog
 from .sources_dialog import SourcesDialog
+from .theme_switch import ThemeSwitch
 from .workspace_views import GameView, OverviewView, SceneView
 
 DOT = {Status.READY: theme.OK, Status.NOT_CONFIGURED: theme.MUTED, Status.ERROR: theme.ERR}
@@ -159,10 +160,10 @@ class MainWindow(QMainWindow):
             tb.addWidget(b)
         tb.addWidget(self._spacer())
 
-        self.btn_theme = QToolButton()
-        self.btn_theme.setToolTip("Світла / темна тема")
-        self.btn_theme.clicked.connect(lambda: self.set_theme("dark" if theme.MODE == "light" else "light"))
-        tb.addWidget(self.btn_theme)
+        self.theme_switch = ThemeSwitch()
+        self.theme_switch.set_dark(theme.MODE == "dark")
+        self.theme_switch.toggled.connect(lambda dark: self.set_theme("dark" if dark else "light"))
+        tb.addWidget(self.theme_switch)
 
         self.chip_godot = QLabel()
         self.chip_ai = QLabel()
@@ -350,7 +351,8 @@ class MainWindow(QMainWindow):
         n_warn = sum(1 for i in issues if i.level == WARNING)
         self.console.setTabText(self.console.indexOf(self.issues_view), f"Помилки ({n_err + n_warn})")
         self.issues_button.setText(f"⛔ {n_err}   ⚠ {n_warn}")
-        self.btn_theme.setText("☾" if theme.MODE == "light" else "☀")
+        if self.theme_switch.isChecked() != (theme.MODE == "dark"):
+            self.theme_switch.setChecked(theme.MODE == "dark")
         self.act_light.setChecked(theme.MODE == "light")
         self.act_dark.setChecked(theme.MODE == "dark")
 

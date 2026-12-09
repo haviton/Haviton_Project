@@ -151,12 +151,24 @@ win.show_issues()
 win.open_code_location("godot/scripts/player.gd", 28)
 shot(win, "0_redaktor_kod.png")
 
-win.set_theme("dark")
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QToolBar  # noqa: E402
+
+toolbar = win.findChild(QToolBar)
+shot(toolbar, "6_peremykach_svitla.png")
+win.theme_switch.click()          # перемикаємо тему так, як це зробить людина
+QTest.qWait(400)
+assert win.theme_switch.isChecked()
+from haviton.ui import theme as _t  # noqa: E402
+assert _t.MODE == "dark", "перемикач не ввімкнув темну тему"
+shot(toolbar, "6_peremykach_temna.png")
 shot(win, "0_temna_kod.png")
 win.tabs.setCurrentIndex(0)
 win.console.setCurrentIndex(0)
 shot(win, "0_temna_ohliad.png")
-win.set_theme("light")
+win.theme_switch.click()
+QTest.qWait(400)
+assert _t.MODE == "light"
 win.tabs.setCurrentIndex(0)
 shot(ConnectorDialog(win.orc.connector("ai_model"), win), "5_rozyem_shi.png")
 md = open(os.path.join(win.orc.project.root, "design", "passport.md"), encoding="utf-8").read()
