@@ -486,3 +486,5 @@ for i in range(view.section_list.count()):
 view.reject()
 
 print("UI OK:", win.passport_label.text(), "|", win.sources_label.text())
+sys.stdout.flush()
+os._exit(0)   # не чекаємо фонових потоків Qt — перевірку завершено

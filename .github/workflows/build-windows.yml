@@ -49,7 +49,22 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
           HAVITON_EXPECT_INSTALLER: "1"
-        run: python -u tests/smoke_ui.py
+        shell: pwsh
+        run: |
+          # Перевірка йде окремим процесом з власним тайм-аутом: якщо щось зависне,
+          # прибираємо всі процеси (python, Godot, зібрана гра) і все одно зберігаємо журнал і знімки.
+          New-Item -ItemType Directory -Force screenshots | Out-Null
+          $p = Start-Process python -ArgumentList "-u", "tests/smoke_ui.py" -NoNewWindow -PassThru `
+               -RedirectStandardOutput "$env:RUNNER_TEMP\test_out.txt" -RedirectStandardError "$env:RUNNER_TEMP\test_err.txt"
+          $null = $p.Handle
+          $done = $p.WaitForExit(1800000)
+          if (-not $done) { Write-Host "::warning::Перевірка не завершилася за 30 хв — зупиняю"; taskkill /F /T /PID $p.Id | Out-Null }
+          Get-Process | Where-Object { $_.Path -and ($_.Path -like "$env:RUNNER_TEMP*" -or $_.Path -like "$env:TEMP*") } |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-Content "$env:RUNNER_TEMP\test_out.txt", "$env:RUNNER_TEMP\test_err.txt" -ErrorAction SilentlyContinue |
+            Tee-Object -FilePath screenshots\test_console.txt
+          $ok = Select-String -Path "$env:RUNNER_TEMP\test_out.txt" -Pattern "^UI OK" -Quiet
+          if (-not $ok) { exit 1 }
 
       - name: Зберегти знімки вікон у гілку screenshots
         if: always()
