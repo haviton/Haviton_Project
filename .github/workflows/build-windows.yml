@@ -68,6 +68,14 @@ jobs:
           $ok = Select-String -Path "$env:RUNNER_TEMP\test_out.txt" -Pattern "^UI OK" -Quiet
           if (-not $ok) { exit 1 }
 
+      - name: Прибрати процеси після перевірки
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Process | Sort-Object CPU -Descending | Select-Object -First 12 Name, Id, CPU, @{n='MB';e={[int]($_.WorkingSet/1MB)}} | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+          Get-Process | Where-Object { $_.Name -like "Godot*" -or $_.Name -like "WerFault*" -or $_.Name -like "Ostr*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-CimInstance Win32_OperatingSystem | ForEach-Object { Write-Host "Вільна пам'ять: $([int]($_.FreePhysicalMemory/1024)) МБ з $([int]($_.TotalVisibleMemorySize/1024)) МБ" }
+
       - name: Зібрати Haviton.exe (PyInstaller)
         run: pyinstaller --noconfirm --windowed --name Haviton --add-data "haviton/bridge/viewer.gd;haviton/bridge" --add-data "haviton/bridge/game.gd;haviton/bridge" run_haviton.py
 
