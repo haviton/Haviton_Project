@@ -27,12 +27,10 @@ assert res.get("ok"), res.get("report")
 say("exe:", res["exe"], f"{Path(res['exe']).stat().st_size / 1e6:.1f} МБ")
 say("інсталятор:", res.get("installer") or "—")
 
-pck = str(Path(res["exe"]).with_suffix(".pck"))
-code, out = proc.run([job["godot"], "--headless", "--main-pack", pck, "--", "--haviton-autotest"], timeout=180)
-say("пакет гри (.pck):", [ln for ln in out.splitlines() if "HAVITON" in ln][-2:])
-assert "HAVITON_AUTOTEST_OK" in out, "пакет гри не пройшов автотест"
-code, out = proc.run([res["exe"], "--headless", "--", "--haviton-autotest"], timeout=180)
+game_dir = Path(res["exe"]).parent
+code, out = proc.run([res["exe"], "--headless", "--", "--haviton-autotest"], cwd=str(game_dir), timeout=180)
 say("зібрана гра (.exe):", code, [ln for ln in out.splitlines() if "HAVITON" in ln][-2:])
+assert "HAVITON_AUTOTEST_OK" in out, "зібрана гра не пройшла автотест"
 if os.environ.get("HAVITON_EXPECT_INSTALLER"):
     assert res.get("installer"), "інсталятор гри не створено"
 if res.get("installer"):

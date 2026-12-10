@@ -1,11 +1,10 @@
 """Компілятор гри: Godot-проєкт → Гра.exe (+ .pck) → інсталятор Inno Setup з номером версії.
 
 Кроки:
-  1. export_presets.cfg із пресетом «Windows Desktop» (ресурси гри включаються в пакет)
-  2. godot --headless --import           — імпорт ресурсів
-  3. godot --headless --export-pack      — пакет гри <Гра>.pck
-  4. <Гра>.exe — шаблон запуску Godot для Windows (export templates); якщо шаблонів немає — сам Godot
-  5. ISCC (Inno Setup) → <Гра>_Setup_<версія>.exe
+  1. файли проєкту гри копіюються в папку збірки (без кешу редактора)
+  2. <Гра>.exe — рушій Godot поруч із project.godot: запущений у цій папці, він одразу запускає гру
+  3. перевірка: зібрана гра запускається з автотестом (бот має дійти до мети)
+  4. ISCC (Inno Setup) → <Гра>_Setup_<версія>.exe
 """
 
 from __future__ import annotations
@@ -146,29 +145,30 @@ class CompilerConnector(Connector):
             shutil.rmtree(out_dir, ignore_errors=True)
         game_dir.mkdir(parents=True, exist_ok=True)
 
-        (godot_dir / "export_presets.cfg").write_text(export_presets(title), encoding="utf-8")
-        log("1/5 Шаблон експорту записано")
+        # Гра = Godot + файли проєкту поруч. Godot, запущений у папці з project.godot, одразу запускає гру.
+        # Так не потрібен експорт через редактор (довгий і ненадійний без шаблонів), а гра працює так само.
+        skip = shutil.ignore_patterns(".godot", ".import", "export_presets.cfg", "*.tmp", "*.log")
+        for item in godot_dir.iterdir():
+            dst = game_dir / item.name
+            if item.is_dir():
+                if item.name in (".godot", ".import"):
+                    continue
+                shutil.copytree(item, dst, ignore=skip)
+            elif item.name != "export_presets.cfg":
+                shutil.copy2(item, dst)
+        size = sum(f.stat().st_size for f in game_dir.rglob("*") if f.is_file())
+        log(f"1/4 Файли гри зібрано: {size / 1e6:.1f} МБ")
 
-        code, out = _run([godot_exe, "--headless", "--path", str(godot_dir), "--import"], timeout=240)
-        log(f"2/5 Імпорт ресурсів: {'готово' if code == 0 else 'з попередженнями (код ' + str(code) + ')'}")
-
-        pck = game_dir / f"{name}.pck"
-        code, out = _run([godot_exe, "--headless", "--path", str(godot_dir), "--export-pack", PRESET, str(pck)],
-                         timeout=900)
-        if not pck.exists():
-            return {"ok": False, "report": "Godot не створив пакет гри: " + " ".join(out.strip().splitlines()[-4:])[:400]}
-        log(f"3/5 Пакет гри: {pck.name} ({pck.stat().st_size / 1e6:.1f} МБ)")
-
-        _, ver_out = _run([godot_exe, "--version"], timeout=60)
-        template = self.find_template(ver_out.strip().splitlines()[0] if ver_out.strip() else "")
         exe = game_dir / f"{name}.exe"
-        if template:
-            shutil.copy2(template, exe)
-            log(f"4/5 Запуск гри: шаблон Godot ({Path(template).name})")
-        else:
-            shutil.copy2(gui_exe, exe)
-            log("4/5 Запуск гри: шаблонів експорту не знайдено — використано сам Godot (гра більша за розміром; "
-                "встановіть шаблони: Godot → Редактор → Керування шаблонами експорту)")
+        shutil.copy2(gui_exe, exe)
+        log(f"2/4 Запуск гри: {exe.name} (рушій Godot)")
+
+        code, out = _run([str(exe), "--headless", "--", "--haviton-autotest"], cwd=str(game_dir), timeout=180)
+        line = next((ln for ln in out.splitlines() if "HAVITON_AUTOTEST_" in ln), "")
+        if "HAVITON_AUTOTEST_OK" not in line:
+            tail = " ".join(out.strip().splitlines()[-3:])[:300]
+            return {"ok": False, "report": "Зібрана гра не пройшла перевірку: " + (line or tail or f"код {code}")}
+        log("3/4 Зібрана гра запускається, автотест пройдено")
         credits = root / "assets" / "credits.json"
         if credits.exists():
             shutil.copy2(credits, game_dir / "credits.json")
@@ -182,11 +182,11 @@ class CompilerConnector(Connector):
             found = sorted(out_dir.glob(f"{name}_Setup_{version}.exe"))
             if found:
                 installer = str(found[0])
-                log(f"5/5 Інсталятор: {found[0].name} ({found[0].stat().st_size / 1e6:.1f} МБ)")
+                log(f"4/4 Інсталятор: {found[0].name} ({found[0].stat().st_size / 1e6:.1f} МБ)")
             else:
-                log("5/5 Inno Setup не створив інсталятор: " + " ".join(out.strip().splitlines()[-3:])[:300])
+                log("4/4 Inno Setup не створив інсталятор: " + " ".join(out.strip().splitlines()[-3:])[:300])
         else:
-            log("5/5 Inno Setup не знайдено — є лише папка з грою, без інсталятора")
+            log("4/4 Inno Setup не знайдено — є лише папка з грою, без інсталятора")
 
         meta["builds"] = n
         meta.setdefault("build_history", []).append({"version": version, "date": dt.datetime.now().isoformat(timespec="seconds"),
@@ -229,9 +229,9 @@ Name: "desktopicon"; Description: "{{cm:CreateDesktopIcon}}"; GroupDescription: 
 Source: "{game_dir}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{{group}}\\{title}"; Filename: "{{app}}\\{name}.exe"
-Name: "{{autodesktop}}\\{title}"; Filename: "{{app}}\\{name}.exe"; Tasks: desktopicon
+Name: "{{group}}\\{title}"; Filename: "{{app}}\\{name}.exe"; WorkingDir: "{{app}}"
+Name: "{{autodesktop}}\\{title}"; Filename: "{{app}}\\{name}.exe"; WorkingDir: "{{app}}"; Tasks: desktopicon
 
 [Run]
-Filename: "{{app}}\\{name}.exe"; Description: "{{cm:LaunchProgram,{title}}}"; Flags: nowait postinstall skipifsilent
+Filename: "{{app}}\\{name}.exe"; WorkingDir: "{{app}}"; Description: "{{cm:LaunchProgram,{title}}}"; Flags: nowait postinstall skipifsilent
 """

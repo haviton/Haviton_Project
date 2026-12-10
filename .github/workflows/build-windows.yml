@@ -82,6 +82,36 @@ jobs:
           $ok = Select-String -Path "$env:RUNNER_TEMP\test_out.txt" -Pattern "^UI OK" -Quiet
           if (-not $ok) { exit 1 }
 
+      - name: Зібрати Haviton.exe (PyInstaller)
+        run: pyinstaller --noconfirm --windowed --name Haviton --add-data "haviton/bridge/viewer.gd;haviton/bridge" --add-data "haviton/bridge/game.gd;haviton/bridge" run_haviton.py
+
+      - name: Зібрати інсталятор
+        shell: pwsh
+        run: |
+          $version = python -c "import haviton; print(haviton.VERSION)"
+          "HAVITON_VERSION=$version" >> $env:GITHUB_ENV
+          $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Select-Object -First 1
+          & $iscc.FullName "/DMyAppVersion=$version" installer\haviton.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Зберегти інсталятор у збірці
+        uses: actions/upload-artifact@v4
+        with:
+          name: HavitonSetup-${{ env.HAVITON_VERSION }}
+          path: Output/HavitonSetup.exe
+
+      - name: Викласти в Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Haviton ${{ env.HAVITON_VERSION }} (збірка ${{ github.run_number }})
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          files: Output/HavitonSetup.exe
+          body: |
+            Інсталятор станції Haviton, версія ${{ env.HAVITON_VERSION }}.
+            Завантажте HavitonSetup.exe, перенесіть на комп'ютер з Windows і запустіть.
+
       - name: Зібрати гру компілятором Haviton (.exe та інсталятор)
         continue-on-error: true
         timeout-minutes: 20
@@ -113,32 +143,14 @@ jobs:
           git -C $dir -c user.name="haviton-bot" -c user.email="haviton@users.noreply.github.com" commit -q -m "Знімки вікон, збірка ${{ github.run_number }}"
           git -C $dir push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" screenshots
 
-      - name: Зібрати Haviton.exe (PyInstaller)
-        run: pyinstaller --noconfirm --windowed --name Haviton --add-data "haviton/bridge/viewer.gd;haviton/bridge" --add-data "haviton/bridge/game.gd;haviton/bridge" run_haviton.py
-
-      - name: Зібрати інсталятор
+      - name: Додати інсталятор зібраної гри до релізу
+        continue-on-error: true
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $version = python -c "import haviton; print(haviton.VERSION)"
-          "HAVITON_VERSION=$version" >> $env:GITHUB_ENV
-          $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Select-Object -First 1
-          & $iscc.FullName "/DMyAppVersion=$version" installer\haviton.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Зберегти інсталятор у збірці
-        uses: actions/upload-artifact@v4
-        with:
-          name: HavitonSetup-${{ env.HAVITON_VERSION }}
-          path: Output/HavitonSetup.exe
-
-      - name: Викласти в Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: Haviton ${{ env.HAVITON_VERSION }} (збірка ${{ github.run_number }})
-          target_commitish: ${{ github.sha }}
-          prerelease: true
-          files: Output/HavitonSetup.exe
-          body: |
-            Інсталятор станції Haviton, версія ${{ env.HAVITON_VERSION }}.
-            Завантажте HavitonSetup.exe, перенесіть на комп'ютер з Windows і запустіть.
+          if (-not (Test-Path screenshots\game_installer.txt)) { Write-Host "Інсталятора гри немає"; exit 0 }
+          $f = (Get-Content screenshots\game_installer.txt -Raw).Trim()
+          $dst = Join-Path $env:RUNNER_TEMP "DemoGame_Setup.exe"
+          Copy-Item $f $dst
+          gh release upload "build-${{ github.run_number }}" $dst --clobber -R ${{ github.repository }}
