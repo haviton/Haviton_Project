@@ -55,6 +55,8 @@ func _ready() -> void:
 	_build_world()
 	# Перегляд сцени не потребує 60+ кадрів: економимо процесор комп'ютера.
 	Engine.max_fps = 20 if hidden else 30
+	# Малюємо лише коли сцена змінюється (нова модель, поворот камери) — у спокої Godot майже не їсть процесор.
+	OS.low_processor_usage_mode = true
 	if hidden:
 		# Вікно Godot ховається за межами екрана: картинку показує Haviton.
 		DisplayServer.window_set_position(Vector2i(-32000, -32000))
