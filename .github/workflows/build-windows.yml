@@ -125,6 +125,24 @@ jobs:
           $ok = Select-String -Path "$env:RUNNER_TEMP\test_out.txt" -Pattern "^UI OK" -Quiet
           if (-not $ok) { exit 1 }
 
+      - name: "Компілятор, крок 1: пакет гри"
+        continue-on-error: true
+        timeout-minutes: 5
+        env: { PYTHONIOENCODING: utf-8 }
+        run: python -u tests/compile_phase.py pack
+
+      - name: "Компілятор, крок 2: запуск пакета"
+        continue-on-error: true
+        timeout-minutes: 5
+        env: { PYTHONIOENCODING: utf-8 }
+        run: python -u tests/compile_phase.py test
+
+      - name: "Компілятор, крок 3: Inno Setup"
+        continue-on-error: true
+        timeout-minutes: 8
+        env: { PYTHONIOENCODING: utf-8 }
+        run: python -u tests/compile_phase.py iscc
+
       - name: Зібрати гру компілятором Haviton (.exe та інсталятор)
         continue-on-error: true
         timeout-minutes: 20
