@@ -16,7 +16,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,15 +27,8 @@ INCLUDE = "*.json, *.gltf, *.glb, *.bin, *.png, *.jpg, *.jpeg, *.webp, *.ogg, *.
 
 
 def _run(args, cwd=None, timeout=600):
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    try:
-        p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=timeout, creationflags=flags, stdin=subprocess.DEVNULL)
-        return p.returncode, (p.stdout + p.stderr)
-    except subprocess.TimeoutExpired:
-        return 124, f"час вичерпано ({timeout} с)"
-    except OSError as exc:
-        return 127, str(exc)
+    from ..core import proc
+    return proc.run([str(a) for a in args], cwd=cwd, timeout=timeout)
 
 
 def safe_name(title: str) -> str:
@@ -157,7 +149,7 @@ class CompilerConnector(Connector):
         (godot_dir / "export_presets.cfg").write_text(export_presets(title), encoding="utf-8")
         log("1/5 Шаблон експорту записано")
 
-        code, out = _run([godot_exe, "--headless", "--path", str(godot_dir), "--import"], timeout=900)
+        code, out = _run([godot_exe, "--headless", "--path", str(godot_dir), "--import"], timeout=300)
         log(f"2/5 Імпорт ресурсів: {'готово' if code == 0 else 'з попередженнями (код ' + str(code) + ')'}")
 
         pck = game_dir / f"{name}.pck"
