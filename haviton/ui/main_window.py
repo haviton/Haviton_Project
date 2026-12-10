@@ -282,6 +282,7 @@ class MainWindow(QMainWindow):
         self.godot.log_line.connect(lambda text, err: self.godot_log.appendPlainText(("⛔ " if err else "") + text))
         self.game_link.log_line.connect(lambda text, err: self.godot_log.appendPlainText(("⛔ " if err else "🎮 ") + text))
         self.game_link.issues_changed.connect(self.refresh_all)
+        self.game_link.state_changed.connect(self._game_state)
         self.builder.line.connect(self.godot_log.appendPlainText)
         self.builder.line.connect(self.agent_log.appendPlainText)
         self.builder.finished.connect(self._build_finished)
@@ -532,6 +533,12 @@ class MainWindow(QMainWindow):
                     break
         self.tree.blockSignals(False)
         self._tree_selected(self.tree.currentItem())
+
+    def _game_state(self, state: str):
+        """Поки грає гра — перегляд сцени спить; гра зупинилась — прокидається."""
+        playing = state in ("запуск…", "на зв'язку")
+        if self.godot.connected:
+            self.godot.send({"cmd": "idle", "on": playing})
 
     def _open_story(self):
         self.tabs.setCurrentWidget(self.code_view)

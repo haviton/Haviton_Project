@@ -192,6 +192,14 @@ func _handle(cmd: Dictionary) -> void:
 			_update_camera()
 		"focus":
 			_frame_all()
+		"idle":
+			# Поки йде гра, перегляд сцени «спить», щоб два Godot не ділили процесор.
+			if bool(cmd.get("on", true)):
+				streaming = false
+				Engine.max_fps = 2
+			else:
+				Engine.max_fps = 20
+				streaming = true
 		"stream":
 			streaming = bool(cmd.get("on", true))
 			stream_fps = clamp(float(cmd.get("fps", stream_fps)), 1.0, 30.0)
