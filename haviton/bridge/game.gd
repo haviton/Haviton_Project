@@ -65,6 +65,7 @@ func _ready() -> void:
 			_finish_test(false)
 		return
 	if hidden:
+		Engine.max_fps = 30   # картинку однаково передаємо в Haviton ~25 к/с
 		DisplayServer.window_set_position(Vector2i(-32000, -32000))
 	if port > 0:
 		ws.outbound_buffer_size = 1 << 23

@@ -53,6 +53,8 @@ func _ready() -> void:
 		elif a == "--haviton-hidden":
 			hidden = true
 	_build_world()
+	# Перегляд сцени не потребує 60+ кадрів: економимо процесор комп'ютера.
+	Engine.max_fps = 20 if hidden else 30
 	if hidden:
 		# Вікно Godot ховається за межами екрана: картинку показує Haviton.
 		DisplayServer.window_set_position(Vector2i(-32000, -32000))
