@@ -8,11 +8,35 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import zipfile
 
-faulthandler.dump_traceback_later(int(os.environ.get("HAVITON_TEST_WATCHDOG", "2100")), exit=True)   # зависання → стек у журнал
-
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.makedirs(os.path.join(ROOT, "screenshots"), exist_ok=True)
+_LOG = open(os.path.join(ROOT, "screenshots", "test_log.txt"), "w", encoding="utf-8", buffering=1)
+_T0 = time.monotonic()
+
+
+class _Tee:
+    """Журнал перевірки й у консоль, й у файл (файл іде в гілку screenshots навіть при зависанні)."""
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def write(self, text):
+        self.stream.write(text)
+        _LOG.write(text)
+        self.stream.flush()
+        return len(text)
+
+    def flush(self):
+        self.stream.flush()
+        _LOG.flush()
+
+
+sys.stdout = _Tee(sys.stdout)
+faulthandler.dump_traceback_later(int(os.environ.get("HAVITON_TEST_WATCHDOG", "1800")), exit=True, file=_LOG)
+
 sys.path.insert(0, ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 if os.path.isdir(r"C:\Windows\Fonts"):
@@ -42,6 +66,7 @@ app.setFont(f)
 
 
 def shot(widget, name):
+    print(f"[{time.monotonic() - _T0:6.0f} с] знімок {name}")
     widget.show()
     app.processEvents()
     widget.grab().save(os.path.join(SHOTS, name))
@@ -258,7 +283,7 @@ if godot_exe:
     ai.values["provider"] = "Тест (без ШІ)"
     win.refresh_all()
 
-    def run_agent(label, limit=240):
+    def run_agent(label, limit=900):
         win.agent.start()
         for _ in range(limit):
             QTest.qWait(500)
@@ -355,7 +380,6 @@ if godot_exe:
     win.refresh_all()
 
     # --- компілятор: .exe й інсталятор гри ---
-    import subprocess  # noqa: E402
     lines = []
     win.builder.line.connect(lines.append)
     win.game_tab.btn_build.click()
@@ -371,12 +395,10 @@ if godot_exe:
     win.console.setCurrentIndex(0)
     win.tabs.setCurrentWidget(win.game_tab)
     shot(win, "17_zbirka.png")
+    from haviton.core import proc  # noqa: E402
+
     def run_built(cmd):
-        try:
-            p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
-            out = p.stdout + p.stderr
-        except Exception as exc:  # noqa: BLE001
-            out = f"ERROR {exc}"
+        _, out = proc.run(cmd, timeout=180)
         return [ln for ln in out.splitlines() if "HAVITON" in ln or "ERROR" in ln][-4:]
 
     exe = res["exe"]

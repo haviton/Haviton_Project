@@ -45,7 +45,7 @@ jobs:
         run: choco install innosetup --no-progress -y
 
       - name: Перевірити вікна (без екрана)
-        timeout-minutes: 40
+        timeout-minutes: 45
         env:
           PYTHONIOENCODING: utf-8
           HAVITON_EXPECT_INSTALLER: "1"

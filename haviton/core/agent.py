@@ -13,7 +13,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import story
+from . import proc, story
 from .ai_client import ask
 from .corridor import MAX_ATTEMPTS, STUCK, VERSIONS, WAITING, Corridor
 from .passport import AUTO, FILE, SOURCE, all_fields, quick_fields
@@ -303,31 +303,25 @@ class Agent:
             scripts = [str(p.relative_to(godot_dir)).replace("\\", "/") for p in (godot_dir / "scripts").rglob("*.gd")]
         if not exe or not Path(exe).is_file():
             return StepResult("stuck", [("fail", "Для перевірки потрібен Godot — вкажіть шлях у роз'ємі «Рушій Godot»")])
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         for rel in scripts:
-            p = subprocess.run([exe, "--headless", "--path", str(godot_dir), "--check-only", "--script", f"res://{rel}"],
-                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
-                               creationflags=flags)
-            out = p.stdout + p.stderr
+            rc, out = proc.run([exe, "--headless", "--path", str(godot_dir), "--check-only", "--script", f"res://{rel}"],
+                               timeout=120)
             found = []
             for line in out.splitlines():
                 if "Parse Error" in line or "SCRIPT ERROR" in line or line.strip().startswith("ERROR:"):
                     found.append(line.strip())
-            if p.returncode != 0 and not found:
-                found.append(f"Godot повернув код {p.returncode}")
+            if rc != 0 and not found:
+                found.append(f"Godot повернув код {rc}")
             errors += [f"{rel}: {e}" for e in found[:5]]
         log: list[tuple[str, str]] = []
         if not errors:
             # Автотест рівня: Godot будує гру без вікна, бот-гравець іде до цілі.
             from ..bridge.godot_files import GAME_SCENE, ensure_viewer
             ensure_viewer(godot_dir, s["title"])
-            try:
-                p = subprocess.run([exe, "--headless", "--path", str(godot_dir), GAME_SCENE, "--", "--haviton-autotest"],
-                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=150,
-                                   creationflags=flags)
-                out = p.stdout + p.stderr
-            except subprocess.TimeoutExpired:
-                out = "HAVITON_AUTOTEST_FAIL · Godot не завершив автотест за 150 с"
+            rc, out = proc.run([exe, "--headless", "--path", str(godot_dir), GAME_SCENE, "--", "--haviton-autotest"],
+                               timeout=150)
+            if rc == 124 and "HAVITON_AUTOTEST_" not in out:
+                out += "\nHAVITON_AUTOTEST_FAIL · Godot не завершив автотест за 150 с"
             line = next((ln for ln in out.splitlines() if "HAVITON_AUTOTEST_" in ln), "")
             if "HAVITON_AUTOTEST_OK" in line:
                 log.append(("ok", "Автотест гри: " + line.split("HAVITON_AUTOTEST_OK", 1)[1].strip()))
