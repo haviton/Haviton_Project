@@ -54,11 +54,27 @@ jobs:
           # Перевірка йде окремим процесом з власним тайм-аутом: якщо щось зависне,
           # прибираємо всі процеси (python, Godot, зібрана гра) і все одно зберігаємо журнал і знімки.
           New-Item -ItemType Directory -Force screenshots | Out-Null
+          # живий журнал: кожні 90 с викладаємо test_log.txt у гілку live-log (видно, де застрягло)
+          $live = Start-Job -ArgumentList $PWD.Path, $env:RUNNER_TEMP, "${{ github.token }}", "${{ github.repository }}" -ScriptBlock {
+            param($ws, $tmp, $tok, $repo)
+            $d = Join-Path $tmp "live"
+            git init -q -b live-log $d
+            while ($true) {
+              Start-Sleep 90
+              Copy-Item (Join-Path $ws "screenshots\test_log.txt") $d -ErrorAction SilentlyContinue
+              Get-Process | Select-Object Name, Id, CPU, WorkingSet | Format-Table -AutoSize | Out-String -Width 200 |
+                Set-Content (Join-Path $d "processes.txt")
+              git -C $d add -A 2>$null
+              git -C $d -c user.name=bot -c user.email=bot@users.noreply.github.com commit -q -m live 2>$null
+              git -C $d push -q -f "https://x-access-token:$tok@github.com/$repo.git" live-log 2>$null
+            }
+          }
           $p = Start-Process python -ArgumentList "-u", "tests/smoke_ui.py" -NoNewWindow -PassThru `
                -RedirectStandardOutput "$env:RUNNER_TEMP\test_out.txt" -RedirectStandardError "$env:RUNNER_TEMP\test_err.txt"
           $null = $p.Handle
           $done = $p.WaitForExit(1800000)
           if (-not $done) { Write-Host "::warning::Перевірка не завершилася за 30 хв — зупиняю"; taskkill /F /T /PID $p.Id | Out-Null }
+          Stop-Job $live -ErrorAction SilentlyContinue; Remove-Job $live -Force -ErrorAction SilentlyContinue
           Get-Process | Where-Object { $_.Path -and ($_.Path -like "$env:RUNNER_TEMP*" -or $_.Path -like "$env:TEMP*") } |
             Stop-Process -Force -ErrorAction SilentlyContinue
           Get-Content "$env:RUNNER_TEMP\test_out.txt", "$env:RUNNER_TEMP\test_err.txt" -ErrorAction SilentlyContinue |

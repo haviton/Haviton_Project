@@ -78,6 +78,7 @@ win.orc.open_project("Острів скарбів")
 win.refresh_all()
 
 # --- джерела ---
+print(f"[{time.monotonic() - _T0:6.0f} с] крок: джерела")
 book = os.path.join(tmp, "ostriv.txt")
 with open(book, "w", encoding="utf-8") as f:
     f.write("Глава 1. Старий пірат у трактирі «Адмірал Бенбоу».\nГлава 2. Карта острова.\n"
@@ -104,6 +105,7 @@ shot(src, "2_dzherela.png")
 src.accept()
 
 # --- паспорт ---
+print(f"[{time.monotonic() - _T0:6.0f} с] крок: паспорт")
 dlg = PassportDialog(win.orc.passport, win.orc.auto_values(), win.orc.save_passport, win,
                      source_titles=win.orc.sources.titles())
 assert "book_file" not in dlg.widgets, "у швидкому режимі не мало бути полів детального"
@@ -134,6 +136,7 @@ assert "затверджено" in win.passport_label.text()
 win.orc.check_all()
 
 # --- приклад коду гри й помилки від Godot (для знімків; у роботі їх створюватиме агент і Godot) ---
+print(f"[{time.monotonic() - _T0:6.0f} с] крок: приклад коду гри й помилки від Godot (для знімків; у роботі їх створюватиме агент і Godot)")
 from haviton.core.issues import ERROR, Issue  # noqa: E402
 
 godot_dir = win.orc.project.root / "godot"
@@ -184,6 +187,7 @@ win.open_code_location("godot/scripts/player.gd", 28)
 shot(win, "0_redaktor_kod.png")
 
 # --- каталог роз'ємів, бібліотека ресурсів, версії ---
+print(f"[{time.monotonic() - _T0:6.0f} с] крок: каталог роз'ємів, бібліотека ресурсів, версії")
 from haviton.ui.catalog_dialog import CatalogDialog  # noqa: E402
 from haviton.ui.library_dialog import LibraryDialog  # noqa: E402
 
@@ -217,6 +221,7 @@ if lib.assets:
 lib.accept()
 
 # --- генерація з тексту (без ключів: перевіряємо вікно й зрозуміле повідомлення) ---
+print(f"[{time.monotonic() - _T0:6.0f} с] крок: генерація з тексту (без ключів: перевіряємо вікно й зрозуміле повідомлення)")
 for cid in ("meshy", "elevenlabs"):
     win.orc.connector(cid).set_enabled(True)
 gen = LibraryDialog(win.orc, "polyhaven", parent=win)
@@ -237,6 +242,7 @@ assert hist, "Git не зберіг версію"
 win.refresh_all()
 
 # --- живий зв'язок з Godot ---
+print(f"[{time.monotonic() - _T0:6.0f} с] крок: живий зв'язок з Godot")
 godot_exe = os.environ.get("HAVITON_TEST_GODOT")
 if godot_exe:
     g = win.orc.connector("godot")
@@ -277,6 +283,7 @@ if godot_exe:
     shot(win.scene_tab, "10_scena_zblyzka.png")
 
     # --- агент проходить коридор-спіраль (тестовий режим моделі, справжній Godot) ---
+    print(f"[{time.monotonic() - _T0:6.0f} с] крок: агент проходить коридор-спіраль (тестовий режим моделі, справжній Godot)")
     from haviton.core.corridor import DONE as R_DONE, STUCK as R_STUCK, WAITING as R_WAITING  # noqa: E402
 
     ai = win.orc.connector("ai_model")
@@ -315,6 +322,7 @@ if godot_exe:
     shot(win.scene_tab, "11_scena_prototyp.png")
 
     # --- вкладка «Гра»: справжня гра з рівня агента ---
+    print(f"[{time.monotonic() - _T0:6.0f} с] крок: вкладка «Гра»: справжня гра з рівня агента")
     auto = [e.text for e in win.orc.corridor.events if "Автотест" in e.text]
     print("автотест:", auto[-1:] )
     assert auto, "автотест рівня не запускався"
@@ -360,6 +368,7 @@ if godot_exe:
     win.tabs.setCurrentIndex(0)
     shot(win, "13_v2_ohliad.png")
     # --- ліміт бюджету ---
+    print(f"[{time.monotonic() - _T0:6.0f} с] крок: ліміт бюджету")
     from haviton.core.corridor import BUDGET as R_BUDGET  # noqa: E402
 
     ai.values["provider"] = "Anthropic (Claude)"
@@ -380,6 +389,7 @@ if godot_exe:
     win.refresh_all()
 
     # --- компілятор: перевіряється окремим кроком (tests/build_game.py) на цьому ж проєкті ---
+    print(f"[{time.monotonic() - _T0:6.0f} с] крок: компілятор: перевіряється окремим кроком (tests/build_game.py) на цьому ж проєкті")
     import json  # noqa: E402
     with open(os.path.join(SHOTS, "build_job.json"), "w", encoding="utf-8") as f:
         json.dump({"root": str(win.orc.project.root), "godot": godot_exe, "title": win.orc.project.name}, f,
@@ -387,13 +397,16 @@ if godot_exe:
     win.tabs.setCurrentWidget(win.game_tab)
     shot(win, "17_hra_knopka_zibraty.png")
 
+    print("крок: зупиняю Godot")
     win.godot.stop()
     QTest.qWait(500)
+    print("крок: Godot зупинено")
     win.console.setCurrentIndex(0)
 else:
     print("HAVITON_TEST_GODOT не задано — перевірку Godot пропущено")
 
 # --- ШІ-асистент ---
+print(f"[{time.monotonic() - _T0:6.0f} с] крок: ШІ-асистент")
 from haviton.core.chat import ASSISTANT, SYSTEM, USER, ChatMessage  # noqa: E402
 
 win.chat.input.setPlainText("Привіт")
@@ -451,6 +464,7 @@ shot(ConnectorDialog(win.orc.connector("ai_model"), win), "5_rozyem_shi.png")
 md = open(os.path.join(win.orc.project.root, "design", "passport.md"), encoding="utf-8").read()
 assert "Джерела задуму" in md
 # --- усі розділи паспорта (новий, порожній паспорт: сірим видно приклади) ---
+print(f"[{time.monotonic() - _T0:6.0f} с] крок: усі розділи паспорта (новий, порожній паспорт: сірим видно приклади)")
 from haviton.core.passport import Passport  # noqa: E402
 
 view = PassportDialog(Passport(), win.orc.auto_values(), lambda _p: None, win,
