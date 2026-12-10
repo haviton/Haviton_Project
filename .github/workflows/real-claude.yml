@@ -74,7 +74,8 @@ jobs:
           # нижчий пріоритет (успадковують і процеси Godot), щоб служба GitHub не втрачала зв'язок через нестачу процесора
           try { $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }
           if (-not $p.WaitForExit(3300000)) { taskkill /F /T /PID $p.Id | Out-Null }
-          Get-Process | Where-Object { $_.Path -and ($_.Path -like "$env:RUNNER_TEMP*" -or $_.Path -like "$env:TEMP*") } |
+          # прибираємо лише Godot та зібрані ігри (НЕ все з папки TEMP: там живе служба GitHub)
+          Get-Process | Where-Object { $_.Name -like "Godot*" -or $_.Name -like "Game*" } |
             Stop-Process -Force -ErrorAction SilentlyContinue
           Get-Content "$env:RUNNER_TEMP\real_out.txt", "$env:RUNNER_TEMP\real_err.txt" -ErrorAction SilentlyContinue |
             Tee-Object -FilePath screenshots\real_console.txt

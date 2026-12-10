@@ -118,7 +118,8 @@ jobs:
           try { $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }
           $done = $p.WaitForExit(1800000)
           if (-not $done) { Write-Host "::warning::Перевірка не завершилася за 30 хв — зупиняю"; taskkill /F /T /PID $p.Id | Out-Null }
-          Get-Process | Where-Object { $_.Path -and ($_.Path -like "$env:RUNNER_TEMP*" -or $_.Path -like "$env:TEMP*") } |
+          # прибираємо лише Godot та зібрані ігри (НЕ все з папки TEMP: там живе служба GitHub)
+          Get-Process | Where-Object { $_.Name -like "Godot*" -or $_.Name -like "Game*" } |
             Stop-Process -Force -ErrorAction SilentlyContinue
           Get-Content "$env:RUNNER_TEMP\test_out.txt", "$env:RUNNER_TEMP\test_err.txt" -ErrorAction SilentlyContinue |
             Tee-Object -FilePath screenshots\test_console.txt
@@ -158,7 +159,8 @@ jobs:
           # нижчий пріоритет (успадковують і процеси Godot), щоб служба GitHub не втрачала зв'язок через нестачу процесора
           try { $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }
           if (-not $p.WaitForExit(900000)) { Write-Host "::warning::Збирання гри не завершилося за 15 хв"; taskkill /F /T /PID $p.Id | Out-Null }
-          Get-Process | Where-Object { $_.Path -and ($_.Path -like "$env:RUNNER_TEMP*" -or $_.Path -like "$env:TEMP*") } |
+          # прибираємо лише Godot та зібрані ігри (НЕ все з папки TEMP: там живе служба GitHub)
+          Get-Process | Where-Object { $_.Name -like "Godot*" -or $_.Name -like "Game*" } |
             Stop-Process -Force -ErrorAction SilentlyContinue
           Get-Content "$env:RUNNER_TEMP\build_out.txt", "$env:RUNNER_TEMP\build_err.txt" -ErrorAction SilentlyContinue |
             Tee-Object -FilePath screenshots\build_console.txt
