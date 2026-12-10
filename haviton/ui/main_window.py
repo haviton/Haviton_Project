@@ -44,7 +44,7 @@ from .workspace_views import OverviewView
 
 DOT = {Status.READY: theme.OK, Status.NOT_CONFIGURED: theme.MUTED, Status.ERROR: theme.ERR, Status.OFF: theme.MUTED}
 STAGE_MARK = {StageState.WAITING: "○", StageState.ACTIVE: "▶", StageState.CHECKING: "…",
-              StageState.DONE: "✓", StageState.FAILED: "✗"}
+              StageState.DONE: "✓", StageState.FAILED: "×"}
 SOURCE_ICON = {"file": "📄", "url": "🔗", "note": "📝"}
 
 
@@ -773,7 +773,7 @@ class MainWindow(QMainWindow):
         ov.agent_status.setText(f"<span style='color:{color}'>●</span> Агент: <b>{run.status}</b>"
                                 + (f" · етап «{stage.title}»" if stage else "")
                                 + (f" · спроба {run.attempts + 1} з 3" if run.attempts else ""))
-        icons = {"ok": "✓", "fail": "✗", "back": "↺", "human": "👤", "ai": "◆", "info": "·"}
+        icons = {"ok": "✓", "fail": "×", "back": "↺", "human": "👤", "ai": "◆", "info": "·"}
         cols = {"ok": theme.OK, "fail": theme.ERR, "back": theme.WARN, "human": theme.BLUE}
         lines = []
         for e in run.events[-7:]:

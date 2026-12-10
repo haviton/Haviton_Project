@@ -105,13 +105,13 @@ class AgentRunner(QObject):
         before = len(self.run.events)
         self.agent.apply(result)
         for e in self.run.events[before:]:
-            mark = {"ok": "✓", "fail": "✗", "back": "↺", "human": "👤", "ai": "◆"}.get(e.kind, "·")
+            mark = {"ok": "✓", "fail": "×", "back": "↺", "human": "👤", "ai": "◆"}.get(e.kind, "·")
             self.event.emit(f"{mark} [{e.stage}] {e.text}")
         if self.run.status == RUNNING and self.orc.budget_left() <= 0:
             self.run.set_status(BUDGET)
             self.run.log("fail", f"Бюджет вичерпано: витрачено ${self.orc.spent_usd():.2f} з "
                                  f"${self.orc.connector('ai_model').budget():g} — агента зупинено")
-            self.event.emit(f"✗ {self.run.events[-1].text}")
+            self.event.emit(f"× {self.run.events[-1].text}")
         status = self.run.status
         if status == RUNNING and self.continuous and not self._pause_requested:
             QTimer.singleShot(250, self._step)

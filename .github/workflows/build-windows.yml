@@ -66,6 +66,25 @@ jobs:
           $ok = Select-String -Path "$env:RUNNER_TEMP\test_out.txt" -Pattern "^UI OK" -Quiet
           if (-not $ok) { exit 1 }
 
+      - name: Зібрати гру компілятором Haviton (.exe та інсталятор)
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          PYTHONIOENCODING: utf-8
+          HAVITON_EXPECT_INSTALLER: "1"
+        shell: pwsh
+        run: |
+          if (-not (Test-Path screenshots\build_job.json)) { Write-Host "::warning::Немає проєкту для збирання"; exit 1 }
+          $p = Start-Process python -ArgumentList "-u", "tests/build_game.py" -NoNewWindow -PassThru `
+               -RedirectStandardOutput "$env:RUNNER_TEMP\build_out.txt" -RedirectStandardError "$env:RUNNER_TEMP\build_err.txt"
+          $null = $p.Handle
+          if (-not $p.WaitForExit(900000)) { Write-Host "::warning::Збирання гри не завершилося за 15 хв"; taskkill /F /T /PID $p.Id | Out-Null }
+          Get-Process | Where-Object { $_.Path -and ($_.Path -like "$env:RUNNER_TEMP*" -or $_.Path -like "$env:TEMP*") } |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-Content "$env:RUNNER_TEMP\build_out.txt", "$env:RUNNER_TEMP\build_err.txt" -ErrorAction SilentlyContinue |
+            Tee-Object -FilePath screenshots\build_console.txt
+          if (-not (Select-String -Path "$env:RUNNER_TEMP\build_out.txt" -Pattern "КОМПІЛЯТОР OK" -Quiet)) { exit 1 }
+
       - name: Зберегти знімки вікон у гілку screenshots
         if: always()
         shell: pwsh

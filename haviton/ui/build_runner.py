@@ -49,7 +49,7 @@ class BuildRunner(QObject):
     def _done(self, res: dict):
         self.busy = False
         self.last = res
-        self.line.emit(("✓ " if res.get("ok") else "✗ ") + res.get("report", ""))
+        self.line.emit(("✓ " if res.get("ok") else "× ") + res.get("report", ""))
         self.finished.emit(res)
 
     def wait(self, ms: int = 900000) -> bool:

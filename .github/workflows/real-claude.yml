@@ -1,0 +1,91 @@
+name: Перша гра зі справжнім Claude
+
+# Запускається вручну (Actions → «Перша гра зі справжнім Claude» → Run workflow)
+# або комітом зі словом [real] у повідомленні. Потрібен секрет ANTHROPIC_API_KEY.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Модель Claude"
+        default: "claude-opus-5-5"
+      budget:
+        description: "Ліміт витрат, $"
+        default: "4"
+  push:
+    branches: [haviton-station]
+
+permissions:
+  contents: write
+
+jobs:
+  real:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[real]')
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - name: Перевірити ключ
+        shell: pwsh
+        run: |
+          if (-not $env:ANTHROPIC_API_KEY) { Write-Host "::error::Додайте секрет ANTHROPIC_API_KEY (Settings → Secrets and variables → Actions)"; exit 1 }
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Встановити залежності
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Завантажити Godot для перевірки живого зв'язку
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://api.github.com/repos/godotengine/godot/releases/latest
+          $asset = $rel.assets | Where-Object { $_.name -match 'win64\.exe\.zip$' -and $_.name -notmatch 'mono' } | Select-Object -First 1
+          Write-Host "Godot: $($rel.tag_name) -> $($asset.name)"
+          Invoke-WebRequest $asset.browser_download_url -OutFile "$env:RUNNER_TEMP\godot.zip"
+          Expand-Archive "$env:RUNNER_TEMP\godot.zip" -DestinationPath "$env:RUNNER_TEMP\godot"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\godot" -Recurse -Filter "*_console.exe" | Select-Object -First 1
+          if (-not $exe) { $exe = Get-ChildItem "$env:RUNNER_TEMP\godot" -Recurse -Filter "*.exe" | Select-Object -First 1 }
+          "HAVITON_TEST_GODOT=$($exe.FullName)" >> $env:GITHUB_ENV
+          & $exe.FullName --version
+
+      - name: Встановити Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Зробити гру зі справжнім Claude
+        timeout-minutes: 60
+        env:
+          PYTHONIOENCODING: utf-8
+          HAVITON_MODEL: ${{ github.event.inputs.model || 'claude-opus-5-5' }}
+          HAVITON_BUDGET: ${{ github.event.inputs.budget || '4' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force screenshots | Out-Null
+          $p = Start-Process python -ArgumentList "-u", "tests/real_game.py" -NoNewWindow -PassThru `
+               -RedirectStandardOutput "$env:RUNNER_TEMP\real_out.txt" -RedirectStandardError "$env:RUNNER_TEMP\real_err.txt"
+          $null = $p.Handle
+          if (-not $p.WaitForExit(3300000)) { taskkill /F /T /PID $p.Id | Out-Null }
+          Get-Process | Where-Object { $_.Path -and ($_.Path -like "$env:RUNNER_TEMP*" -or $_.Path -like "$env:TEMP*") } |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-Content "$env:RUNNER_TEMP\real_out.txt", "$env:RUNNER_TEMP\real_err.txt" -ErrorAction SilentlyContinue |
+            Tee-Object -FilePath screenshots\real_console.txt
+          if (-not (Select-String -Path "$env:RUNNER_TEMP\real_out.txt" -Pattern "ГОТОВО" -Quiet)) { exit 1 }
+
+      - name: Зберегти знімки в гілку screenshots-real
+        if: always()
+        shell: pwsh
+        run: |
+          if (-not (Test-Path screenshots)) { exit 0 }
+          $dir = Join-Path $env:RUNNER_TEMP "shots"
+          git init -q -b screenshots-real $dir
+          Copy-Item screenshots\* $dir
+          git -C $dir add -A
+          git -C $dir -c user.name="haviton-bot" -c user.email="haviton@users.noreply.github.com" commit -q -m "Перша гра зі справжнім Claude, запуск ${{ github.run_number }}"
+          git -C $dir push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" screenshots-real

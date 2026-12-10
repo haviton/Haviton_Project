@@ -125,9 +125,9 @@ class GameTab(QWidget):
             if ev == "coin":
                 self.coins = f"монети {m.get('coins')}/{m.get('total')}"
             elif ev == "win":
-                self.result = "🏆 перемога"
+                self.result = "★ перемога"
             elif ev == "lose":
-                self.result = "✗ " + str(m.get("text", "поразка"))
+                self.result = "× " + str(m.get("text", "поразка"))
             self._on_state(self.link.state)
         elif m.get("type") == "hello":
             self.result = ""

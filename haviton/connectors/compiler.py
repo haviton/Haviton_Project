@@ -149,7 +149,7 @@ class CompilerConnector(Connector):
         (godot_dir / "export_presets.cfg").write_text(export_presets(title), encoding="utf-8")
         log("1/5 Шаблон експорту записано")
 
-        code, out = _run([godot_exe, "--headless", "--path", str(godot_dir), "--import"], timeout=300)
+        code, out = _run([godot_exe, "--headless", "--path", str(godot_dir), "--import"], timeout=240)
         log(f"2/5 Імпорт ресурсів: {'готово' if code == 0 else 'з попередженнями (код ' + str(code) + ')'}")
 
         pck = game_dir / f"{name}.pck"

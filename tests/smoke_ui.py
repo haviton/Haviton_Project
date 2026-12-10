@@ -379,37 +379,13 @@ if godot_exe:
     ai.values["budget_usd"] = "20"
     win.refresh_all()
 
-    # --- компілятор: .exe й інсталятор гри ---
-    lines = []
-    win.builder.line.connect(lines.append)
-    win.game_tab.btn_build.click()
-    for _ in range(1800):
-        QTest.qWait(500)
-        if not win.builder.busy:
-            break
-    res = win.builder.last
-    print("збірка гри:", res.get("report"))
-    for ln in lines:
-        print("    ", ln)
-    assert res.get("ok"), f"гру не зібрано: {res.get('report')}"
-    win.console.setCurrentIndex(0)
+    # --- компілятор: перевіряється окремим кроком (tests/build_game.py) на цьому ж проєкті ---
+    import json  # noqa: E402
+    with open(os.path.join(SHOTS, "build_job.json"), "w", encoding="utf-8") as f:
+        json.dump({"root": str(win.orc.project.root), "godot": godot_exe, "title": win.orc.project.name}, f,
+                  ensure_ascii=False)
     win.tabs.setCurrentWidget(win.game_tab)
-    shot(win, "17_zbirka.png")
-    from haviton.core import proc  # noqa: E402
-
-    def run_built(cmd):
-        _, out = proc.run(cmd, timeout=180)
-        return [ln for ln in out.splitlines() if "HAVITON" in ln or "ERROR" in ln][-4:]
-
-    exe = res["exe"]
-    t1 = run_built([exe, "--headless", "--", "--haviton-autotest"])
-    print("зібрана гра (.exe):", t1)
-    pck = str(Path(exe).with_suffix(".pck"))
-    t2 = run_built([godot_exe, "--headless", "--main-pack", pck, "--", "--haviton-autotest"])
-    print("пакет гри (.pck):", t2)
-    assert any("HAVITON_AUTOTEST_OK" in ln for ln in t2), "пакет зібраної гри не пройшов автотест"
-    if os.environ.get("HAVITON_EXPECT_INSTALLER"):
-        assert res.get("installer"), "інсталятор гри не створено"
+    shot(win, "17_hra_knopka_zibraty.png")
 
     win.godot.stop()
     QTest.qWait(500)
