@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 
 from ..core.agent import Agent, StepResult
-from ..core.corridor import DONE, IDLE, PAUSED, RUNNING, STUCK, WAITING
+from ..core.corridor import BUDGET, DONE, IDLE, PAUSED, RUNNING, STUCK, WAITING
 
 
 class _Sig(QObject):
@@ -47,6 +47,12 @@ class AgentRunner(QObject):
             return False, "Гру завершено"
         if self.run.status == WAITING:
             return False, "Агент чекає вашого рішення"
+        if self.orc.budget_left() <= 0:
+            if self.run.status != BUDGET:
+                self.run.set_status(BUDGET)
+                self.run.log("fail", f"Бюджет вичерпано: витрачено ${self.orc.spent_usd():.2f} з "
+                                     f"${self.orc.connector('ai_model').budget():g}")
+            return False, "Бюджет на цю гру вичерпано — збільште ліміт"
         stage = self.run.current()
         missing = self.orc.missing_for_stage(stage.id) if stage else []
         if missing:
@@ -79,7 +85,7 @@ class AgentRunner(QObject):
             return
         self.continuous = continuous
         self._pause_requested = False
-        if self.run.status in (IDLE, PAUSED, STUCK):
+        if self.run.status in (IDLE, PAUSED, STUCK, BUDGET):
             self.run.set_status(RUNNING)
         self._step()
 
@@ -101,6 +107,11 @@ class AgentRunner(QObject):
         for e in self.run.events[before:]:
             mark = {"ok": "✓", "fail": "✗", "back": "↺", "human": "👤", "ai": "◆"}.get(e.kind, "·")
             self.event.emit(f"{mark} [{e.stage}] {e.text}")
+        if self.run.status == RUNNING and self.orc.budget_left() <= 0:
+            self.run.set_status(BUDGET)
+            self.run.log("fail", f"Бюджет вичерпано: витрачено ${self.orc.spent_usd():.2f} з "
+                                 f"${self.orc.connector('ai_model').budget():g} — агента зупинено")
+            self.event.emit(f"✗ {self.run.events[-1].text}")
         status = self.run.status
         if status == RUNNING and self.continuous and not self._pause_requested:
             QTimer.singleShot(250, self._step)

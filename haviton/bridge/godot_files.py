@@ -6,6 +6,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 VIEWER_SCENE = "res://haviton/viewer.tscn"
+GAME_SCENE = "res://haviton/game.tscn"
 
 VIEWER_TSCN = """[gd_scene load_steps=2 format=3]
 
@@ -16,6 +17,10 @@ script = ExtResource("1_viewer")
 """
 
 
+GAME_TSCN = VIEWER_TSCN.replace("viewer.gd", "game.gd").replace("1_viewer", "1_game").replace(
+    "HavitonViewer", "HavitonGame")
+
+
 def project_godot(name: str) -> str:
     safe = name.replace('"', "'")
     return f"""; Godot-проєкт гри, створений станцією Haviton.
@@ -24,6 +29,7 @@ config_version=5
 [application]
 
 config/name="{safe}"
+run/main_scene="res://haviton/game.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 
 [display]
@@ -50,5 +56,11 @@ def ensure_viewer(godot_dir: Path, game_name: str) -> Path:
     hv.mkdir(exist_ok=True)
     (hv / "viewer.gd").write_text((HERE / "viewer.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "viewer.tscn").write_text(VIEWER_TSCN, encoding="utf-8")
+    (hv / "game.gd").write_text((HERE / "game.gd").read_text(encoding="utf-8"), encoding="utf-8")
+    (hv / "game.tscn").write_text(GAME_TSCN, encoding="utf-8")
+    if "run/main_scene" not in proj.read_text(encoding="utf-8"):
+        text = proj.read_text(encoding="utf-8").replace(
+            "[application]\n", '[application]\n\nrun/main_scene="res://haviton/game.tscn"\n', 1)
+        proj.write_text(text, encoding="utf-8")
     (hv / ".gdignore").unlink(missing_ok=True)
     return godot_dir

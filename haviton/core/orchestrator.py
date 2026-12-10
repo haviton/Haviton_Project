@@ -163,6 +163,25 @@ class Orchestrator:
             issues.append(Issue(INFO, "Станція", "Створіть або відкрийте гру, щоб почати"))
         return issues + self.external_issues
 
+    # --- бюджет ---------------------------------------------------------------------
+    def spent_usd(self) -> float:
+        """Скільки коштувала ця гра: агент + чат ШІ-асистента."""
+        if not self.project:
+            return 0.0
+        from .chat import ChatHistory
+        chat = ChatHistory(self.project.root)
+        ai = self.connector("ai_model")
+        return ai.cost(self.corridor.tokens_in + chat.tokens_in, self.corridor.tokens_out + chat.tokens_out)
+
+    def budget_left(self) -> float:
+        return self.connector("ai_model").budget() - self.spent_usd()
+
+    def raise_budget(self, plus: float = 10.0) -> float:
+        ai = self.connector("ai_model")
+        ai.values["budget_usd"] = f"{ai.budget() + plus:g}"
+        self.save_settings()
+        return ai.budget()
+
     # --- версії гри (Git) ---------------------------------------------------------
     def save_version(self, message: str = "") -> str:
         git = self.connector("git")

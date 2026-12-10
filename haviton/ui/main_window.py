@@ -35,10 +35,11 @@ from .code_view import CodeView
 from .connector_dialog import ConnectorDialog
 from .issues_view import IssuesView
 from .passport_dialog import PassportDialog
+from .game_tab import GameTab
 from .scene_tab import SceneTab
 from .sources_dialog import SourcesDialog
 from .theme_switch import ThemeSwitch
-from .workspace_views import GameView, OverviewView
+from .workspace_views import OverviewView
 
 DOT = {Status.READY: theme.OK, Status.NOT_CONFIGURED: theme.MUTED, Status.ERROR: theme.ERR, Status.OFF: theme.MUTED}
 STAGE_MARK = {StageState.WAITING: "○", StageState.ACTIVE: "▶", StageState.CHECKING: "…",
@@ -121,6 +122,7 @@ class MainWindow(QMainWindow):
         self.log_view.setReadOnly(True)
         self.orc = Orchestrator(log=self._append_log)
         self.godot = GodotLink(self.orc, self)
+        self.game_link = GodotLink(self.orc, self, mode="game")
         self.orc.godot_link = self.godot
         self.agent = AgentRunner(self.orc, self)
 
@@ -215,13 +217,16 @@ class MainWindow(QMainWindow):
         d.accept_version.connect(self.accept_version)
         d.send_back.connect(self.send_back)
         d.unstick.connect(self.unstick)
+        d.raise_budget.connect(self.raise_budget)
+        d.open_settings.connect(lambda: self._edit_connector_id("ai_model"))
         self.overview.card_connectors.button.setText("Каталог роз'ємів")
         self.scene_tab = SceneTab(self.godot, self.orc)
         self.scene_view = self.scene_tab.view
-        self.game_view = GameView()
+        self.game_tab = GameTab(self.game_link, self.orc)
+        self.game_view = self.game_tab.view
         self.tabs.addTab(self.overview, "◧  Огляд")
         self.tabs.addTab(self.scene_tab, "⬡  Сцена")
-        self.tabs.addTab(self.game_view, "▶  Гра")
+        self.tabs.addTab(self.game_tab, "▶  Гра")
         self.code_view = CodeView()
         self.code_view.saved.connect(lambda path: self._append_log(f"Збережено файл: {path}"))
         self.tabs.addTab(self.code_view, "‹/›  Код")
@@ -272,6 +277,8 @@ class MainWindow(QMainWindow):
         self.dock_console = self._dock("Консоль", "dock_console", self.console, Qt.BottomDockWidgetArea)
 
         self.godot.log_line.connect(lambda text, err: self.godot_log.appendPlainText(("⛔ " if err else "") + text))
+        self.game_link.log_line.connect(lambda text, err: self.godot_log.appendPlainText(("⛔ " if err else "🎮 ") + text))
+        self.game_link.issues_changed.connect(self.refresh_all)
         self.godot.state_changed.connect(lambda _s: self.refresh_all())
         self.godot.issues_changed.connect(self.refresh_all)
         self.godot.message.connect(lambda m: self.refresh_all() if m.get("type") in ("spawned", "cleared") else None)
@@ -359,6 +366,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.godot.stop()
+        self.game_link.stop()
         s = QSettings("haviton", "Haviton")
         s.setValue("geometry", self.saveGeometry())
         s.setValue("state", self.saveState())
@@ -393,9 +401,13 @@ class MainWindow(QMainWindow):
             self.chip_godot.setToolTip(godot.message)
         self.chip_ai.setText(f"{_dot(DOT[ai_check.status])} {ai.value('model')}")
         self.chip_ai.setToolTip(ai_check.message)
-        tokens = self.chat.history.tokens_in + self.chat.history.tokens_out
-        self.chip_budget.setText(f"{tokens:,} ток. · ліміт ${ai.value('budget_usd')}".replace(",", " "))
-        self.chip_budget.setToolTip("Використано токенів у цій грі · бюджет на одну гру")
+        spent, limit = orc.spent_usd(), ai.budget()
+        share = spent / limit if limit else 0
+        col = theme.ERR if share >= 1 else (theme.WARN if share >= 0.8 else theme.C["muted"])
+        self.chip_budget.setText(f"<span style='color:{col}'>$ {spent:.2f}</span> / ${limit:g}")
+        tokens = orc.corridor.tokens_in + orc.corridor.tokens_out + self.chat.history.tokens_in + self.chat.history.tokens_out
+        self.chip_budget.setToolTip(f"Витрачено на цю гру (агент + чат), орієнтовно · {tokens:,} токенів · ліміт ${limit:g}"
+                                    .replace(",", " "))
         run = orc.corridor
         busy = self.agent.busy or run.status == RUNNING
         self.btn_play.setEnabled(has_project and not busy and run.status not in (WAITING, DONE))
@@ -681,6 +693,8 @@ class MainWindow(QMainWindow):
             return
         if self.godot.state != "зупинено":
             self.godot.stop()
+        if self.game_link.state != "зупинено":
+            self.game_link.stop()
         self.refresh_all()
         if self.orc.connector("godot").check().status == Status.READY:
             self.godot.start()      # Godot стартує разом з грою — живий зв'язок одразу
@@ -784,6 +798,13 @@ class MainWindow(QMainWindow):
             self.orc.save_passport(self.orc.passport)
         run.new_lap(feedback, "idea" if from_idea else "design")
         self.agent_log.appendPlainText(f"👤 Повернуто на доопрацювання: {feedback}")
+        self.agent.start()
+        self.refresh_all()
+
+    def raise_budget(self):
+        new = self.orc.raise_budget(10)
+        self.orc.corridor.set_status("пауза")
+        self.agent_log.appendPlainText(f"👤 Ліміт збільшено до ${new:g}")
         self.agent.start()
         self.refresh_all()
 

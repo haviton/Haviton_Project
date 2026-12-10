@@ -261,6 +261,31 @@ if godot_exe:
     win.tabs.setCurrentWidget(win.scene_tab)
     shot(win.scene_tab, "11_scena_prototyp.png")
 
+    # --- вкладка «Гра»: справжня гра з рівня агента ---
+    auto = [e.text for e in win.orc.corridor.events if "Автотест" in e.text]
+    print("автотест:", auto[-1:] )
+    assert auto, "автотест рівня не запускався"
+    gm = []
+    win.game_link.message.connect(lambda m: gm.append(m))
+    win.tabs.setCurrentWidget(win.game_tab)
+    win.game_tab._play(hidden=True)
+    for _ in range(120):
+        QTest.qWait(500)
+        if win.game_link.connected and win.game_view.image is not None:
+            break
+    print("Гра:", win.game_link.state, "кадр:", win.game_view.image is not None)
+    assert win.game_link.connected, f"гра не вийшла на зв'язок: {win.game_link.state}"
+    QTest.qWait(1500)
+    win.game_link.key("forward", True)
+    QTest.qWait(1600)
+    win.game_link.key("forward", False)
+    QTest.qWait(1500)
+    shot(win, "14_hra.png")
+    shot(win.game_tab, "14_hra_zblyzka.png")
+    print("події гри:", [m.get("event") or m.get("type") for m in gm][-6:])
+    win.game_link.stop()
+    QTest.qWait(500)
+
     win.overview.decision.feedback.setPlainText("Додай більше ящиків-укриттів на шляху до маяка")
     win.overview.decision._b2()          # «Повернути на доопрацювання»
     run = run_agent("коло 2")
@@ -281,7 +306,24 @@ if godot_exe:
     shot(win.scene_tab, "13_scena_v2.png")
     win.tabs.setCurrentIndex(0)
     shot(win, "13_v2_ohliad.png")
+    # --- ліміт бюджету ---
+    from haviton.core.corridor import BUDGET as R_BUDGET  # noqa: E402
+
     ai.values["provider"] = "Anthropic (Claude)"
+    ai.values["budget_usd"] = "5"
+    run = win.orc.corridor
+    keep = (run.tokens_in, run.tokens_out, run.status)
+    run.tokens_in, run.tokens_out = 1_200_000, 40_000      # ≈ $7 за цінами з налаштувань
+    run.set_status("пауза")
+    ok, why = win.agent.can_start()
+    print("бюджет:", f"${win.orc.spent_usd():.2f}", ok, why)
+    assert not ok and run.status == R_BUDGET, "агент мав зупинитися через бюджет"
+    win.refresh_all()
+    win.tabs.setCurrentIndex(0)
+    shot(win, "15_biudzhet.png")
+    run.tokens_in, run.tokens_out = keep[0], keep[1]
+    run.set_status(keep[2])
+    ai.values["budget_usd"] = "20"
     win.refresh_all()
 
     win.godot.stop()

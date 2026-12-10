@@ -59,7 +59,7 @@ jobs:
           git -C $dir push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" screenshots
 
       - name: Зібрати Haviton.exe (PyInstaller)
-        run: pyinstaller --noconfirm --windowed --name Haviton --add-data "haviton/bridge/viewer.gd;haviton/bridge" run_haviton.py
+        run: pyinstaller --noconfirm --windowed --name Haviton --add-data "haviton/bridge/viewer.gd;haviton/bridge" --add-data "haviton/bridge/game.gd;haviton/bridge" run_haviton.py
 
       - name: Встановити Inno Setup
         run: choco install innosetup --no-progress -y

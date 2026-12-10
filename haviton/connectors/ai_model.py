@@ -24,7 +24,24 @@ class AIModelConnector(Connector):
         Setting("model", "Модель", default="claude-opus-5-5"),
         Setting("api_key", "API-ключ", secret=True),
         Setting("budget_usd", "Бюджет на одну гру, $", default="20"),
+        Setting("price_in", "Ціна вхідних токенів, $ за 1 млн (див. сайт постачальника)", default="5"),
+        Setting("price_out", "Ціна вихідних токенів, $ за 1 млн", default="25"),
     ])
+
+    def cost(self, tokens_in: int, tokens_out: int) -> float:
+        """Орієнтовна вартість у $ за цінами з налаштувань (тестовий режим — безкоштовно)."""
+        if self.value("provider").startswith("Тест"):
+            return 0.0
+        try:
+            return tokens_in / 1e6 * float(self.value("price_in")) + tokens_out / 1e6 * float(self.value("price_out"))
+        except ValueError:
+            return 0.0
+
+    def budget(self) -> float:
+        try:
+            return float(self.value("budget_usd"))
+        except ValueError:
+            return 0.0
 
     def check(self) -> CheckResult:
         if self.value("provider").startswith("Тест"):

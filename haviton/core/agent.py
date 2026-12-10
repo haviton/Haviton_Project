@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +20,7 @@ from .passport import AUTO, FILE, SOURCE, all_fields, quick_fields
 DESIGN_SECTIONS = ["Рівні", "Механіки", "Перемога", "Поразка", "Керування"]
 IDEA_EXTRA = ["title", "setting", "levels", "enemies", "items", "atmosphere", "music", "audience", "emotion"]
 SHAPES = {"box", "sphere", "cylinder", "capsule", "plane"}
+ROLES = {"player", "enemy", "goal", "pickup", "hazard", "ground", "obstacle", "decor"}
 
 
 @dataclass
@@ -170,10 +172,14 @@ class Agent:
     def _build(self, s: dict) -> StepResult:
         assets_txt = "\n".join(f"- {Path(a).parent.name}: {a}" for a in s["assets"]) or "(немає)"
         prompt = (
-            "Збудуй сцену рівня для Godot 4 за дизайн-документом. Відповідай ЛИШЕ JSON:\n"
-            '{"notes": "що зроблено", "objects": [{"id": "унікальна_назва", "shape": "box|sphere|cylinder|capsule|plane", '
-            '"size": [x, y, z], "color": "#rrggbb", "position": [x, y, z]} або {"id": "...", "asset": "назва моделі", '
-            '"position": [x, y, z]}], "scripts": [{"path": "scripts/назва.gd", "code": "GDScript для Godot 4"}]}\n'
+            "Збудуй грабельний рівень для Godot 4 за дизайн-документом. Відповідай ЛИШЕ JSON:\n"
+            '{"notes": "що зроблено", "objects": [{"id": "унікальна_назва", "role": "player|enemy|goal|pickup|hazard|'
+            'ground|obstacle|decor", "shape": "box|sphere|cylinder|capsule|plane", "size": [x, y, z], "color": "#rrggbb", '
+            '"position": [x, y, z], "patrol": [dx, dy, dz], "speed": 0.3} або замість shape/size/color — '
+            '"asset": "назва моделі"], "scripts": [{"path": "scripts/назва.gd", "code": "GDScript для Godot 4"}]}\n'
+            "Ролі: рівно один player (герой; гра сама керує ним), щонайменше один goal (дійти — перемога), enemy ходить "
+            "туди-сюди на вектор patrol (торкнувся героя — поразка), pickup — монети, hazard — небезпека, obstacle і "
+            "ground — тверді, decor — без зіткнень. Шлях від героя до цілі має бути прохідним (стрибок ≈ 1 м).\n"
             "Підлога вже є (y = 0) — нічого не став врівень з нею, низ об'єктів трохи вище 0; одиниці — метри, "
             "гравець стартує біля z = 2, рівень іде в бік від'ємного z.\n"
             f"Для версії v1 — лише прості фігури; для v2 і далі можна моделі з бібліотеки гри:\n{assets_txt}\n\n"
@@ -189,24 +195,43 @@ class Agent:
         data = _json_from(text)
         root = Path(s["root"])
         godot_dir = root / "godot"
+        from ..bridge.godot_files import ensure_viewer
+        ensure_viewer(godot_dir, s["title"])
         cmds: list[dict] = [{"cmd": "clear"}]
         level = []
+        roles_found: dict[str, int] = {}
         for o in data.get("objects", [])[:200]:
             oid = re.sub(r"[^\w\-]", "_", str(o.get("id", "obj")))[:40]
             pos = [float(v) for v in (o.get("position") or [0, 0, 0])[:3]]
+            role = str(o.get("role", "obstacle")).lower()
+            role = role if role in ROLES else "obstacle"
+            extra = {"role": role}
+            if o.get("patrol"):
+                extra["patrol"] = [float(v) for v in list(o["patrol"])[:3]]
+            if o.get("speed"):
+                extra["speed"] = float(o["speed"])
             if o.get("asset"):
                 match = next((a for a in s["assets"] if Path(a).parent.name.lower() == str(o["asset"]).lower()
                               or Path(a).stem.lower() == str(o["asset"]).lower()), None)
                 if match:
-                    cmds.append({"cmd": "spawn_model", "id": oid, "path": str(root / match), "position": pos})
-                    level.append({"id": oid, "asset": match, "position": pos})
+                    # ресурс копіюється всередину Godot-проєкту, щоб потрапити в готову гру
+                    src_dir = (root / match).parent
+                    dst_dir = godot_dir / "assets" / src_dir.name
+                    if not dst_dir.exists():
+                        shutil.copytree(src_dir, dst_dir)
+                    inner = dst_dir / Path(match).name
+                    cmds.append({"cmd": "spawn_model", "id": oid, "path": str(inner), "position": pos})
+                    level.append({"id": oid, "asset": f"res://assets/{src_dir.name}/{Path(match).name}",
+                                  "position": pos, "size": [1, 1, 1], **extra})
+                    roles_found[role] = roles_found.get(role, 0) + 1
                 continue
             shape = str(o.get("shape", "box")).lower()
             shape = shape if shape in SHAPES else "box"
             size = [max(0.02, float(v)) for v in (o.get("size") or [1, 1, 1])[:3]]
             color = str(o.get("color", "#9aa0aa"))
             cmds.append({"cmd": "spawn_shape", "id": oid, "shape": shape, "size": size, "color": color, "position": pos})
-            level.append({"id": oid, "shape": shape, "size": size, "color": color, "position": pos})
+            level.append({"id": oid, "shape": shape, "size": size, "color": color, "position": pos, **extra})
+            roles_found[role] = roles_found.get(role, 0) + 1
         cmds.append({"cmd": "focus"})
         scripts = []
         for sc in data.get("scripts", [])[:20]:
@@ -217,11 +242,13 @@ class Agent:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(str(sc.get("code", "")), encoding="utf-8")
             scripts.append(rel)
-        lvl = godot_dir / "haviton" / f"level_{s['version_code']}.json"
-        lvl.parent.mkdir(parents=True, exist_ok=True)
-        lvl.write_text(json.dumps({"objects": level, "notes": data.get("notes", "")}, ensure_ascii=False, indent=2),
-                       encoding="utf-8")
-        msg = f"Збудовано: об'єктів {len(level)}, скриптів {len(scripts)}. {data.get('notes', '')}".strip()
+        level_doc = json.dumps({"title": s["title"], "version": s["version_code"], "lap": s["lap"],
+                                "objects": level, "notes": data.get("notes", "")}, ensure_ascii=False, indent=2)
+        (godot_dir / "haviton").mkdir(parents=True, exist_ok=True)
+        (godot_dir / "haviton" / f"level_{s['version_code']}.json").write_text(level_doc, encoding="utf-8")
+        (godot_dir / "haviton" / "level.json").write_text(level_doc, encoding="utf-8")
+        roles_txt = ", ".join(f"{k} {v}" for k, v in sorted(roles_found.items()))
+        msg = f"Збудовано: об'єктів {len(level)} ({roles_txt}), скриптів {len(scripts)}. {data.get('notes', '')}".strip()
         log = [("ok", msg)]
         if not s["godot_connected"]:
             log.append(("info", "Godot не на зв'язку — сцену покажу, щойно він запуститься"))
@@ -250,11 +277,30 @@ class Agent:
             if p.returncode != 0 and not found:
                 found.append(f"Godot повернув код {p.returncode}")
             errors += [f"{rel}: {e}" for e in found[:5]]
+        log: list[tuple[str, str]] = []
+        if not errors:
+            # Автотест рівня: Godot будує гру без вікна, бот-гравець іде до цілі.
+            from ..bridge.godot_files import GAME_SCENE, ensure_viewer
+            ensure_viewer(godot_dir, s["title"])
+            try:
+                p = subprocess.run([exe, "--headless", "--path", str(godot_dir), GAME_SCENE, "--", "--haviton-autotest"],
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=150,
+                                   creationflags=flags)
+                out = p.stdout + p.stderr
+            except subprocess.TimeoutExpired:
+                out = "HAVITON_AUTOTEST_FAIL · Godot не завершив автотест за 150 с"
+            line = next((ln for ln in out.splitlines() if "HAVITON_AUTOTEST_" in ln), "")
+            if "HAVITON_AUTOTEST_OK" in line:
+                log.append(("ok", "Автотест гри: " + line.split("HAVITON_AUTOTEST_OK", 1)[1].strip()))
+            else:
+                tail = " ".join(out.strip().splitlines()[-3:])[:300]
+                detail = line.split("HAVITON_AUTOTEST_FAIL", 1)[-1].strip() if line else "гра не запустилася: " + tail
+                errors.append("автотест рівня: " + detail)
         if errors:
-            return StepResult("back_build", [("fail", "Перевірка знайшла помилки:\n" + "\n".join(errors[:8]))],
+            return StepResult("back_build", log + [("fail", "Перевірка знайшла помилки:\n" + "\n".join(errors[:8]))],
                               errors=errors[:10])
         note = f"Код перевірено Godot ({len(scripts)} скрипт(и)) — помилок немає"
-        return StepResult("next", [("ok", note)])
+        return StepResult("next", [("ok", note)] + log)
 
     # ---------------------------------------------------------------- Оцінка
     def _review(self, s: dict) -> StepResult:

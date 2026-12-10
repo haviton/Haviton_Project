@@ -21,7 +21,7 @@ from PySide6.QtWebSockets import QWebSocketServer
 
 from ..core.issues import ERROR, WARNING, Issue
 from ..core.scene import SceneState
-from .godot_files import VIEWER_SCENE, ensure_viewer
+from .godot_files import GAME_SCENE, VIEWER_SCENE, ensure_viewer
 
 ERR_START = re.compile(r"^\s*(SCRIPT ERROR|USER ERROR|ERROR|WARNING|USER WARNING|SCRIPT WARNING):\s*(.*)$")
 ERR_AT = re.compile(r"\((res://[^():]+):(\d+)\)")
@@ -34,9 +34,12 @@ class GodotLink(QObject):
     log_line = Signal(str, bool)
     issues_changed = Signal()
 
-    def __init__(self, orchestrator, parent=None):
+    def __init__(self, orchestrator, parent=None, mode: str = "viewer"):
         super().__init__(parent)
         self.orc = orchestrator
+        self.mode = mode                      # viewer — сцена для редагування, game — гра
+        self.scene_path = GAME_SCENE if mode == "game" else VIEWER_SCENE
+        self.hidden_override: bool | None = None
         self.server: QWebSocketServer | None = None
         self.socket = None
         self.proc: QProcess | None = None
@@ -66,7 +69,9 @@ class GodotLink(QObject):
             pass        # програма вже закривається
 
     # ------------------------------------------------------------------ запуск і зупинка
-    def start(self) -> bool:
+    def start(self, hidden: bool | None = None) -> bool:
+        if hidden is not None:
+            self.hidden_override = hidden
         orc = self.orc
         if not orc.project:
             self._set_state("помилка: спершу відкрийте гру")
@@ -92,8 +97,15 @@ class GodotLink(QObject):
         driver = godot.value("render_driver").strip()
         if driver:
             args += ["--rendering-driver", driver]
-        args += ["--resolution", "960x540", VIEWER_SCENE, "--", f"--haviton-port={port}"]
-        if godot.value("hide_window").strip().lower() not in ("ні", "no", "0"):
+        if self.mode == "game" and not (orc.project.root / "godot" / "haviton" / "level.json").exists():
+            self.server.close()
+            self._set_state("помилка: рівня ще немає — запустіть агента (▶ Старт), він збудує рівень")
+            return False
+        args += ["--resolution", "960x540", self.scene_path, "--", f"--haviton-port={port}"]
+        hide = self.hidden_override
+        if hide is None:
+            hide = godot.value("hide_window").strip().lower() not in ("ні", "no", "0")
+        if hide:
             args.append("--haviton-hidden")
 
         self.proc = QProcess(self)
@@ -168,11 +180,14 @@ class GodotLink(QObject):
             self.godot_version = msg.get("godot", "")
             self._set_state("на зв'язку")
             self.log_line.emit(f"✓ Godot {self.godot_version} на зв'язку", False)
-            self.send({"cmd": "stream", "on": True, "fps": 10})
-            for item in self.scene.items:      # відновлюємо сцену після перезапуску
-                self.send(item)
-            if self.scene.items:
-                self.send({"cmd": "focus"})
+            if self.mode == "game":
+                self.send({"cmd": "stream", "on": bool(self.hidden_override is not False), "fps": 15})
+            else:
+                self.send({"cmd": "stream", "on": True, "fps": 10})
+                for item in self.scene.items:      # відновлюємо сцену після перезапуску
+                    self.send(item)
+                if self.scene.items:
+                    self.send({"cmd": "focus"})
         elif t == "error":
             self.log_line.emit(f"⚠ {msg.get('message')}", True)
             self.orc.add_issue(Issue(ERROR, "Godot", msg.get("message", "")))
@@ -198,7 +213,10 @@ class GodotLink(QObject):
             self.socket.deleteLater()
             self.socket = None
         if not self._stopping:
-            self._set_state("помилка: зв'язок з Godot перервано")
+            if self.proc is not None and self.proc.state() != QProcess.NotRunning:
+                self._set_state("запуск…")        # Godot перезавантажує рівень і зараз під'єднається знову
+            else:
+                self._set_state("помилка: зв'язок з Godot перервано")
 
     def send(self, cmd: dict) -> bool:
         if self.socket is None:
@@ -278,6 +296,12 @@ class GodotLink(QObject):
         self.scene.replace(commands)
         for c in commands:
             self.send(c)
+
+    def key(self, action: str, pressed: bool):
+        self.send({"cmd": "key", "action": action, "pressed": pressed})
+
+    def restart_level(self):
+        self.send({"cmd": "restart"})
 
     def clear_scene(self):
         self.scene.clear()

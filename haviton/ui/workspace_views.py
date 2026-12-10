@@ -214,7 +214,7 @@ class CycleView(QWidget):
             pt = pts[i]
             done = i < current or (run and run.status == "гру завершено")
             active = i == current and run.status != "гру завершено"
-            stuck = active and run.status == STUCK
+            stuck = active and run.status in (STUCK, "бюджет вичерпано")
             if done:
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(c["accent"]))
@@ -269,6 +269,8 @@ class DecisionCard(QFrame):
     accept_version = Signal()
     send_back = Signal(str, bool)     # побажання, почати з «Задуму»
     unstick = Signal(str)
+    raise_budget = Signal()
+    open_settings = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -300,7 +302,7 @@ class DecisionCard(QFrame):
         self.hide()
 
     def show_for(self, run) -> None:
-        from ..core.corridor import STUCK, WAITING
+        from ..core.corridor import BUDGET, STUCK, WAITING
         c = theme.C
         stage = run.current()
         mode = ""
@@ -310,6 +312,8 @@ class DecisionCard(QFrame):
             mode = "review"
         elif run.status == STUCK:
             mode = "stuck"
+        elif run.status == BUDGET:
+            mode = "budget"
         if mode != self.mode:
             self.feedback.clear()
             self.from_idea.setChecked(False)
@@ -317,7 +321,7 @@ class DecisionCard(QFrame):
         if not mode:
             self.hide()
             return
-        border = theme.ERR if mode == "stuck" else c["accent"]
+        border = theme.ERR if mode in ("stuck", "budget") else c["accent"]
         self.setStyleSheet(f"QFrame#decision {{ background: {c['panel_2']}; border: 2px solid {border}; border-radius: 10px; }}")
         if mode == "idea":
             self.title.setText("👤  Потрібне ваше рішення: паспорт гри")
@@ -335,6 +339,13 @@ class DecisionCard(QFrame):
             self.from_idea.show()
             self.b1.setText("✓ Прийняти версію")
             self.b2.setText("↺ Повернути на доопрацювання")
+        elif mode == "budget":
+            self.title.setText("💰  Бюджет на цю гру вичерпано")
+            self.text.setText(run.events[-1].text if run.events else "Агент зупинився, щоб не витратити більше, ніж ви дозволили.")
+            self.feedback.hide()
+            self.from_idea.hide()
+            self.b1.setText("+ $10 до ліміту й продовжити")
+            self.b2.setText("Налаштування моделі")
         else:
             self.title.setText("⚠  Агент застряг — потрібна ваша допомога")
             errs = "\n".join(run.last_errors[:4]) or "див. журнал у вкладці «Агент»"
@@ -354,6 +365,8 @@ class DecisionCard(QFrame):
             self.accept_version.emit()
         elif self.mode == "stuck":
             self.unstick.emit(txt)
+        elif self.mode == "budget":
+            self.raise_budget.emit()
 
     def _b2(self):
         txt = self.feedback.toPlainText().strip()
@@ -365,6 +378,8 @@ class DecisionCard(QFrame):
             else:
                 self.feedback.setFocus()
                 self.feedback.setPlaceholderText("Напишіть, що змінити, — і натисніть ще раз")
+        elif self.mode == "budget":
+            self.open_settings.emit()
         else:
             self.open_passport.emit()
 
