@@ -296,7 +296,7 @@ class Agent:
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(str(sc.get("code", "")), encoding="utf-8")
-            scripts.append(target.relative_to(godot_dir).as_posix())
+            scripts.append(target.relative_to(godot_dir.resolve()).as_posix())
         if blocked:
             return StepResult("retry", [("fail", "Скрипти відхилено:\n" + "\n".join(blocked[:6]))],
                               errors=blocked[:8], tokens=tokens)
@@ -315,7 +315,7 @@ class Agent:
                 extra["speed"] = float(o["speed"])
             if o.get("script"):
                 sp = script_guard.safe_path(godot_dir, str(o["script"]))
-                rel_sc = sp.relative_to(godot_dir).as_posix() if sp else ""
+                rel_sc = sp.relative_to(godot_dir.resolve()).as_posix() if sp else ""
                 if rel_sc in scripts:
                     extra["script"] = "res://" + rel_sc
             if o.get("asset"):
