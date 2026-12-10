@@ -71,6 +71,8 @@ jobs:
           $p = Start-Process python -ArgumentList "-u", "tests/real_game.py" -NoNewWindow -PassThru `
                -RedirectStandardOutput "$env:RUNNER_TEMP\real_out.txt" -RedirectStandardError "$env:RUNNER_TEMP\real_err.txt"
           $null = $p.Handle
+          # нижчий пріоритет (успадковують і процеси Godot), щоб служба GitHub не втрачала зв'язок через нестачу процесора
+          try { $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }
           if (-not $p.WaitForExit(3300000)) { taskkill /F /T /PID $p.Id | Out-Null }
           Get-Process | Where-Object { $_.Path -and ($_.Path -like "$env:RUNNER_TEMP*" -or $_.Path -like "$env:TEMP*") } |
             Stop-Process -Force -ErrorAction SilentlyContinue
