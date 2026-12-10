@@ -1,9 +1,9 @@
 """Компілятор гри: Godot-проєкт → Гра.exe (+ .pck) → інсталятор Inno Setup з номером версії.
 
 Кроки:
-  1. файли проєкту гри копіюються в папку збірки (без кешу редактора)
-  2. <Гра>.exe — рушій Godot поруч із project.godot: запущений у цій папці, він одразу запускає гру
-  3. перевірка: зібрана гра запускається з автотестом (бот має дійти до мети)
+  1. Godot (PCKPacker) пакує файли проєкту в <Гра>.pck — без редактора й без шаблонів експорту
+  2. <Гра>.exe — рушій Godot; пакет з такою ж назвою поруч він підхоплює сам
+  3. перевірка: пакет гри запускається з автотестом (бот має дійти до мети)
   4. ISCC (Inno Setup) → <Гра>_Setup_<версія>.exe
 """
 
@@ -22,6 +22,34 @@ from pathlib import Path
 from ..core.connector import FREE, CheckResult, Connector, Kind, Setting, Status
 
 PRESET = "Windows Desktop"
+
+# Скрипт для Godot: складає .pck з переліку файлів (рядки «res://шлях<TAB>справжній шлях»).
+PACKER_GD = """extends SceneTree
+
+
+func _init() -> void:
+	var args := OS.get_cmdline_user_args()
+	var lst := FileAccess.open(args[0], FileAccess.READ)
+	var packer := PCKPacker.new()
+	var err := packer.pck_start(args[1])
+	if err != OK:
+		print("HAVITON_PACK_FAIL pck_start ", err)
+		quit(1)
+		return
+	var n := 0
+	while not lst.eof_reached():
+		var line := lst.get_line().strip_edges()
+		if line.is_empty():
+			continue
+		var parts := line.split("\\t")
+		if packer.add_file(parts[0], parts[1]) == OK:
+			n += 1
+		else:
+			print("HAVITON_PACK_SKIP ", parts[0])
+	packer.flush()
+	print("HAVITON_PACK_OK ", n)
+	quit(0)
+"""
 INCLUDE = "*.json, *.gltf, *.glb, *.bin, *.png, *.jpg, *.jpeg, *.webp, *.ogg, *.mp3, *.wav, *.txt"
 
 
@@ -145,25 +173,31 @@ class CompilerConnector(Connector):
             shutil.rmtree(out_dir, ignore_errors=True)
         game_dir.mkdir(parents=True, exist_ok=True)
 
-        # Гра = Godot + файли проєкту поруч. Godot, запущений у папці з project.godot, одразу запускає гру.
-        # Так не потрібен експорт через редактор (довгий і ненадійний без шаблонів), а гра працює так само.
-        skip = shutil.ignore_patterns(".godot", ".import", "export_presets.cfg", "*.tmp", "*.log")
-        for item in godot_dir.iterdir():
-            dst = game_dir / item.name
-            if item.is_dir():
-                if item.name in (".godot", ".import"):
-                    continue
-                shutil.copytree(item, dst, ignore=skip)
-            elif item.name != "export_presets.cfg":
-                shutil.copy2(item, dst)
-        size = sum(f.stat().st_size for f in game_dir.rglob("*") if f.is_file())
-        log(f"1/4 Файли гри зібрано: {size / 1e6:.1f} МБ")
+        # Пакет гри складає сам Godot (клас PCKPacker) з файлів проєкту — без редактора й без шаблонів експорту.
+        # <Гра>.exe — рушій Godot; поруч <Гра>.pck: Godot сам підхоплює пакет з такою ж назвою.
+        files = []
+        for f in sorted(godot_dir.rglob("*")):
+            rel = f.relative_to(godot_dir).as_posix()
+            if f.is_file() and not rel.startswith((".godot/", ".import/")) and rel != "export_presets.cfg" \
+                    and not f.suffix.lower() in (".tmp", ".log", ".import"):
+                files.append(f"res://{rel}\t{f.resolve().as_posix()}")
+        lst = out_dir / "files.txt"
+        lst.write_text("\n".join(files), encoding="utf-8")
+        packer = out_dir / "pack.gd"
+        packer.write_text(PACKER_GD, encoding="utf-8")
+        pck = game_dir / f"{name}.pck"
+        log(f"1/4 Пакую файли гри ({len(files)})…")
+        code, out = _run([godot_exe, "--headless", "--script", packer.as_posix(), "--", lst.as_posix(), pck.as_posix()],
+                         timeout=180)
+        if not pck.exists():
+            return {"ok": False, "report": "Godot не створив пакет гри: " + " ".join(out.strip().splitlines()[-4:])[:400]}
+        log(f"1/4 Пакет гри: {pck.name} ({pck.stat().st_size / 1e6:.1f} МБ)")
 
         exe = game_dir / f"{name}.exe"
         shutil.copy2(gui_exe, exe)
-        log(f"2/4 Запуск гри: {exe.name} (рушій Godot)")
+        log(f"2/4 Запуск гри: {exe.name} (рушій Godot) + {pck.name}")
 
-        code, out = _run([str(exe), "--headless", "--", "--haviton-autotest"], cwd=str(game_dir), timeout=180)
+        code, out = _run([godot_exe, "--headless", "--main-pack", str(pck), "--", "--haviton-autotest"], timeout=180)
         line = next((ln for ln in out.splitlines() if "HAVITON_AUTOTEST_" in ln), "")
         if "HAVITON_AUTOTEST_OK" not in line:
             tail = " ".join(out.strip().splitlines()[-3:])[:300]
@@ -229,9 +263,9 @@ Name: "desktopicon"; Description: "{{cm:CreateDesktopIcon}}"; GroupDescription: 
 Source: "{game_dir}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{{group}}\\{title}"; Filename: "{{app}}\\{name}.exe"; WorkingDir: "{{app}}"
-Name: "{{autodesktop}}\\{title}"; Filename: "{{app}}\\{name}.exe"; WorkingDir: "{{app}}"; Tasks: desktopicon
+Name: "{{group}}\\{title}"; Filename: "{{app}}\\{name}.exe"; Parameters: "--main-pack {name}.pck"; WorkingDir: "{{app}}"
+Name: "{{autodesktop}}\\{title}"; Filename: "{{app}}\\{name}.exe"; Parameters: "--main-pack {name}.pck"; WorkingDir: "{{app}}"; Tasks: desktopicon
 
 [Run]
-Filename: "{{app}}\\{name}.exe"; WorkingDir: "{{app}}"; Description: "{{cm:LaunchProgram,{title}}}"; Flags: nowait postinstall skipifsilent
+Filename: "{{app}}\\{name}.exe"; Parameters: "--main-pack {name}.pck"; WorkingDir: "{{app}}"; Description: "{{cm:LaunchProgram,{title}}}"; Flags: nowait postinstall skipifsilent
 """

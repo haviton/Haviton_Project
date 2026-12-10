@@ -28,7 +28,9 @@ say("exe:", res["exe"], f"{Path(res['exe']).stat().st_size / 1e6:.1f} МБ")
 say("інсталятор:", res.get("installer") or "—")
 
 game_dir = Path(res["exe"]).parent
-code, out = proc.run([res["exe"], "--headless", "--", "--haviton-autotest"], cwd=str(game_dir), timeout=180)
+pck = Path(res["exe"]).with_suffix(".pck")
+code, out = proc.run([res["exe"], "--headless", "--main-pack", str(pck), "--", "--haviton-autotest"],
+                     cwd=str(game_dir), timeout=180)
 say("зібрана гра (.exe):", code, [ln for ln in out.splitlines() if "HAVITON" in ln][-2:])
 assert "HAVITON_AUTOTEST_OK" in out, "зібрана гра не пройшла автотест"
 if os.environ.get("HAVITON_EXPECT_INSTALLER"):
