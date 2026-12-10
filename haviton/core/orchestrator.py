@@ -49,8 +49,16 @@ class Orchestrator:
         data = config.load().get("connectors", {})
         for c in self.connectors:
             c.values.update(data.get(c.id, {}))
+        self._sync_ollama()
+
+    def _sync_ollama(self) -> None:
+        from . import ai_client
+        o = self.connector("ollama")
+        ai_client.OLLAMA_SETTINGS.clear()
+        ai_client.OLLAMA_SETTINGS.update({"url": o.value("url"), "model": o.value("model")})
 
     def save_settings(self) -> None:
+        self._sync_ollama()
         data = config.load()
         data["connectors"] = {c.id: dict(c.values) for c in self.connectors}
         config.save(data)
@@ -162,6 +170,16 @@ class Orchestrator:
         elif not self.project:
             issues.append(Issue(INFO, "Станція", "Створіть або відкрийте гру, щоб почати"))
         return issues + self.external_issues
+
+    # --- компілятор ------------------------------------------------------------------
+    def build_game(self, log=None) -> dict:
+        """Зібрати .exe та інсталятор гри (довго — викликати у фоновому потоці)."""
+        if not self.project:
+            return {"ok": False, "report": "Спершу відкрийте гру"}
+        comp = self.connector("compiler")
+        res = comp.build(self.project.root, self.connector("godot").value("godot_path"), self.project.name,
+                         log=log or (lambda _t: None))
+        return res
 
     # --- бюджет ---------------------------------------------------------------------
     def spent_usd(self) -> float:

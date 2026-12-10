@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from ..core.connector import CheckResult, Connector, Kind, Setting, Status
 
-PROVIDERS = ["Anthropic (Claude)", "OpenAI (GPT)", "Тест (без ШІ)"]
+PROVIDERS = ["Anthropic (Claude)", "OpenAI (GPT)", "Ollama (локально)", "Тест (без ШІ)"]
 
 
 @dataclass
@@ -30,7 +30,7 @@ class AIModelConnector(Connector):
 
     def cost(self, tokens_in: int, tokens_out: int) -> float:
         """Орієнтовна вартість у $ за цінами з налаштувань (тестовий режим — безкоштовно)."""
-        if self.value("provider").startswith("Тест"):
+        if self.value("provider").startswith(("Тест", "Ollama")):
             return 0.0
         try:
             return tokens_in / 1e6 * float(self.value("price_in")) + tokens_out / 1e6 * float(self.value("price_out"))
@@ -46,6 +46,8 @@ class AIModelConnector(Connector):
     def check(self) -> CheckResult:
         if self.value("provider").startswith("Тест"):
             return CheckResult(Status.READY, "Тестовий режим: готові відповіді без ШІ й без витрат")
+        if self.value("provider").startswith("Ollama"):
+            return CheckResult(Status.READY, "Локальна модель Ollama — безкоштовно (налаштування в роз'ємі Ollama)")
         key = self.value("api_key")
         if not key:
             return CheckResult(Status.NOT_CONFIGURED, "Вставте API-ключ")

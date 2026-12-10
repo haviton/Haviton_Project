@@ -62,6 +62,25 @@ class LibraryDialog(QDialog):
         bar.addWidget(btn)
         root.addLayout(bar)
 
+        gen = QHBoxLayout()
+        self.gen_source = QComboBox()
+        self.generators = [c for c in (self.orc.connector("meshy"), self.orc.connector("elevenlabs")) if c.enabled]
+        for c in self.generators:
+            self.gen_source.addItem(f"{c.icon} {c.name} · " + ("3D-модель" if c.id == "meshy" else "звук"))
+        self.gen_prompt = QLineEdit()
+        self.gen_prompt.setPlaceholderText("✨ Створити з тексту: «old wooden pirate chest», «creaking door» …")
+        self.gen_prompt.returnPressed.connect(self.generate)
+        self.btn_gen = QPushButton("✨ Створити")
+        self.btn_gen.clicked.connect(self.generate)
+        gen.addWidget(self.gen_source)
+        gen.addWidget(self.gen_prompt, 1)
+        gen.addWidget(self.btn_gen)
+        if self.generators:
+            root.addLayout(gen)
+        else:
+            for w in (self.gen_source, self.gen_prompt, self.btn_gen):
+                w.hide()
+
         self.status = QLabel("Пошук англійською дає найкращі результати.")
         self.status.setObjectName("muted")
         root.addWidget(self.status)
@@ -178,6 +197,28 @@ class LibraryDialog(QDialog):
         rel = files[0].relative_to(self.orc.project.root) if files else ""
         self.status.setText(f"✓ «{asset.name}» додано в гру: {rel} (файлів: {len(files)})")
         self.log(f"Ресурс «{asset.name}» ({asset.license}) додано: {rel}")
+
+    def generate(self):
+        if not self.generators or not self.orc.project:
+            return
+        prompt = self.gen_prompt.text().strip()
+        if not prompt:
+            self.gen_prompt.setFocus()
+            return
+        conn = self.generators[self.gen_source.currentIndex()]
+        self.btn_gen.setEnabled(False)
+        self.status.setText(f"✨ {conn.name} створює «{prompt}»… " +
+                            ("3D-модель — зазвичай 1–4 хвилини." if conn.id == "meshy" else "кілька секунд."))
+        self._run(lambda: conn.generate(prompt, self.orc.project.root), self._generated)
+
+    def _generated(self, files, err):
+        self.btn_gen.setEnabled(True)
+        if err:
+            self.status.setText(f"Не вдалося створити: {err}")
+            return
+        rel = files[0].relative_to(self.orc.project.root) if files else ""
+        self.status.setText(f"✓ Створено й додано в гру: {rel}")
+        self.log(f"✨ Згенеровано ресурс: {rel}")
 
     def wait(self, ms=60000):
         return self.pool.waitForDone(ms)

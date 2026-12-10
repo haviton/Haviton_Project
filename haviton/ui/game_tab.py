@@ -85,9 +85,11 @@ class GameTab(QWidget):
         self.btn_restart.clicked.connect(self.link.restart_level)
         self.btn_stop = QPushButton("■  Зупинити")
         self.btn_stop.clicked.connect(self.link.stop)
+        self.btn_build = QPushButton("📦  Зібрати гру")
+        self.btn_build.setToolTip("Експорт .exe та інсталятор з номером версії (Ctrl+B)")
         self.state = QLabel("Гру не запущено")
         self.state.setObjectName("muted")
-        for w in (self.btn_here, self.btn_window, self.btn_restart, self.btn_stop):
+        for w in (self.btn_here, self.btn_window, self.btn_restart, self.btn_stop, self.btn_build):
             bl.addWidget(w)
         bl.addSpacing(10)
         bl.addWidget(self.state, 1)

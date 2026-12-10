@@ -41,10 +41,15 @@ jobs:
           "HAVITON_TEST_GODOT=$($exe.FullName)" >> $env:GITHUB_ENV
           & $exe.FullName --version
 
+      - name: Встановити Inno Setup
+        run: choco install innosetup --no-progress -y
+
       - name: Перевірити вікна (без екрана)
+        timeout-minutes: 40
         env:
           PYTHONIOENCODING: utf-8
-        run: python tests/smoke_ui.py
+          HAVITON_EXPECT_INSTALLER: "1"
+        run: python -u tests/smoke_ui.py
 
       - name: Зберегти знімки вікон у гілку screenshots
         if: always()
@@ -60,9 +65,6 @@ jobs:
 
       - name: Зібрати Haviton.exe (PyInstaller)
         run: pyinstaller --noconfirm --windowed --name Haviton --add-data "haviton/bridge/viewer.gd;haviton/bridge" --add-data "haviton/bridge/game.gd;haviton/bridge" run_haviton.py
-
-      - name: Встановити Inno Setup
-        run: choco install innosetup --no-progress -y
 
       - name: Зібрати інсталятор
         shell: pwsh

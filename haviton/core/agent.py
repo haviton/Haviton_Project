@@ -13,6 +13,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import story
 from .ai_client import ask
 from .corridor import MAX_ATTEMPTS, STUCK, VERSIONS, WAITING, Corridor
 from .passport import AUTO, FILE, SOURCE, all_fields, quick_fields
@@ -94,6 +95,10 @@ class Agent:
             "design_text": design_text, "assets": assets, "root": str(root), "title": orc.project.name,
             "godot_exe": godot.value("godot_path"), "godot_connected": self._godot_connected(),
             "last_scripts": list(getattr(self, "last_scripts", [])),
+            "source_texts": [(x.title, str(orc.sources.text_path(x.id))) for x in orc.sources.ready()]
+            if orc.sources else [],
+            "story_md": (root / story.STORY_FILE).read_text(encoding="utf-8")
+            if (root / story.STORY_FILE).exists() else "",
         }
 
     def _godot_connected(self) -> bool:
@@ -104,8 +109,12 @@ class Agent:
     def work(self, s: dict) -> StepResult:
         stage = s["stage"]
         try:
-            return {"idea": self._idea, "design": self._design, "build": self._build,
+            story_log, story_tokens = self._story(s) if stage in ("idea", "design") else ([], (0, 0))
+            res = {"idea": self._idea, "design": self._design, "build": self._build,
                     "check": self._check, "review": self._review}[stage](s)
+            res.log = story_log + res.log
+            res.tokens = (res.tokens[0] + story_tokens[0], res.tokens[1] + story_tokens[1])
+            return res
         except Exception as exc:  # noqa: BLE001 — будь-яка помилка етапу йде в малий цикл
             return StepResult("retry", [("fail", f"Помилка етапу: {exc}")], errors=[str(exc)])
 
@@ -118,11 +127,41 @@ class Agent:
             f"Гра: «{s['title']}». Версія {s['version_code']} «{s['version_title']}»: {s['version_goal']}\n\n"
             f"{s['passport_md']}\n\n{s['sources_md'][:4000]}"
         )
+        if s.get("story_md"):
+            system += "\n\n" + s["story_md"][:6000]
         reply = ask(s["provider"], s["model"], s["api_key"], system, [{"role": "user", "content": prompt}],
                     max_tokens=6000, timeout=240)
         return reply.ok, reply.text, (reply.input_tokens, reply.output_tokens)
 
     # ---------------------------------------------------------------- Задум
+    def _story(self, s: dict) -> tuple[list[tuple[str, str]], tuple[int, int]]:
+        """Книга → сюжет: якщо є прочитані джерела, а design/story.md ще немає — складаємо його."""
+        text = story.collect_text(s.get("source_texts", []))
+        if not story.needed(Path(s["root"]), text):
+            return [], (0, 0)
+        parts = story.chunks(text)
+        tin = tout = 0
+        notes = []
+        for i, part in enumerate(parts, 1):
+            ok, out, (a, b) = self._ask(dict(s, stage="story_map"), story.map_prompt(i, len(parts), part))
+            tin, tout = tin + a, tout + b
+            if not ok:
+                return [("fail", f"Сюжет з книги не складено: {out}")], (tin, tout)
+            notes.append(out.strip())
+        ok, out, (a, b) = self._ask(dict(s, stage="story_reduce"), story.reduce_prompt(notes))
+        tin, tout = tin + a, tout + b
+        if not ok:
+            return [("fail", f"Сюжет з книги не складено: {out}")], (tin, tout)
+        path = Path(s["root"]) / story.STORY_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(out.strip() + "\n", encoding="utf-8")
+        s["story_md"] = out
+        levels = len(re.findall(r"^\s*\d+\.", out.split("## Рівні гри", 1)[-1].split("\n## ", 1)[0], re.M))
+        size = f"{len(text):,}".replace(",", " ")
+        msg = (f"📖 Прочитав джерела ({size} символів, частин: {len(parts)}) і склав сюжет: {story.STORY_FILE}"
+               + (f" · рівнів: {levels}" if levels else ""))
+        return [("ok", msg)], (tin, tout)
+
     def _idea(self, s: dict) -> StepResult:
         if s["passport_approved"]:
             return StepResult("next", [("ok", "Паспорт гри затверджено — переходжу до дизайну")])

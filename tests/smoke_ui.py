@@ -3,10 +3,14 @@
 Також робить знімки вікон у папку screenshots/, щоб їх можна було переглянути без комп'ютера.
 """
 
+import faulthandler
 import os
+from pathlib import Path
 import sys
 import tempfile
 import zipfile
+
+faulthandler.dump_traceback_later(int(os.environ.get("HAVITON_TEST_WATCHDOG", "2100")), exit=True)   # зависання → стек у журнал
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -51,7 +55,9 @@ win.refresh_all()
 # --- джерела ---
 book = os.path.join(tmp, "ostriv.txt")
 with open(book, "w", encoding="utf-8") as f:
-    f.write("Глава 1. Старий пірат у трактирі «Адмірал Бенбоу».\nГлава 2. Карта острова.")
+    f.write("Глава 1. Старий пірат у трактирі «Адмірал Бенбоу».\nГлава 2. Карта острова.\n"
+            + "Джим Гокінс знаходить у скрині Біллі Бонса карту острова, де пірат Флінт сховав скарб. "
+              "Сквайр Трелоні купує шхуну «Іспаньйола», а кок Джон Сільвер набирає команду з піратів.\n" * 4)
 docx = os.path.join(tmp, "notes.docx")
 with zipfile.ZipFile(docx, "w") as z:
     z.writestr("word/document.xml", "<w:document><w:body><w:p><w:r><w:t>Ідеї рівнів</w:t></w:r></w:p></w:body></w:document>")
@@ -185,6 +191,21 @@ if lib.assets:
     shot(lib, "9_biblioteka_zavantazheno.png")
 lib.accept()
 
+# --- генерація з тексту (без ключів: перевіряємо вікно й зрозуміле повідомлення) ---
+for cid in ("meshy", "elevenlabs"):
+    win.orc.connector(cid).set_enabled(True)
+gen = LibraryDialog(win.orc, "polyhaven", parent=win)
+assert gen.generators, "Meshy/ElevenLabs не з'явилися в бібліотеці"
+gen.gen_prompt.setText("old wooden pirate chest")
+gen.generate()
+gen.wait(30000)
+QTest.qWait(300)
+print("генерація без ключа:", gen.status.text())
+assert "ключ" in gen.status.text().lower(), "мало бути повідомлення про ключ"
+shot(gen, "18_heneratsiia.png")
+gen.accept()
+print("Ollama:", win.orc.connector("ollama").check().message)
+
 print("версія:", win.orc.save_version("Перша версія з ресурсами"))
 hist = win.orc.connector("git").history(win.orc.project.root)
 assert hist, "Git не зберіг версію"
@@ -250,6 +271,9 @@ if godot_exe:
         return run
 
     run = run_agent("коло 1")
+    story_md = win.orc.project.root / "design" / "story.md"
+    print("сюжет:", [e.text for e in run.events if "сюжет" in e.text][-1:])
+    assert story_md.exists(), "сюжет з книги не складено"
     assert run.status == R_WAITING and run.current().id == "review", f"агент мав дійти до оцінки: {run.status}"
     assert any(e.kind == "back" for e in run.events), "малий цикл (повернення до будівництва) не спрацював"
     for _ in range(20):
@@ -258,6 +282,10 @@ if godot_exe:
     win.console.setCurrentWidget(win.agent_log)
     win.select_in_tree(("corridor",))
     shot(win, "11_spiral_ocinka.png")
+    win.refresh_all()
+    win.select_in_tree(("story",))
+    win._open_story()
+    shot(win, "16_siuzhet.png")
     win.tabs.setCurrentWidget(win.scene_tab)
     shot(win.scene_tab, "11_scena_prototyp.png")
 
@@ -325,6 +353,41 @@ if godot_exe:
     run.set_status(keep[2])
     ai.values["budget_usd"] = "20"
     win.refresh_all()
+
+    # --- компілятор: .exe й інсталятор гри ---
+    import subprocess  # noqa: E402
+    lines = []
+    win.builder.line.connect(lines.append)
+    win.game_tab.btn_build.click()
+    for _ in range(1800):
+        QTest.qWait(500)
+        if not win.builder.busy:
+            break
+    res = win.builder.last
+    print("збірка гри:", res.get("report"))
+    for ln in lines:
+        print("    ", ln)
+    assert res.get("ok"), f"гру не зібрано: {res.get('report')}"
+    win.console.setCurrentIndex(0)
+    win.tabs.setCurrentWidget(win.game_tab)
+    shot(win, "17_zbirka.png")
+    def run_built(cmd):
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+            out = p.stdout + p.stderr
+        except Exception as exc:  # noqa: BLE001
+            out = f"ERROR {exc}"
+        return [ln for ln in out.splitlines() if "HAVITON" in ln or "ERROR" in ln][-4:]
+
+    exe = res["exe"]
+    t1 = run_built([exe, "--headless", "--", "--haviton-autotest"])
+    print("зібрана гра (.exe):", t1)
+    pck = str(Path(exe).with_suffix(".pck"))
+    t2 = run_built([godot_exe, "--headless", "--main-pack", pck, "--", "--haviton-autotest"])
+    print("пакет гри (.pck):", t2)
+    assert any("HAVITON_AUTOTEST_OK" in ln for ln in t2), "пакет зібраної гри не пройшов автотест"
+    if os.environ.get("HAVITON_EXPECT_INSTALLER"):
+        assert res.get("installer"), "інсталятор гри не створено"
 
     win.godot.stop()
     QTest.qWait(500)

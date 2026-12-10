@@ -28,6 +28,7 @@ from ..core.workspace import GameProject
 from . import theme
 from ..bridge.link import GodotLink
 from .agent_runner import AgentRunner
+from .build_runner import BuildRunner
 from .catalog_dialog import CatalogDialog
 from .chat_panel import ChatPanel
 from .library_dialog import LibraryDialog
@@ -125,6 +126,7 @@ class MainWindow(QMainWindow):
         self.game_link = GodotLink(self.orc, self, mode="game")
         self.orc.godot_link = self.godot
         self.agent = AgentRunner(self.orc, self)
+        self.builder = BuildRunner(self.orc, self)
 
         self._build_toolbar()
         self._build_center()
@@ -226,6 +228,7 @@ class MainWindow(QMainWindow):
         self.game_view = self.game_tab.view
         self.tabs.addTab(self.overview, "◧  Огляд")
         self.tabs.addTab(self.scene_tab, "⬡  Сцена")
+        self.game_tab.btn_build.clicked.connect(self.build_game)
         self.tabs.addTab(self.game_tab, "▶  Гра")
         self.code_view = CodeView()
         self.code_view.saved.connect(lambda path: self._append_log(f"Збережено файл: {path}"))
@@ -279,6 +282,9 @@ class MainWindow(QMainWindow):
         self.godot.log_line.connect(lambda text, err: self.godot_log.appendPlainText(("⛔ " if err else "") + text))
         self.game_link.log_line.connect(lambda text, err: self.godot_log.appendPlainText(("⛔ " if err else "🎮 ") + text))
         self.game_link.issues_changed.connect(self.refresh_all)
+        self.builder.line.connect(self.godot_log.appendPlainText)
+        self.builder.line.connect(self.agent_log.appendPlainText)
+        self.builder.finished.connect(self._build_finished)
         self.godot.state_changed.connect(lambda _s: self.refresh_all())
         self.godot.issues_changed.connect(self.refresh_all)
         self.godot.message.connect(lambda m: self.refresh_all() if m.get("type") in ("spawned", "cleared") else None)
@@ -322,6 +328,7 @@ class MainWindow(QMainWindow):
         act(game, "Бібліотека ресурсів…", lambda: self.open_library("polyhaven"), "Ctrl+L")
         game.addSeparator()
         act(game, "Зберегти версію гри", self.save_version, "Ctrl+Shift+S")
+        act(game, "📦 Зібрати гру (.exe та інсталятор)", self.build_game, "Ctrl+B")
         act(game, "Старт агента", self._start, "F5")
         act(game, "Один крок агента", self.agent.step_once, "F6")
         act(game, "Пауза агента", self.agent.pause)
@@ -504,6 +511,8 @@ class MainWindow(QMainWindow):
             src = node(None, f"📚  Джерела задуму  ({len(orc.sources.sources)})", ("sources",), True)
             for s in orc.sources.sources:
                 node(src, f"{SOURCE_ICON[s.kind]}  {s.title}", ("source", s.id))
+            if (orc.project.root / "design" / "story.md").exists():
+                node(None, "📖  Сюжет з книги", ("story",), True)
             sc = node(None, f"🎬  Сцена  ({len(self.godot.scene.items)})", ("scene",), True)
             for it in self.godot.scene.items:
                 node(sc, f"🧊  {it['id']}", ("scene_item", it["id"]))
@@ -523,6 +532,10 @@ class MainWindow(QMainWindow):
                     break
         self.tree.blockSignals(False)
         self._tree_selected(self.tree.currentItem())
+
+    def _open_story(self):
+        self.tabs.setCurrentWidget(self.code_view)
+        self.code_view.open_file(self.orc.project.root / "design" / "story.md")
 
     def _iter_items(self):
         stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
@@ -563,6 +576,15 @@ class MainWindow(QMainWindow):
                 rows.append(("Адреса", s.location))
             self.inspector.show_item(f"{SOURCE_ICON[s.kind]} {s.title}", "Джерело задуму", rows,
                                      [("Відкрити джерела", self._open_sources, True)])
+        elif kind == "story":
+            text = (orc.project.root / "design" / "story.md").read_text(encoding="utf-8")
+            heads = [ln[3:].strip() for ln in text.splitlines() if ln.startswith("## ")]
+            levels = text.split("## Рівні гри", 1)[-1].split("\n## ", 1)[0]
+            n_lv = sum(1 for ln in levels.splitlines() if ln.strip()[:2].rstrip(".").isdigit())
+            self.inspector.show_item("📖 Сюжет з книги", "Агент прочитав джерела й склав сюжет гри. Його можна правити.",
+                                     [("Файл", "design/story.md"), ("Розділи", ", ".join(heads)),
+                                      ("Рівнів", str(n_lv)), ("Розмір", f"{len(text)} символів")],
+                                     [("Відкрити й редагувати", self._open_story, True)])
         elif kind == "sources" and orc.sources:
             self.inspector.show_item("📚 Джерела задуму", "Книги, документи, посилання й нотатки.",
                                      [("Усього", str(len(orc.sources.sources))),
@@ -642,8 +664,8 @@ class MainWindow(QMainWindow):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
             return
-        if not (self.orc.connector("polyhaven").enabled or self.orc.connector("freesound").enabled):
-            QMessageBox.information(self, APP_NAME, "Підключіть Poly Haven або Freesound у каталозі роз'ємів.")
+        if not any(self.orc.connector(c).enabled for c in ("polyhaven", "freesound", "meshy", "elevenlabs")):
+            QMessageBox.information(self, APP_NAME, "Підключіть Poly Haven, Freesound, Meshy або ElevenLabs у каталозі роз'ємів.")
             self.open_catalog()
             return
         LibraryDialog(self.orc, cid, log=self._append_log, parent=self).exec()
@@ -806,6 +828,23 @@ class MainWindow(QMainWindow):
         self.orc.corridor.set_status("пауза")
         self.agent_log.appendPlainText(f"👤 Ліміт збільшено до ${new:g}")
         self.agent.start()
+        self.refresh_all()
+
+    def build_game(self):
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
+            return
+        if self.builder.start():
+            self.console.setCurrentWidget(self.godot_log)
+            self.dock_console.show()
+            self.game_tab.btn_build.setEnabled(False)
+            self.statusBar().showMessage("📦 Збираю гру…")
+
+    def _build_finished(self, res: dict):
+        self.game_tab.btn_build.setEnabled(True)
+        self.statusBar().showMessage(res.get("report", ""), 10000)
+        if res.get("ok"):
+            self.orc.corridor.log("ok", f"📦 {res.get('report')}: {res.get('installer') or res.get('exe')}")
         self.refresh_all()
 
     def unstick(self, hint: str):

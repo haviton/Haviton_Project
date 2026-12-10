@@ -14,6 +14,9 @@ ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 
 
+OLLAMA_SETTINGS: dict = {}   # адреса й модель Ollama з роз'єму (заповнює оркестратор)
+
+
 @dataclass
 class AIReply:
     ok: bool
@@ -53,6 +56,15 @@ def ask(provider: str, model: str, api_key: str, system: str, messages: list[dic
         from .fake_model import answer
         last = messages[-1]["content"] if messages else ""
         return AIReply(True, answer(system, last))
+    if provider.startswith("Ollama"):
+        from ..connectors.generators import OllamaConnector
+        oc = OllamaConnector()
+        oc.values.update(OLLAMA_SETTINGS)
+        try:
+            text, tin, tout = oc.chat(system, messages)
+            return AIReply(True, text, tin, tout)
+        except Exception as exc:  # noqa: BLE001
+            return AIReply(False, f"Ollama недоступна: {exc}. Запустіть Ollama й завантажте модель.")
     if not api_key:
         return AIReply(False, "Вставте API-ключ у роз'єм «ШІ-модель (мозок)» — панель «Проєкт» → «Роз'єми».")
     try:

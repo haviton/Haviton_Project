@@ -1,0 +1,245 @@
+"""Компілятор гри: Godot-проєкт → Гра.exe (+ .pck) → інсталятор Inno Setup з номером версії.
+
+Кроки:
+  1. export_presets.cfg із пресетом «Windows Desktop» (ресурси гри включаються в пакет)
+  2. godot --headless --import           — імпорт ресурсів
+  3. godot --headless --export-pack      — пакет гри <Гра>.pck
+  4. <Гра>.exe — шаблон запуску Godot для Windows (export templates); якщо шаблонів немає — сам Godot
+  5. ISCC (Inno Setup) → <Гра>_Setup_<версія>.exe
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..core.connector import FREE, CheckResult, Connector, Kind, Setting, Status
+
+PRESET = "Windows Desktop"
+INCLUDE = "*.json, *.gltf, *.glb, *.bin, *.png, *.jpg, *.jpeg, *.webp, *.ogg, *.mp3, *.wav, *.txt"
+
+
+def _run(args, cwd=None, timeout=600):
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, creationflags=flags, stdin=subprocess.DEVNULL)
+        return p.returncode, (p.stdout + p.stderr)
+    except subprocess.TimeoutExpired:
+        return 124, f"час вичерпано ({timeout} с)"
+    except OSError as exc:
+        return 127, str(exc)
+
+
+def safe_name(title: str) -> str:
+    name = re.sub(r"[^\w\- ]+", "", title, flags=re.UNICODE).strip().replace(" ", "_")
+    return name or "Game"
+
+
+def export_presets(title: str) -> str:
+    return f"""[preset.0]
+
+name="{PRESET}"
+platform="Windows Desktop"
+runnable=true
+dedicated_server=false
+custom_features=""
+export_filter="all_resources"
+include_filter="{INCLUDE}"
+exclude_filter="haviton/scene.json"
+export_path=""
+encryption_include_filters=""
+encryption_exclude_filters=""
+encrypt_pck=false
+encrypt_directory=false
+
+[preset.0.options]
+
+custom_template/debug=""
+custom_template/release=""
+binary_format/embed_pck=false
+application/product_name="{title}"
+"""
+
+
+@dataclass
+class CompilerConnector(Connector):
+    id: str = "compiler"
+    name: str = "Компілятор гри"
+    kind: Kind = Kind.COMPILER
+    description: str = ("Експортує гру з Godot у .exe і збирає інсталятор для Windows з номером версії. "
+                        "Потрібні шаблони експорту Godot і Inno Setup (обидва безкоштовні).")
+    capabilities: list[str] = field(default_factory=lambda: ["експорт .exe", "інсталятор", "номер версії"])
+    icon: str = "🏗"
+    pricing: str = FREE
+    website: str = "https://jrsoftware.org/isinfo.php"
+    default_on: bool = True
+    settings: list[Setting] = field(default_factory=lambda: [
+        Setting("iscc_path", "Inno Setup (ISCC.exe)", is_path=True,
+                default=r"C:\Program Files\Inno Setup 7\ISCC.exe"),
+        Setting("templates_dir", "Папка шаблонів експорту Godot (порожньо — шукати автоматично)", is_folder=True),
+        Setting("publisher", "Автор гри (для інсталятора)", default="haviton"),
+    ])
+
+    def is_configured(self) -> bool:
+        return True
+
+    # ---------------------------------------------------------------- пошук інструментів
+    def find_iscc(self) -> str:
+        p = self.value("iscc_path")
+        if p and Path(p).is_file():
+            return p
+        for pattern in (r"C:\Program Files*\Inno Setup*\ISCC.exe",):
+            found = sorted(glob.glob(pattern), reverse=True)
+            if found:
+                return found[0]
+        return shutil.which("iscc") or ""
+
+    def find_template(self, godot_version: str) -> str:
+        """Шаблон запуску гри windows_release_x86_64.exe для цієї версії Godot."""
+        base = self.value("templates_dir")
+        dirs = [base] if base else []
+        ver = ".".join(godot_version.split(".")[:4]) if godot_version else ""   # 4.7.2.stable
+        for root in (os.environ.get("APPDATA", ""), str(Path.home() / "AppData" / "Roaming"),
+                     str(Path.home() / ".local" / "share")):
+            if root:
+                dirs += [str(Path(root) / "Godot" / "export_templates" / ver)]
+                dirs += sorted(glob.glob(str(Path(root) / "Godot" / "export_templates" / "*")), reverse=True)
+        for d in dirs:
+            for name in ("windows_release_x86_64.exe", "windows_debug_x86_64.exe"):
+                f = Path(d) / name
+                if f.is_file():
+                    return str(f)
+        return ""
+
+    def check(self) -> CheckResult:
+        if not self.enabled:
+            return CheckResult(Status.OFF, "Вимкнено в каталозі роз'ємів")
+        if not self.find_iscc():
+            return CheckResult(Status.NOT_CONFIGURED, "Inno Setup не знайдено — встановіть з jrsoftware.org")
+        return CheckResult(Status.READY, "Inno Setup знайдено")
+
+    # ---------------------------------------------------------------- збирання
+    def build(self, project_root: Path, godot_exe: str, title: str, log=print) -> dict:
+        """Повертає {"ok", "exe", "installer", "version", "report"}."""
+        root = Path(project_root)
+        godot_dir = root / "godot"
+        from ..bridge.godot_files import ensure_viewer
+        ensure_viewer(godot_dir, title)
+        if not (godot_dir / "haviton" / "level.json").exists():
+            return {"ok": False, "report": "Рівня ще немає — спершу агент має збудувати гру"}
+        if not godot_exe or not Path(godot_exe).is_file():
+            return {"ok": False, "report": "Не знайдено Godot — вкажіть шлях у роз'ємі «Рушій Godot»"}
+        gui_exe = godot_exe.replace("_console.exe", ".exe")
+        if not Path(gui_exe).is_file():
+            gui_exe = godot_exe
+
+        # номер версії гри: порядковий номер збірки + дата ДДММРРРР
+        meta_path = root / "haviton.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+        n = int(meta.get("builds", 0)) + 1
+        version = f"{n:02d}{dt.date.today():%d%m%Y}"
+        name = safe_name(title)
+        out_dir = root / "builds" / f"{name}_{version}"
+        game_dir = out_dir / name
+        if out_dir.exists():
+            shutil.rmtree(out_dir, ignore_errors=True)
+        game_dir.mkdir(parents=True, exist_ok=True)
+
+        (godot_dir / "export_presets.cfg").write_text(export_presets(title), encoding="utf-8")
+        log("1/5 Шаблон експорту записано")
+
+        code, out = _run([godot_exe, "--headless", "--path", str(godot_dir), "--import"], timeout=900)
+        log(f"2/5 Імпорт ресурсів: {'готово' if code == 0 else 'з попередженнями (код ' + str(code) + ')'}")
+
+        pck = game_dir / f"{name}.pck"
+        code, out = _run([godot_exe, "--headless", "--path", str(godot_dir), "--export-pack", PRESET, str(pck)],
+                         timeout=900)
+        if not pck.exists():
+            return {"ok": False, "report": "Godot не створив пакет гри: " + " ".join(out.strip().splitlines()[-4:])[:400]}
+        log(f"3/5 Пакет гри: {pck.name} ({pck.stat().st_size / 1e6:.1f} МБ)")
+
+        _, ver_out = _run([godot_exe, "--version"], timeout=60)
+        template = self.find_template(ver_out.strip().splitlines()[0] if ver_out.strip() else "")
+        exe = game_dir / f"{name}.exe"
+        if template:
+            shutil.copy2(template, exe)
+            log(f"4/5 Запуск гри: шаблон Godot ({Path(template).name})")
+        else:
+            shutil.copy2(gui_exe, exe)
+            log("4/5 Запуск гри: шаблонів експорту не знайдено — використано сам Godot (гра більша за розміром; "
+                "встановіть шаблони: Godot → Редактор → Керування шаблонами експорту)")
+        credits = root / "assets" / "credits.json"
+        if credits.exists():
+            shutil.copy2(credits, game_dir / "credits.json")
+
+        iscc = self.find_iscc()
+        installer = ""
+        if iscc:
+            iss = out_dir / "installer.iss"
+            iss.write_text(self._iss(title, name, version, game_dir, out_dir), encoding="utf-8-sig")
+            code, out = _run([iscc, str(iss)], cwd=str(out_dir), timeout=900)
+            found = sorted(out_dir.glob(f"{name}_Setup_{version}.exe"))
+            if found:
+                installer = str(found[0])
+                log(f"5/5 Інсталятор: {found[0].name} ({found[0].stat().st_size / 1e6:.1f} МБ)")
+            else:
+                log("5/5 Inno Setup не створив інсталятор: " + " ".join(out.strip().splitlines()[-3:])[:300])
+        else:
+            log("5/5 Inno Setup не знайдено — є лише папка з грою, без інсталятора")
+
+        meta["builds"] = n
+        meta.setdefault("build_history", []).append({"version": version, "date": dt.datetime.now().isoformat(timespec="seconds"),
+                                                     "exe": str(exe.relative_to(root)),
+                                                     "installer": str(Path(installer).relative_to(root)) if installer else ""})
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"ok": True, "exe": str(exe), "installer": installer, "version": version, "folder": str(out_dir),
+                "report": f"Гру зібрано: версія {version}" + (" · є інсталятор" if installer else "")}
+
+    def _iss(self, title: str, name: str, version: str, game_dir: Path, out_dir: Path) -> str:
+        app_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"haviton-game:{name}")).upper()
+        publisher = self.value("publisher") or "haviton"
+        return f"""; Інсталятор гри «{title}», створений станцією Haviton
+[Setup]
+AppId={{{{{app_id}}}
+AppName={title}
+AppVersion={version}
+AppVerName={title} {version}
+AppPublisher={publisher}
+DefaultDirName={{autopf}}\\{name}
+DefaultGroupName={title}
+OutputDir={out_dir}
+OutputBaseFilename={name}_Setup_{version}
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+UninstallDisplayIcon={{app}}\\{name}.exe
+PrivilegesRequiredOverridesAllowed=dialog
+
+[Languages]
+Name: "ukrainian"; MessagesFile: "compiler:Languages\\Ukrainian.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{{cm:CreateDesktopIcon}}"; GroupDescription: "{{cm:AdditionalIcons}}"
+
+[Files]
+Source: "{game_dir}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{{group}}\\{title}"; Filename: "{{app}}\\{name}.exe"
+Name: "{{autodesktop}}\\{title}"; Filename: "{{app}}\\{name}.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{{app}}\\{name}.exe"; Description: "{{cm:LaunchProgram,{title}}}"; Flags: nowait postinstall skipifsilent
+"""
