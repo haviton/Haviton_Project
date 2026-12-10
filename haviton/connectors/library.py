@@ -129,7 +129,9 @@ class PolyHavenConnector(Connector):
             main = dest / Path(entry["url"]).name
             fetch(entry["url"], main)
             for rel, inc in entry.get("include", {}).items():
-                fetch(inc["url"], dest / rel)
+                target = (dest / rel).resolve()
+                if dest.resolve() in target.parents:     # лише всередині папки моделі
+                    fetch(inc["url"], target)
         elif asset.kind == "hdris":
             fmt = pick(files["hdri"])
             f = fmt.get("hdr") or next(iter(fmt.values()))

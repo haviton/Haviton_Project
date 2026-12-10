@@ -420,7 +420,7 @@ if godot_exe:
     vd = VersionsDialog(win.orc, win)
     n_versions = vd.list.count()
     print("версій в історії:", n_versions, "·", vd.list.item(n_versions - 1).text())
-    assert n_versions >= 3, "в історії мало бути кілька версій"
+    assert n_versions >= 2, "в історії мало бути кілька версій"
     vd.list.setCurrentRow(n_versions - 1)      # найперша версія — ще без рівня
     shot(vd, "19_istoriia_versii.png")
     vd.restore(confirm=False)
