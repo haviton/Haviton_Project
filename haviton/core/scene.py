@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from . import safe_io
 
 
 class SceneState:
@@ -44,7 +45,7 @@ class SceneState:
                             "position": i["position"]})
             else:
                 out.append(i)
-        self.file.write_text(json.dumps({"items": out}, ensure_ascii=False, indent=2), encoding="utf-8")
+        safe_io.write_json(self.file, {"items": out})
 
     def add(self, path: Path) -> dict:
         path = Path(path)

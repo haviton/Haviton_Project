@@ -264,6 +264,12 @@ class ChatPanel(QWidget):
         text = self.input.toPlainText().strip()
         if not text or self._busy:
             return
+        ai_conn = self.orc.connector("ai_model")
+        if self.orc.project and not ai_conn.is_free() and self.orc.budget_left() <= 0:
+            self._add_bubble(ChatMessage(SYSTEM, f"Бюджет гри вичерпано: витрачено ${self.orc.spent_usd():.2f} з "
+                                                 f"${ai_conn.budget():g}. Підніміть ліміт у роз'ємі «ШІ-модель» "
+                                                 "або на картці «Огляд» — і повторіть запитання (текст лишився в полі)."))
+            return
         self.input.clear()
         self._add_bubble(ChatMessage(USER, text))
         ai = self.orc.connector("ai_model")

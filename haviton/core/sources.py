@@ -18,6 +18,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, urlparse, urlunparse
 from urllib.request import Request, urlopen
+from . import safe_io
 
 FILE = "file"
 URL = "url"
@@ -224,7 +225,7 @@ class SourceLibrary:
     def save(self) -> None:
         with self._lock:
             data = {"sources": [asdict(s) for s in self.sources]}
-            (self.root / self.FILE_NAME).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            safe_io.write_json(self.root / self.FILE_NAME, data, backup=True)
 
     # --- додавання ---
     def _new_id(self) -> str:

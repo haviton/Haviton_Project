@@ -15,6 +15,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
+from . import safe_io
 
 
 class StageState(str, Enum):
@@ -103,9 +104,8 @@ class Corridor:
         c = cls(root=Path(project_root) if project_root else None)
         if not c.file or not c.file.exists():
             return c
-        try:
-            data = json.loads(c.file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        data, note = safe_io.read_json(c.file, default=None)
+        if not isinstance(data, dict):
             return c
         for k in ("version", "lap", "stage", "attempts", "status", "feedback", "last_errors", "design_file",
                   "tokens_in", "tokens_out", "laps_total"):
@@ -124,7 +124,7 @@ class Corridor:
         data = {k: getattr(self, k) for k in ("version", "lap", "stage", "attempts", "status", "feedback",
                                                "last_errors", "design_file", "tokens_in", "tokens_out", "laps_total")}
         data["events"] = [asdict(e) for e in self.events[-500:]]
-        self.file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        safe_io.write_json(self.file, data, backup=True)
 
     # ---------------------------------------------------------------- стан
     def _update_states(self) -> None:

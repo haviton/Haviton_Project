@@ -13,20 +13,27 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import proc, story
+from . import proc, safe_io, script_guard, story
 from .ai_client import ask
-from .corridor import MAX_ATTEMPTS, STUCK, VERSIONS, WAITING, Corridor
+from .corridor import BUDGET, MAX_ATTEMPTS, STUCK, VERSIONS, WAITING, Corridor
 from .passport import AUTO, FILE, SOURCE, all_fields, quick_fields
 
 DESIGN_SECTIONS = ["Рівні", "Механіки", "Перемога", "Поразка", "Керування"]
 IDEA_EXTRA = ["title", "setting", "levels", "enemies", "items", "atmosphere", "music", "audience", "emotion"]
+class BudgetStop(Exception):
+    """Ліміт витрат вичерпано посеред етапу — наступний запит до моделі не робимо."""
+
+
+MAX_TOKENS = 6000          # перший запит
+MAX_TOKENS_CAP = 16000     # якщо відповідь обрізано — повторюємо з більшим лімітом, але не вище цього
+
 SHAPES = {"box", "sphere", "cylinder", "capsule", "plane"}
 ROLES = {"player", "enemy", "goal", "pickup", "hazard", "ground", "obstacle", "decor"}
 
 
 @dataclass
 class StepResult:
-    then: str                    # next | retry | back_build | wait | stuck
+    then: str                    # next | retry | back_build | wait | stuck | budget
     log: list[tuple[str, str]] = field(default_factory=list)      # (вид, текст)
     godot: list[dict] = field(default_factory=list)
     passport_updates: dict = field(default_factory=dict)
@@ -82,7 +89,11 @@ class Agent:
             design_text = (root / run.design_file).read_text(encoding="utf-8")
         assets = sorted(str(p.relative_to(root)).replace("\\", "/") for p in (root / "assets").rglob("*")
                         if p.suffix.lower() in (".gltf", ".glb")) if (root / "assets").exists() else []
+        pin, pout = ai.prices() if hasattr(ai, "prices") else (0.0, 0.0)
         return {
+            "budget_left": orc.budget_left(),
+            "price_in": pin,
+            "price_out": pout,
             "stage": run.current().id if run.current() else "",
             "version": run.version, "version_code": run.version_code, "version_title": run.version_title,
             "version_goal": VERSIONS[min(run.version, len(VERSIONS) - 1)][2],
@@ -108,6 +119,7 @@ class Agent:
     # ================================================================ робота (фоновий потік)
     def work(self, s: dict) -> StepResult:
         stage = s["stage"]
+        self._step_tokens = [0, 0]
         try:
             story_log, story_tokens = self._story(s) if stage in ("idea", "design") else ([], (0, 0))
             res = {"idea": self._idea, "design": self._design, "build": self._build,
@@ -115,6 +127,8 @@ class Agent:
             res.log = story_log + res.log
             res.tokens = (res.tokens[0] + story_tokens[0], res.tokens[1] + story_tokens[1])
             return res
+        except BudgetStop as exc:
+            return StepResult("budget", [("fail", str(exc))], tokens=tuple(self._step_tokens))
         except Exception as exc:  # noqa: BLE001 — будь-яка помилка етапу йде в малий цикл
             return StepResult("retry", [("fail", f"Помилка етапу: {exc}")], errors=[str(exc)])
 
@@ -129,9 +143,33 @@ class Agent:
         )
         if s.get("story_md"):
             system += "\n\n" + s["story_md"][:6000]
-        reply = ask(s["provider"], s["model"], s["api_key"], system, [{"role": "user", "content": prompt}],
-                    max_tokens=6000, timeout=240)
-        return reply.ok, reply.text, (reply.input_tokens, reply.output_tokens)
+        tin = tout = 0
+        limit = MAX_TOKENS
+        while True:
+            self._budget_guard(s)
+            reply = ask(s["provider"], s["model"], s["api_key"], system, [{"role": "user", "content": prompt}],
+                        max_tokens=limit, timeout=300)
+            tin, tout = tin + reply.input_tokens, tout + reply.output_tokens
+            steps = getattr(self, "_step_tokens", None)
+            if steps is not None:
+                steps[0] += reply.input_tokens
+                steps[1] += reply.output_tokens
+            if not (reply.ok and reply.truncated):
+                return reply.ok, reply.text, (tin, tout)
+            if limit >= MAX_TOKENS_CAP:
+                return False, (f"відповідь моделі обрізано навіть із лімітом {MAX_TOKENS_CAP} токенів — "
+                               "спростіть завдання (менше об'єктів чи коротші скрипти)"), (tin, tout)
+            limit = min(MAX_TOKENS_CAP, limit * 2)   # відповідь не влізла — просимо ще раз із більшим лімітом
+
+    def _budget_guard(self, s: dict) -> None:
+        """Перевірка ліміту перед КОЖНИМ запитом, а не лише між кроками агента."""
+        if "budget_left" not in s:
+            return
+        st = getattr(self, "_step_tokens", [0, 0])
+        spent_now = st[0] / 1e6 * s.get("price_in", 0.0) + st[1] / 1e6 * s.get("price_out", 0.0)
+        if s["budget_left"] - spent_now <= 0 and (s.get("price_in", 0.0) or s.get("price_out", 0.0)):
+            raise BudgetStop(f"Бюджет вичерпано посеред етапу (ще ${spent_now:.2f} за цей крок) — "
+                             "агента зупинено, наступний запит не надіслано")
 
     # ---------------------------------------------------------------- Задум
     def _story(self, s: dict) -> tuple[list[tuple[str, str]], tuple[int, int]]:
@@ -215,12 +253,20 @@ class Agent:
             '{"notes": "що зроблено", "objects": [{"id": "унікальна_назва", "role": "player|enemy|goal|pickup|hazard|'
             'ground|obstacle|decor", "shape": "box|sphere|cylinder|capsule|plane", "size": [x, y, z], "color": "#rrggbb", '
             '"position": [x, y, z], "patrol": [dx, dy, dz], "speed": 0.3} або замість shape/size/color — '
-            '"asset": "назва моделі"], "scripts": [{"path": "scripts/назва.gd", "code": "GDScript для Godot 4"}]}\n'
+            '"asset": "назва моделі", "script": "scripts/назва.gd" (необов’язково)], '
+            '"scripts": [{"path": "scripts/назва.gd", "code": "GDScript для Godot 4"}]}\n'
             "Ролі: рівно один player (герой; гра сама керує ним), щонайменше один goal (дійти — перемога), enemy ходить "
             "туди-сюди на вектор patrol (торкнувся героя — поразка), pickup — монети, hazard — небезпека, obstacle і "
             "ground — тверді, decor — без зіткнень. Шлях від героя до цілі має бути прохідним (стрибок ≈ 1 м).\n"
             "Підлога вже є (y = 0) — нічого не став врівень з нею, низ об'єктів трохи вище 0; одиниці — метри, "
             "гравець стартує біля z = 2, рівень іде в бік від'ємного z.\n"
+            "ПОВЕДІНКА: щоб об'єкт щось робив (обертався, рухався, відчинявся, переслідував героя), напиши скрипт і "
+            "вкажи його в полі script об'єкта. Шаблон скрипта:\n"
+            "extends Node\nvar target: Node3D  # об'єкт, до якого прикріплено\nvar game: Node  # гра\n"
+            "func _process(delta):\n    target.rotate_y(delta)\n"
+            "Що дає game: game.player (герой, Node3D або null), game.win(\"текст\"), game.lose(\"текст\"), "
+            "game.add_coin(). Скрипти лише в scripts/. Заборонено: OS.execute та інші системні виклики, FileAccess, "
+            "DirAccess, мережа, Expression, set_script, load не з res:// — такий скрипт відхилю.\n"
             f"Для версії v1 — лише прості фігури; для v2 і далі можна моделі з бібліотеки гри:\n{assets_txt}\n\n"
             f"Дизайн-документ:\n{s['design_text'][:8000]}"
         )
@@ -236,6 +282,24 @@ class Agent:
         godot_dir = root / "godot"
         from ..bridge.godot_files import ensure_viewer
         ensure_viewer(godot_dir, s["title"])
+        # Скрипти — першими: об'єкти посилаються на них полем script.
+        scripts, blocked = [], []
+        for sc in data.get("scripts", [])[:20]:
+            rel_raw = str(sc.get("path", ""))
+            target = script_guard.safe_path(godot_dir, rel_raw)
+            if target is None:
+                blocked.append(f"шлях скрипта «{rel_raw[:80]}» недозволений — лише scripts/назва.gd")
+                continue
+            bad = script_guard.problems(sc.get("code", ""))
+            if bad:
+                blocked.append(f"{rel_raw}: " + "; ".join(bad))
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(str(sc.get("code", "")), encoding="utf-8")
+            scripts.append(target.relative_to(godot_dir).as_posix())
+        if blocked:
+            return StepResult("retry", [("fail", "Скрипти відхилено:\n" + "\n".join(blocked[:6]))],
+                              errors=blocked[:8], tokens=tokens)
         cmds: list[dict] = [{"cmd": "clear"}]
         level = []
         roles_found: dict[str, int] = {}
@@ -249,6 +313,11 @@ class Agent:
                 extra["patrol"] = [float(v) for v in list(o["patrol"])[:3]]
             if o.get("speed"):
                 extra["speed"] = float(o["speed"])
+            if o.get("script"):
+                sp = script_guard.safe_path(godot_dir, str(o["script"]))
+                rel_sc = sp.relative_to(godot_dir).as_posix() if sp else ""
+                if rel_sc in scripts:
+                    extra["script"] = "res://" + rel_sc
             if o.get("asset"):
                 match = next((a for a in s["assets"] if Path(a).parent.name.lower() == str(o["asset"]).lower()
                               or Path(a).stem.lower() == str(o["asset"]).lower()), None)
@@ -272,20 +341,11 @@ class Agent:
             level.append({"id": oid, "shape": shape, "size": size, "color": color, "position": pos, **extra})
             roles_found[role] = roles_found.get(role, 0) + 1
         cmds.append({"cmd": "focus"})
-        scripts = []
-        for sc in data.get("scripts", [])[:20]:
-            rel = str(sc.get("path", "")).replace("\\", "/").lstrip("/")
-            if not rel.endswith(".gd") or ".." in rel:
-                continue
-            p = godot_dir / rel
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(str(sc.get("code", "")), encoding="utf-8")
-            scripts.append(rel)
         level_doc = json.dumps({"title": s["title"], "version": s["version_code"], "lap": s["lap"],
                                 "objects": level, "notes": data.get("notes", "")}, ensure_ascii=False, indent=2)
         (godot_dir / "haviton").mkdir(parents=True, exist_ok=True)
-        (godot_dir / "haviton" / f"level_{s['version_code']}.json").write_text(level_doc, encoding="utf-8")
-        (godot_dir / "haviton" / "level.json").write_text(level_doc, encoding="utf-8")
+        safe_io.write_text(godot_dir / "haviton" / f"level_{s['version_code']}.json", level_doc)
+        safe_io.write_text(godot_dir / "haviton" / "level.json", level_doc)
         roles_txt = ", ".join(f"{k} {v}" for k, v in sorted(roles_found.items()))
         msg = f"Збудовано: об'єктів {len(level)} ({roles_txt}), скриптів {len(scripts)}. {data.get('notes', '')}".strip()
         log = [("ok", msg)]
@@ -323,6 +383,12 @@ class Agent:
             if rc == 124 and "HAVITON_AUTOTEST_" not in out:
                 out += "\nHAVITON_AUTOTEST_FAIL · Godot не завершив автотест за 150 с"
             line = next((ln for ln in out.splitlines() if "HAVITON_AUTOTEST_" in ln), "")
+            lines = out.splitlines()
+            for i, ln in enumerate(lines):     # помилки скриптів ШІ під час гри
+                if "SCRIPT ERROR" in ln:
+                    where = lines[i + 1].strip() if i + 1 < len(lines) and "res://" in lines[i + 1] else ""
+                    errors.append(("помилка скрипта під час гри: " + ln.split("SCRIPT ERROR:", 1)[-1].strip()
+                                   + (f" ({where})" if where else ""))[:300])
             if "HAVITON_AUTOTEST_OK" in line:
                 log.append(("ok", "Автотест гри: " + line.split("HAVITON_AUTOTEST_OK", 1)[1].strip()))
             else:
@@ -377,4 +443,6 @@ class Agent:
             run.set_status(WAITING)
         elif r.then == "stuck":
             run.set_status(STUCK)
+        elif r.then == "budget":
+            run.set_status(BUDGET)
         run.save()

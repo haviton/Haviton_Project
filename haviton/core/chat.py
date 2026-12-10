@@ -6,6 +6,7 @@ import datetime as dt
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from . import safe_io
 
 USER = "user"
 ASSISTANT = "assistant"
@@ -46,7 +47,7 @@ class ChatHistory:
             return
         data = {"messages": [asdict(m) for m in self.messages],
                 "tokens_in": self.tokens_in, "tokens_out": self.tokens_out}
-        (self.root / self.FILE_NAME).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        safe_io.write_json(self.root / self.FILE_NAME, data)
 
     def add(self, role: str, text: str, tokens: int = 0) -> ChatMessage:
         m = ChatMessage(role, text, tokens=tokens)

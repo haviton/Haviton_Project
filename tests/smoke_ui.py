@@ -4,6 +4,7 @@
 """
 
 import faulthandler
+import json
 import os
 from pathlib import Path
 import sys
@@ -306,6 +307,11 @@ if godot_exe:
     story_md = win.orc.project.root / "design" / "story.md"
     print("сюжет:", [e.text for e in run.events if "сюжет" in e.text][-1:])
     assert story_md.exists(), "сюжет з книги не складено"
+    lvl = json.loads((win.orc.project.root / "godot" / "haviton" / "level.json").read_text(encoding="utf-8"))
+    with_script = [o["id"] for o in lvl["objects"] if o.get("script")]
+    print("об'єкти з поведінкою ШІ:", with_script)
+    assert with_script and (win.orc.project.root / "godot" / "scripts" / "coin_spin.gd").exists(), \
+        "скрипт поведінки не підключено до рівня"
     assert run.status == R_WAITING and run.current().id == "review", f"агент мав дійти до оцінки: {run.status}"
     assert any(e.kind == "back" for e in run.events), "малий цикл (повернення до будівництва) не спрацював"
     for _ in range(20):

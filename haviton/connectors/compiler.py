@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core.connector import FREE, CheckResult, Connector, Kind, Setting, Status
+from ..core import safe_io
 
 PRESET = "Windows Desktop"
 
@@ -226,7 +227,7 @@ class CompilerConnector(Connector):
         meta.setdefault("build_history", []).append({"version": version, "date": dt.datetime.now().isoformat(timespec="seconds"),
                                                      "exe": str(exe.relative_to(root)),
                                                      "installer": str(Path(installer).relative_to(root)) if installer else ""})
-        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        safe_io.write_json(meta_path, meta, backup=True)
         return {"ok": True, "exe": str(exe), "installer": installer, "version": version, "folder": str(out_dir),
                 "report": f"Гру зібрано: версія {version}" + (" · є інсталятор" if installer else "")}
 

@@ -15,28 +15,24 @@ def _tag(text: str, name: str, default: str = "") -> str:
     return m.group(1) if m else default
 
 
-PLAYER_OK = """extends CharacterBody3D
-## Герой прототипу: ходить і стрибає.
+SPIN_OK = """extends Node
+## Монета обертається й легенько підстрибує.
 
-@export var speed: float = 5.0
-@export var jump_velocity: float = 4.5
-var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
+var target: Node3D
+var game: Node
+var t := 0.0
 
 
-func _physics_process(delta: float) -> void:
-	if not is_on_floor():
-		velocity.y -= gravity * delta
-	if Input.is_action_just_pressed("ui_accept") and is_on_floor():
-		velocity.y = jump_velocity
-	var input_dir := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
-	var direction := (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
-	velocity.x = direction.x * speed
-	velocity.z = direction.z * speed
-	move_and_slide()
+func _process(delta: float) -> void:
+	if target == null:
+		return
+	t += delta
+	target.rotate_y(delta * 2.5)
+	target.position.y += sin(t * 3.0) * delta * 0.15
 """
 
-PLAYER_BROKEN = PLAYER_OK.replace("func _physics_process(delta: float) -> void:",
-                                  "func _physics_process(delta: float) -> void")   # бракує двокрапки
+SPIN_BROKEN = SPIN_OK.replace("func _process(delta: float) -> void:",
+                              "func _process(delta: float) -> void")   # бракує двокрапки
 
 
 def answer(system: str, prompt: str) -> str:
@@ -138,14 +134,14 @@ def answer(system: str, prompt: str) -> str:
                             "color": "#a0703c", "position": p})
         for i, z in enumerate((-1.5, -6.5, -10.5)):
             objects.append({"id": f"coin_{i + 1}", "role": "pickup", "shape": "cylinder", "size": [0.5, 0.08, 0.5],
-                            "color": "#ffd23f", "position": [0, 0.6, z]})
+                            "color": "#ffd23f", "position": [0, 0.6, z], "script": "scripts/coin_spin.gd"})
         if version != "v1":
             objects.append({"id": "barrel", "role": "obstacle", "asset": "Barrel_01", "position": [-1.4, 0, 1]})
         broken = lap == 1 and attempt == 1 and version == "v1"
         return json.dumps({
             "notes": "Прототип рівня: стежка, герой, патрульні, ящики-укриття, маяк і скриня.",
             "objects": objects,
-            "scripts": [{"path": "scripts/player.gd", "code": PLAYER_BROKEN if broken else PLAYER_OK}],
+            "scripts": [{"path": "scripts/coin_spin.gd", "code": SPIN_BROKEN if broken else SPIN_OK}],
         }, ensure_ascii=False)
 
     return "Тестовий режим: я готовий допомогти. (Це відповідь без справжньої ШІ-моделі.)"

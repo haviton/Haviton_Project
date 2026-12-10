@@ -1,0 +1,106 @@
+"""Швидкі перевірки ядра Haviton без вікон і без Godot (запускаються першими в збірці)."""
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+TMP = Path(tempfile.mkdtemp())
+os.environ["APPDATA"] = str(TMP / "appdata")
+
+from haviton.connectors.ai_model import AIModelConnector  # noqa: E402
+from haviton.core import ai_client, config, safe_io, script_guard  # noqa: E402
+from haviton.core.agent import Agent, BudgetStop  # noqa: E402
+from haviton.core.fake_model import SPIN_OK  # noqa: E402
+
+checks = 0
+
+
+def ok(cond, what):
+    global checks
+    assert cond, what
+    checks += 1
+
+
+# --- 1. охорона скриптів ШІ ---
+g = TMP / "godot"
+ok(script_guard.safe_path(g, "scripts/door.gd") == (g / "scripts/door.gd").resolve(), "звичайний шлях")
+ok(script_guard.safe_path(g, "res://scripts/sub/a.gd") is not None, "шлях res://")
+for bad in ("C:/Windows/x.gd", "/etc/x.gd", "scripts/../../x.gd", "scripts/a.txt", "haviton/game.gd", "..\\x.gd"):
+    ok(script_guard.safe_path(g, bad) is None, f"недозволений шлях пропущено: {bad}")
+ok(script_guard.problems(SPIN_OK) == [], "чесний скрипт відхилено")
+for bad_code in ('extends Node\nfunc _ready():\n\tOS.execute("cmd", [])',
+                 'extends Node\nfunc _ready():\n\tvar f = FileAccess.open("C:/a", FileAccess.WRITE)',
+                 'extends Node\nfunc _ready():\n\tvar h = HTTPRequest.new()',
+                 'extends Node\nfunc _ready():\n\tvar e = Expression.new()',
+                 'extends Node\nfunc _ready():\n\tload("user://x.gd")',
+                 'extends CharacterBody3D\nfunc _ready():\n\tpass'):
+    ok(script_guard.problems(bad_code), f"небезпечний скрипт пропущено: {bad_code.splitlines()[-1]}")
+ok(script_guard.problems('extends Node\n# OS.execute у коментарі — не страшно\nfunc _ready():\n\tpass') == [],
+   "коментар з OS.execute не має блокувати")
+
+# --- 2. надійні запити ---
+seq = []
+
+
+def fake_post(url, headers, body, timeout):
+    x = seq.pop(0)
+    if isinstance(x, Exception):
+        raise x
+    return x
+
+
+ai_client._post = fake_post
+ai_client.RETRY_DELAYS = (0, 0, 0, 0)
+reply_ok = {"content": [{"type": "text", "text": "гаразд"}], "usage": {"input_tokens": 3, "output_tokens": 4},
+            "stop_reason": "end_turn"}
+seq[:] = [HTTPError("u", 529, "overloaded", {}, None), URLError("reset"), reply_ok]
+r = ai_client.ask("Anthropic (Claude)", "m", "k", "s", [{"role": "user", "content": "x"}])
+ok(r.ok and r.text == "гаразд" and not seq, "повтор після 529 і збою мережі")
+seq[:] = [HTTPError("u", 401, "no", {}, None), reply_ok]
+r = ai_client.ask("Anthropic (Claude)", "m", "k", "s", [{"role": "user", "content": "x"}])
+ok(not r.ok and "401" in r.text and len(seq) == 1, "401 не повторюється")
+seq[:] = [HTTPError("u", 529, "x", {}, None)] * 5
+r = ai_client.ask("Anthropic (Claude)", "m", "k", "s", [{"role": "user", "content": "x"}])
+ok(not r.ok and "перевантажений" in r.text, "після 5 спроб — зрозуміла відмова")
+
+agent = Agent.__new__(Agent)
+agent._step_tokens = [0, 0]
+snap = dict(stage="build", attempt=1, lap=1, version_code="v1", title="t", version_title="p", version_goal="g",
+            passport_md="", sources_md="", provider="Anthropic (Claude)", model="m", api_key="k",
+            budget_left=5.0, price_in=5.0, price_out=25.0)
+cut = {"content": [{"type": "text", "text": '{"a":'}], "usage": {"input_tokens": 10, "output_tokens": 6000},
+       "stop_reason": "max_tokens"}
+seq[:] = [cut, {**reply_ok, "content": [{"type": "text", "text": '{"a": 1}'}]}]
+good, text, tokens = agent._ask(snap, "збудуй")
+ok(good and text == '{"a": 1}' and tokens == (13, 6004), "обрізана відповідь — повтор із більшим лімітом")
+
+# --- 4. бюджет ---
+agent._step_tokens = [0, 300_000]          # 300 тис. вихідних × $25 = $7.5 > $5
+try:
+    agent._ask(snap, "ще")
+    ok(False, "бюджет мав зупинити запит")
+except BudgetStop:
+    ok(True, "")
+a = AIModelConnector()
+a.values.update(provider="Anthropic (Claude)", price_in="2,5", price_out=" $25 ", budget_usd="20,5")
+ok(a.prices() == (2.5, 25.0) and a.budget() == 20.5, "ціни й ліміт з комою")
+a.values["price_in"] = "казна-що"
+ok(a.prices()[0] == 5.0, "незрозуміла ціна — типова, а не нуль")
+
+# --- 3. захист даних ---
+config.save({"ключ": 1})
+config.save({"ключ": 2})
+config.config_file().write_text("{зіпсовано", encoding="utf-8")
+data = config.load()
+ok(data == {"ключ": 1} and config.RECOVERY_NOTES, "пошкоджені налаштування відновлено з копії")
+ok(any(p.name.startswith("settings.broken-") for p in config.config_dir().iterdir()), "зіпсований файл відкладено")
+f = TMP / "x.json"
+safe_io.write_json(f, {"a": 1})
+ok(safe_io.read_json(f) == ({"a": 1}, None), "запис і читання")
+ok(not [p for p in TMP.iterdir() if p.suffix == ".tmp"], "тимчасових файлів не лишилося")
+
+print(f"ЯДРО OK: перевірок {checks}")

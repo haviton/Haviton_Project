@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from . import safe_io
 
 
 def config_dir() -> Path:
@@ -18,12 +19,17 @@ def config_file() -> Path:
     return config_dir() / "settings.json"
 
 
+RECOVERY_NOTES: list[str] = []      # що довелося відновити при читанні (показує головне вікно)
+
+
 def load() -> dict:
-    try:
-        return json.loads(config_file().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    data, note = safe_io.read_json(config_file(), default={})
+    if note and note not in RECOVERY_NOTES:
+        RECOVERY_NOTES.append("Налаштування: " + note)
+        if isinstance(data, dict) and data:
+            safe_io.write_json(config_file(), data)   # відновлену копію знову робимо основною
+    return data if isinstance(data, dict) else {}
 
 
 def save(data: dict) -> None:
-    config_file().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    safe_io.write_json(config_file(), data, backup=True)

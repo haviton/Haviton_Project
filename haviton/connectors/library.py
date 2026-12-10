@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 
 from .. import APP_NAME, VERSION
 from ..core.connector import FREE, FREEMIUM, CheckResult, Connector, Kind, Setting, Status
+from ..core import safe_io
 
 USER_AGENT = f"{APP_NAME}-Station/{VERSION} (+https://github.com/haviton)"
 
@@ -49,7 +50,7 @@ def add_credit(project_root: Path, entry: dict) -> None:
     except (OSError, ValueError):
         data = []
     data = [d for d in data if d.get("file") != entry.get("file")] + [entry]
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    safe_io.write_json(path, data)
 
 
 def _safe(name: str) -> str:

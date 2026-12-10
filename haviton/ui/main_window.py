@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDockWidget, QFormLayout, QInputDialog, QLabel, QMainWindow,
@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from .. import APP_NAME, VERSION
 from ..core.connector import Status
 from ..core.issues import ERROR, WARNING
-from ..core.corridor import DONE, RUNNING, STUCK, WAITING, StageState
+from ..core.corridor import DONE, PAUSED, RUNNING, STUCK, WAITING, StageState
 from ..core.orchestrator import Orchestrator
 from ..core.sources import KIND_LABEL
 from ..core.workspace import GameProject
@@ -134,6 +134,7 @@ class MainWindow(QMainWindow):
         self._build_statusbar()
         self._build_menu()
         self._restore_layout()
+        QTimer.singleShot(400, self._show_recovery_notes)
 
         self._append_log("Станцію запущено. Створіть гру кнопкою «＋ Нова гра» або виберіть наявну.")
         self.refresh_all()
@@ -353,6 +354,7 @@ class MainWindow(QMainWindow):
         act(view, "Скинути розкладку панелей", self._reset_layout)
 
         help_menu = bar.addMenu("Довідка")
+        act(help_menu, "Папка налаштувань і журналу збоїв", self._open_crash_folder)
         act(help_menu, "Про Haviton", lambda: QMessageBox.about(
             self, APP_NAME,
             f"<b>Haviton {VERSION}</b><br>Відкрита станція для створення 3D-ігор за допомогою ШІ.<br>Автор: haviton"))
@@ -373,6 +375,30 @@ class MainWindow(QMainWindow):
         self.restoreState(self._default_state)
 
     def closeEvent(self, event):
+        busy = []
+        if self.agent.busy:
+            busy.append("агент працює над кроком (запит до ШІ вже оплачується)")
+        if self.builder.busy:
+            busy.append("збирається гра")
+        if busy and not getattr(self, "_force_close", False):
+            box = QMessageBox(QMessageBox.Warning, APP_NAME,
+                              "Зараз " + " і ".join(busy) + ".\n\nЯкщо закрити, поточний крок буде перервано, "
+                              "а агент стане на паузу — продовжити можна після запуску.", parent=self)
+            stay = box.addButton("Не закривати", QMessageBox.RejectRole)
+            box.addButton("Закрити", QMessageBox.AcceptRole)
+            box.setDefaultButton(stay)
+            box.exec()
+            if box.clickedButton() is stay:
+                event.ignore()
+                return
+        try:                      # зберігаємо стан проєкту: агент — на паузі, щоб після запуску продовжити
+            run = self.orc.corridor
+            if run is not None and self.agent.busy:
+                run.log("info", "Haviton закрито посеред кроку — агент на паузі")
+                run.set_status(PAUSED)
+                run.save()
+        except Exception:  # noqa: BLE001
+            pass
         self.godot.stop()
         self.game_link.stop()
         s = QSettings("haviton", "Haviton")
@@ -701,6 +727,16 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.code_view)
         self.code_view.open_file(self.orc.project.root / file, line, same)
 
+    def _show_recovery_notes(self):
+        from ..core import config
+        if not config.RECOVERY_NOTES:
+            return
+        for note in config.RECOVERY_NOTES:
+            self._append_log("⚠ " + note)
+        if not getattr(self, "_quiet", False):
+            QMessageBox.warning(self, APP_NAME, "\n\n".join(config.RECOVERY_NOTES) +
+                                "\n\nПеревірте ключі й налаштування в каталозі роз'ємів.")
+
     # ================================================================ дії
     def _append_log(self, text: str) -> None:
         self.log_view.appendPlainText(text)
@@ -860,7 +896,13 @@ class MainWindow(QMainWindow):
         self.refresh_all()
 
     def _open_storage_folder(self):
-        folder = self.orc.connector("storage").value("folder")
+        self._open_folder(self.orc.connector("storage").value("folder"))
+
+    def _open_crash_folder(self):
+        from ..core import config
+        self._open_folder(str(config.config_dir()))
+
+    def _open_folder(self, folder: str):
         os.makedirs(folder, exist_ok=True)
         if sys.platform.startswith("win"):
             os.startfile(folder)  # noqa: S606

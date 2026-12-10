@@ -26,7 +26,12 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: Перевірити код
-        run: python -m compileall -q haviton run_haviton.py
+        run: python -m compileall -q haviton
+
+      - name: Перевірити ядро (скрипти ШІ, запити, бюджет, захист даних)
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python tests/test_core.py run_haviton.py
 
       - name: Встановити Inno Setup
         run: choco install innosetup --no-progress -y

@@ -2,22 +2,86 @@
 
 from __future__ import annotations
 
+import datetime
+import faulthandler
+import os
 import sys
+import threading
+import traceback
 
-from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QLockFile, QSettings, QThreadPool
+from PySide6.QtWidgets import QApplication, QMessageBox
 
-from . import APP_NAME
+from . import APP_NAME, VERSION
+from .core import config
 from .ui import theme
 from .ui.main_window import MainWindow
 
 STYLE = theme.STYLE
+_fault_file = None
+
+
+def crash_log_path():
+    return config.config_dir() / "crash.log"
+
+
+def _write_crash(kind: str, text: str) -> None:
+    try:
+        with open(crash_log_path(), "a", encoding="utf-8") as f:
+            f.write(f"\n===== {datetime.datetime.now():%Y-%m-%d %H:%M:%S} · Haviton {VERSION} · {kind} =====\n{text}\n")
+    except OSError:
+        pass
+
+
+def _excepthook(exc_type, exc, tb):
+    """Непередбачена помилка: пишемо в crash.log і пояснюємо людині, замість тихого зникнення вікна."""
+    text = "".join(traceback.format_exception(exc_type, exc, tb))
+    _write_crash("помилка", text)
+    sys.__stderr__ and sys.__stderr__.write(text)
+    app = QApplication.instance()
+    if app is not None and threading.current_thread() is threading.main_thread():
+        QMessageBox.critical(None, APP_NAME,
+                             f"Сталася помилка: {exc_type.__name__}: {exc}\n\n"
+                             f"Подробиці записано у файл:\n{crash_log_path()}\n\n"
+                             "Haviton продовжить роботу; якщо щось поводиться дивно — перезапустіть його.")
+
+
+def _thread_hook(args):
+    _write_crash("помилка у фоновому потоці",
+                 "".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback)))
+
+
+def install_crash_handlers() -> None:
+    global _fault_file
+    sys.excepthook = _excepthook
+    threading.excepthook = _thread_hook
+    try:   # аварійне падіння (не Python-помилка) теж лишить слід
+        _fault_file = open(config.config_dir() / "crash_native.log", "a", encoding="utf-8")
+        faulthandler.enable(file=_fault_file)
+    except (OSError, RuntimeError, ValueError):
+        pass
 
 
 def main() -> int:
+    install_crash_handlers()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     theme.apply(app, QSettings("haviton", "Haviton").value("theme", "light"))
+
+    # Одна копія Haviton: дві копії писали б той самий проєкт і Git одночасно.
+    lock = QLockFile(str(config.config_dir() / "haviton.lock"))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(200):
+        QMessageBox.information(None, APP_NAME, "Haviton уже відкрито. Перейдіть до відкритого вікна "
+                                                "(панель завдань Windows).")
+        return 0
+
     win = MainWindow()
     win.show()
-    return app.exec()
+    code = app.exec()
+    lock.unlock()
+    if QThreadPool.globalInstance().activeThreadCount():
+        # фоновий запит до ШІ ще йде — не чекаємо його (стан уже збережено при закритті)
+        sys.stdout.flush()
+        os._exit(code)
+    return code

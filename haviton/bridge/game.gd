@@ -227,6 +227,7 @@ func _build_level() -> bool:
 		var role := str(o.get("role", "obstacle"))
 		var visual := _mesh_for(o)
 		var pos := _pos(o)
+		var node: Node3D = null
 		match role:
 			"player":
 				player = CharacterBody3D.new()
@@ -242,6 +243,7 @@ func _build_level() -> bool:
 				add_child(player)
 				player.position = pos
 				spawn_point = pos
+				node = player
 			"enemy":
 				var area := Area3D.new()
 				area.add_child(visual)
@@ -252,6 +254,7 @@ func _build_level() -> bool:
 				var b := pos + Vector3(float(pv[0]), float(pv[1]), float(pv[2]))
 				enemies.append({"node": area, "a": pos, "b": b, "t": randf(), "speed": float(o.get("speed", 0.35))})
 				area.body_entered.connect(_on_touch.bind("lose", "Вас помітив патрульний!"))
+				node = area
 			"goal":
 				var g := Area3D.new()
 				g.add_child(visual)
@@ -262,6 +265,7 @@ func _build_level() -> bool:
 				goal_count += 1
 				goals.append(g)
 				g.body_entered.connect(_on_touch.bind("win", "Перемога!"))
+				node = g
 			"pickup":
 				var c := Area3D.new()
 				c.add_child(visual)
@@ -270,6 +274,7 @@ func _build_level() -> bool:
 				c.position = pos
 				coins_total += 1
 				c.body_entered.connect(_on_coin.bind(c))
+				node = c
 			"hazard":
 				var h := Area3D.new()
 				h.add_child(visual)
@@ -277,15 +282,20 @@ func _build_level() -> bool:
 				add_child(h)
 				h.position = pos
 				h.body_entered.connect(_on_touch.bind("lose", "Небезпека!"))
+				node = h
 			"decor":
 				add_child(visual)
 				visual.position = pos
+				node = visual
 			_:
 				var body := StaticBody3D.new()
 				body.add_child(visual)
 				body.add_child(_collision_for(o))
 				add_child(body)
 				body.position = pos
+				node = body
+		if node and o.has("script"):
+			_attach_script(node, str(o["script"]))
 	if player == null:
 		_report("у рівні немає героя (role: player)")
 	if goal_count == 0:
@@ -335,6 +345,46 @@ func _update_hud() -> void:
 
 
 # ------------------------------------------------------------------ гра
+# Поведінка, яку написав ШІ: скрипт «extends Node» з полями target (об'єкт) і game (ця гра).
+func _attach_script(node: Node3D, path: String) -> void:
+	if not path.begins_with("res://scripts/") or not ResourceLoader.exists(path):
+		_report("скрипт не знайдено: " + path)
+		return
+	var scr = load(path)
+	if scr == null or not (scr is Script) or not scr.can_instantiate():
+		_report("скрипт не завантажився: " + path)
+		return
+	var behaviour := Node.new()
+	behaviour.name = "Behaviour"
+	behaviour.set_script(scr)
+	if behaviour.get_script() == null:
+		_report("скрипт не підходить (потрібно extends Node): " + path)
+		behaviour.free()
+		return
+	behaviour.set("target", node)
+	behaviour.set("game", self)
+	node.add_child(behaviour)
+
+
+# Що можуть викликати скрипти ШІ
+func win(text: String = "Перемога!") -> void:
+	if player:
+		_on_touch(player, "win", text)
+
+
+func lose(text: String = "Поразка") -> void:
+	if player:
+		_on_touch(player, "lose", text)
+
+
+func add_coin() -> void:
+	if state != "play":
+		return
+	coins += 1
+	_update_hud()
+	_send({"type": "game", "event": "coin", "coins": coins, "total": coins_total})
+
+
 func _on_touch(body: Node, result: String, text: String) -> void:
 	if body != player or state != "play":
 		return

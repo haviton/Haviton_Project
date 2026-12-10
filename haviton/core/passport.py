@@ -10,6 +10,7 @@ import datetime as dt
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from . import safe_io
 
 TEXT = "text"
 LONG = "long"
@@ -228,9 +229,8 @@ class Passport:
     @classmethod
     def load(cls, project_root: Path) -> "Passport":
         path = Path(project_root) / cls.FILE_NAME
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        data, _note = safe_io.read_json(path, default=None)
+        if not isinstance(data, dict):
             return cls()
         p = cls()
         p.values = {k: str(v) for k, v in data.get("values", {}).items()}
@@ -251,9 +251,8 @@ class Passport:
             "approved": self.approved,
             "approved_at": self.approved_at,
         }
-        (root / self.FILE_NAME).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        (root / "design").mkdir(parents=True, exist_ok=True)
-        (root / "design" / "passport.md").write_text(self.to_markdown() + ("\n" + extra_md if extra_md else ""), encoding="utf-8")
+        safe_io.write_json(root / self.FILE_NAME, data, backup=True)
+        safe_io.write_text(root / "design" / "passport.md", self.to_markdown() + ("\n" + extra_md if extra_md else ""))
 
     def to_markdown(self) -> str:
         """Текст паспорта, який отримає агент."""

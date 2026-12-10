@@ -28,20 +28,34 @@ class AIModelConnector(Connector):
         Setting("price_out", "Ціна вихідних токенів, $ за 1 млн", default="25"),
     ])
 
-    def cost(self, tokens_in: int, tokens_out: int) -> float:
-        """Орієнтовна вартість у $ за цінами з налаштувань (тестовий режим — безкоштовно)."""
-        if self.value("provider").startswith(("Тест", "Ollama")):
-            return 0.0
+    def number(self, key: str) -> float | None:
+        """Число з поля налаштувань: приймає «2,5», «2.5», «$ 20», «1 000»; None — якщо це не число."""
+        raw = str(self.value(key) or "").replace("$", "").replace("\u00a0", "").replace(" ", "").replace(",", ".")
         try:
-            return tokens_in / 1e6 * float(self.value("price_in")) + tokens_out / 1e6 * float(self.value("price_out"))
+            v = float(raw)
         except ValueError:
-            return 0.0
+            return None
+        return v if v >= 0 else None
+
+    def is_free(self) -> bool:
+        return self.value("provider").startswith(("Тест", "Ollama"))
+
+    def prices(self) -> tuple[float, float]:
+        """Ціни $ за 1 млн токенів (вхід, вихід). Незрозуміле значення — типова ціна, а не нуль:
+        інакше бюджет мовчки перестав би діяти."""
+        if self.is_free():
+            return 0.0, 0.0
+        pin, pout = self.number("price_in"), self.number("price_out")
+        return (5.0 if pin is None else pin), (25.0 if pout is None else pout)
+
+    def cost(self, tokens_in: int, tokens_out: int) -> float:
+        """Орієнтовна вартість у $ за цінами з налаштувань (тестовий режим і Ollama — безкоштовно)."""
+        pin, pout = self.prices()
+        return tokens_in / 1e6 * pin + tokens_out / 1e6 * pout
 
     def budget(self) -> float:
-        try:
-            return float(self.value("budget_usd"))
-        except ValueError:
-            return 0.0
+        v = self.number("budget_usd")
+        return 20.0 if v is None else v
 
     def check(self) -> CheckResult:
         if self.value("provider").startswith("Тест"):
