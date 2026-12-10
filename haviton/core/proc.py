@@ -23,13 +23,13 @@ def kill_tree(pid: int) -> None:
         pass
 
 
-def run(args: list[str], cwd: str | None = None, timeout: float = 600) -> tuple[int, str]:
+def run(args: list[str], cwd: str | None = None, timeout: float = 600, env: dict | None = None) -> tuple[int, str]:
     """Повертає (код, вивід). Код 124 — час вичерпано, 127 — програму не запущено."""
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     with tempfile.TemporaryFile(mode="w+b") as out:
         try:
             p = subprocess.Popen(args, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                 creationflags=flags)
+                                 creationflags=flags, env=env)
         except OSError as exc:
             return 127, str(exc)
         try:

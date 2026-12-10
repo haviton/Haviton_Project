@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,19 +24,17 @@ QUIET = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=", "-c", "gc.auto=0
 
 def _run(args: list[str], cwd: Path, timeout: int = 60) -> tuple[int, str]:
     """Git без жодних запитань: без вводу, редактора, підпису й фонового прибирання."""
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "GCM_INTERACTIVE": "never",
            "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
     if args and args[0] and len(args) > 1:
         args = [args[0], *QUIET, *args[1:]]
-    try:
-        p = subprocess.run(args, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=timeout, creationflags=flags, stdin=subprocess.DEVNULL, env=env)
-    except subprocess.TimeoutExpired:
+    from ..core import proc
+    code, out = proc.run(args, cwd=str(cwd), timeout=timeout, env=env)
+    if code == 124:
         return 124, f"Git не відповів за {timeout} с"
-    except OSError as exc:
-        return 127, f"Не вдалося запустити Git: {exc}"
-    return p.returncode, (p.stdout + p.stderr).strip()
+    if code == 127:
+        return 127, f"Не вдалося запустити Git: {out}"
+    return code, out.strip()
 
 
 @dataclass
