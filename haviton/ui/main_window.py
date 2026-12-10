@@ -39,7 +39,9 @@ from .passport_dialog import PassportDialog
 from .game_tab import GameTab
 from .scene_tab import SceneTab
 from .sources_dialog import SourcesDialog
+from .bg import run_bg
 from .theme_switch import ThemeSwitch
+from .versions_dialog import VersionsDialog
 from .workspace_views import OverviewView
 
 DOT = {Status.READY: theme.OK, Status.NOT_CONFIGURED: theme.MUTED, Status.ERROR: theme.ERR, Status.OFF: theme.MUTED}
@@ -330,6 +332,7 @@ class MainWindow(QMainWindow):
         act(game, "Бібліотека ресурсів…", lambda: self.open_library("polyhaven"), "Ctrl+L")
         game.addSeparator()
         act(game, "Зберегти версію гри", self.save_version, "Ctrl+Shift+S")
+        act(game, "Історія версій… (повернутися до будь-якої)", self.open_versions, "Ctrl+H")
         act(game, "📦 Зібрати гру (.exe та інсталятор)", self.build_game, "Ctrl+B")
         act(game, "Старт агента", self._start, "F5")
         act(game, "Один крок агента", self.agent.step_once, "F6")
@@ -566,6 +569,16 @@ class MainWindow(QMainWindow):
         if self.godot.connected:
             self.godot.send({"cmd": "idle", "on": playing})
 
+    def _redo_story(self):
+        path = self.orc.project.root / "design" / "story.md"
+        if QMessageBox.question(self, APP_NAME, "Скласти сюжет заново з усіх джерел?\n\nПоточний сюжет (разом із вашими "
+                                               "правками) збережеться як story_old.md, а агент складе новий на "
+                                               "наступному кроці «Задум» чи «Дизайн».") != QMessageBox.Yes:
+            return
+        path.replace(path.with_name("story_old.md"))
+        self._append_log("📖 Сюжет буде складено заново на наступному кроці агента (старий — design/story_old.md)")
+        self.refresh_all()
+
     def _open_story(self):
         self.tabs.setCurrentWidget(self.code_view)
         self.code_view.open_file(self.orc.project.root / "design" / "story.md")
@@ -617,7 +630,8 @@ class MainWindow(QMainWindow):
             self.inspector.show_item("📖 Сюжет з книги", "Агент прочитав джерела й склав сюжет гри. Його можна правити.",
                                      [("Файл", "design/story.md"), ("Розділи", ", ".join(heads)),
                                       ("Рівнів", str(n_lv)), ("Розмір", f"{len(text)} символів")],
-                                     [("Відкрити й редагувати", self._open_story, True)])
+                                     [("Відкрити й редагувати", self._open_story, True),
+                                      ("Скласти заново з джерел", self._redo_story, False)])
         elif kind == "sources" and orc.sources:
             self.inspector.show_item("📚 Джерела задуму", "Книги, документи, посилання й нотатки.",
                                      [("Усього", str(len(orc.sources.sources))),
@@ -707,7 +721,39 @@ class MainWindow(QMainWindow):
     def save_version(self):
         report = self.orc.save_version()
         self.statusBar().showMessage(report, 6000)
+        self._push_in_background(report)
         self.refresh_all()
+
+    def _push_in_background(self, report: str) -> None:
+        """Надсилання на GitHub може тривати хвилини — робимо його у фоні, вікно не завмирає."""
+        if not report.startswith("Версію збережено") or not self.orc.wants_push():
+            return
+        self._append_log("⇡ Надсилаю версію на GitHub…")
+
+        def done(res, err):
+            self._append_log("⇡ " + (f"GitHub: {err}" if err else res))
+        run_bg(self.orc.push_version, done)
+
+    def _busy_reason(self) -> str:
+        if self.agent.busy:
+            return "агент працює над кроком"
+        if self.builder.busy:
+            return "збирається гра"
+        return ""
+
+    def open_versions(self):
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу відкрийте гру.")
+            return
+        busy = self._busy_reason()
+        if busy:
+            QMessageBox.information(self, APP_NAME, f"Зараз {busy}. Дочекайтеся кінця кроку (або натисніть ❚❚).")
+            return
+        dlg = VersionsDialog(self.orc, self)
+        dlg.exec()
+        if dlg.restored.startswith("Гру повернуто"):
+            self._append_log("↶ " + dlg.restored)
+            self._open_project(self.orc.project.root.name)
 
     def _current_file(self):
         cv = self.code_view
@@ -751,6 +797,12 @@ class MainWindow(QMainWindow):
             self._open_project(self.project_combo.itemData(index) or self.project_combo.itemText(index))
 
     def _open_project(self, name: str):
+        busy = self._busy_reason()
+        if busy:
+            QMessageBox.information(self, APP_NAME, f"Зараз {busy} — перемкнути гру можна після цього. "
+                                                    "Натисніть ❚❚, щоб агент зупинився після поточного кроку.")
+            self.refresh_all()
+            return
         try:
             self.orc.open_project(name)
         except OSError as exc:
@@ -850,6 +902,8 @@ class MainWindow(QMainWindow):
             except Exception as exc:  # noqa: BLE001 — збереження в Git не повинно зупиняти роботу
                 report = f"Не вдалося зберегти версію в Git: {exc}"
             self.agent_log.appendPlainText(f"💾 {report}")
+        if self.orc.connector("git").enabled:
+            self._push_in_background(report)
         has_next = run.accept_version()
         self.agent_log.appendPlainText(f"👤 Версію прийнято{' — починаємо ' + run.version_code if has_next else ' — гру завершено!'}")
         if has_next:

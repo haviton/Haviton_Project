@@ -39,7 +39,7 @@ class BuildRunner(QObject):
         if self.busy or not self.orc.project:
             return False
         self.busy = True
-        self.line.emit("📦 Збираю гру: експорт з Godot і інсталятор…")
+        self.line.emit("📦 Збираю гру: пакет Godot, .exe й інсталятор…")
         self._job = _Job(self.orc)
         self._job.sig.line.connect(self.line)
         self._job.sig.done.connect(self._done)

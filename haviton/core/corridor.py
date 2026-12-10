@@ -111,7 +111,17 @@ class Corridor:
                   "tokens_in", "tokens_out", "laps_total"):
             if k in data:
                 setattr(c, k, data[k])
-        c.events = [RunEvent(**e) for e in data.get("events", [])]
+        try:     # пошкоджені чи старі значення не повинні валити програму
+            c.stage = min(max(int(c.stage), 0), len(c.stages) - 1)
+            c.version = min(max(int(c.version), 0), len(VERSIONS) - 1)
+            c.lap, c.attempts = max(int(c.lap), 1), max(int(c.attempts), 0)
+            c.tokens_in, c.tokens_out = max(int(c.tokens_in), 0), max(int(c.tokens_out), 0)
+        except (TypeError, ValueError):
+            c.stage, c.version, c.lap, c.attempts = 0, 0, 1, 0
+        if c.status not in (IDLE, RUNNING, PAUSED, WAITING, STUCK, BUDGET, DONE):
+            c.status = PAUSED
+        fields = set(RunEvent.__dataclass_fields__)
+        c.events = [RunEvent(**{k: e.get(k) for k in fields}) for e in data.get("events", []) if isinstance(e, dict)]
         if c.status == RUNNING:
             c.status = PAUSED          # програму закрили посеред роботи
         c._update_states()

@@ -403,6 +403,39 @@ if godot_exe:
     win.tabs.setCurrentWidget(win.game_tab)
     shot(win, "17_hra_knopka_zibraty.png")
 
+    # --- історія версій і повернення ---
+    print(f"[{time.monotonic() - _T0:6.0f} с] крок: історія версій")
+    from PySide6.QtWidgets import QMessageBox  # noqa: E402
+    from haviton.ui.versions_dialog import VersionsDialog  # noqa: E402
+    asked = []
+    QMessageBox.information = staticmethod(lambda *a, **k: asked.append(a[2] if len(a) > 2 else "") or QMessageBox.Ok)
+    win.agent.busy = True                     # перемикання гри посеред кроку агента має бути заборонене
+    root_before = win.orc.project.root
+    win._open_project("Інша гра")
+    win.agent.busy = False
+    assert win.orc.project.root == root_before and asked, "гру перемкнуло посеред роботи агента"
+    print("перемикання під час роботи:", asked[-1][:70])
+    level_file = win.orc.project.root / "godot" / "haviton" / "level.json"
+    level_now = level_file.read_text(encoding="utf-8")
+    vd = VersionsDialog(win.orc, win)
+    n_versions = vd.list.count()
+    print("версій в історії:", n_versions, "·", vd.list.item(n_versions - 1).text())
+    assert n_versions >= 3, "в історії мало бути кілька версій"
+    vd.list.setCurrentRow(n_versions - 1)      # найперша версія — ще без рівня
+    shot(vd, "19_istoriia_versii.png")
+    vd.restore(confirm=False)
+    print("повернення:", vd.restored)
+    assert vd.restored.startswith("Гру повернуто"), vd.restored
+    assert not level_file.exists() or level_file.read_text(encoding="utf-8") != level_now, "файли не повернулися"
+    back_to = next(i for i in range(vd.list.count()) if "Стан перед поверненням" in vd.list.item(i).text())
+    vd.list.setCurrentRow(back_to)
+    vd.restore(confirm=False)                  # і назад — повернення теж можна скасувати
+    assert level_file.read_text(encoding="utf-8") == level_now, "не вдалося скасувати повернення"
+    print("скасування повернення:", vd.restored)
+    vd.reject()
+    win.orc.open_project(win.orc.project.root.name)
+    win.refresh_all()
+
     print("крок: зупиняю Godot")
     win.godot.stop()
     QTest.qWait(500)

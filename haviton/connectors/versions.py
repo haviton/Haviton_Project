@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +16,8 @@ GITIGNORE = """# Haviton: службові й тимчасові файли
 builds/
 logs/
 *.tmp
+*.bak
+*.broken-*
 """
 
 
@@ -24,7 +27,7 @@ QUIET = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=", "-c", "gc.auto=0
 
 def _run(args: list[str], cwd: Path, timeout: int = 60) -> tuple[int, str]:
     """Git без жодних запитань: без вводу, редактора, підпису й фонового прибирання."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "GCM_INTERACTIVE": "never",
+    env = {**os.environ, "LC_ALL": "C", "LANGUAGE": "C", "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", "GCM_INTERACTIVE": "never",
            "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
     if args and args[0] and len(args) > 1:
         args = [args[0], *QUIET, *args[1:]]
@@ -75,29 +78,66 @@ class GitConnector(Connector):
         gi = root / ".gitignore"
         if not gi.exists():
             gi.write_text(GITIGNORE, encoding="utf-8")
+        else:   # старі проєкти: дописуємо нові правила (резервні копії не потрапляють у версії)
+            have = gi.read_text(encoding="utf-8", errors="replace")
+            missing = [ln for ln in GITIGNORE.splitlines() if ln and not ln.startswith("#") and ln not in have.split()]
+            if missing:
+                gi.write_text(have.rstrip("\n") + "\n" + "\n".join(missing) + "\n", encoding="utf-8")
+                _run([self._git(), "rm", "-r", "-q", "--cached", "--ignore-unmatch", *missing], root)
         remote = self.value("remote").strip()
         if remote:
             code, _ = _run([self._git(), "remote", "get-url", "origin"], root)
             _run([self._git(), "remote", "set-url" if code == 0 else "add", "origin", remote], root)
 
-    def save_version(self, root: Path, message: str) -> str:
-        """Записати версію. Повертає короткий звіт для журналу."""
+    def _identity(self) -> list[str]:
+        author = (self.value("author") or "haviton").strip() or "haviton"
+        login = re.sub(r"[^A-Za-z0-9._-]+", "-", author).strip("-.") or "haviton"
+        return ["-c", f"user.name={author}", "-c", f"user.email={login}@users.noreply.github.com"]
+
+    def save_version(self, root: Path, message: str, push: bool = True) -> str:
+        """Записати версію. Повертає короткий звіт для журналу. push=False — без надсилання на GitHub
+        (його робить push() у фоні, щоб вікно не завмирало)."""
         root = Path(root)
         self.ensure_repo(root)
-        author = self.value("author") or "haviton"
         _run([self._git(), "add", "-A"], root)
-        code, out = _run([self._git(), "-c", f"user.name={author}", "-c", f"user.email={author}@users.noreply.github.com",
-                          "commit", "--no-verify", "-m", message], root, timeout=45)
+        code, out = _run([self._git(), *self._identity(), "commit", "--no-verify", "-m", message], root, timeout=45)
         if code != 0 and "nothing to commit" in out:
             return "Змін немає — нова версія не потрібна"
         if code != 0:
             return f"Не вдалося зберегти версію: {out[-300:]}"
         _, short = _run([self._git(), "rev-parse", "--short", "HEAD"], root)
         report = f"Версію збережено ({short}): {message}"
-        if self.value("remote").strip():
-            code, out = _run([self._git(), "push", "-u", "origin", "HEAD"], root, timeout=180)
-            report += " · надіслано на GitHub" if code == 0 else f" · GitHub: {out[-200:]}"
+        if push and self.value("remote").strip():
+            report += " · " + self.push(root)
         return report
+
+    def push(self, root: Path) -> str:
+        code, out = _run([self._git(), "push", "-u", "origin", "HEAD"], Path(root), timeout=180)
+        return "надіслано на GitHub" if code == 0 else f"GitHub: {out[-200:]}"
+
+    def restore(self, root: Path, commit: str) -> str:
+        """Повернути гру до версії commit. Поточний стан спершу зберігається окремою версією,
+        тож повернення теж можна скасувати. Історія не переписується."""
+        root = Path(root)
+        if not re.fullmatch(r"[0-9a-f]{4,40}", commit or ""):
+            return "Невідома версія"
+        code, _ = _run([self._git(), "cat-file", "-e", f"{commit}^{{commit}}"], root)
+        if code != 0:
+            return f"Версію {commit} не знайдено"
+        before = self.save_version(root, f"Стан перед поверненням до {commit}", push=False)
+        if before.startswith("Не вдалося"):
+            return before
+        code, out = _run([self._git(), "restore", f"--source={commit}", "--staged", "--worktree", "--", "."], root,
+                         timeout=60)
+        if code != 0:
+            return f"Не вдалося повернути версію: {out[-300:]}"
+        _run([self._git(), "clean", "-fdq"], root)       # файли, яких у тій версії ще не було (крім ігнорованих)
+        _run([self._git(), "add", "-A"], root)
+        code, out = _run([self._git(), *self._identity(), "commit", "--no-verify", "-m",
+                          f"Повернуто версію {commit}"], root, timeout=45)
+        if code != 0 and "nothing to commit" not in out:
+            return f"Файли повернуто, але не записано версію: {out[-200:]}"
+        return f"Гру повернуто до версії {commit}"
 
     def history(self, root: Path, limit: int = 30) -> list[tuple[str, str, str]]:
         """[(хеш, дата, повідомлення)]"""

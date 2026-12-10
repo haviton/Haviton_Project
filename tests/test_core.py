@@ -103,4 +103,41 @@ safe_io.write_json(f, {"a": 1})
 ok(safe_io.read_json(f) == ({"a": 1}, None), "запис і читання")
 ok(not [p for p in TMP.iterdir() if p.suffix == ".tmp"], "тимчасових файлів не лишилося")
 
+# --- назви папок ігор і стійкість ходу агента ---
+from haviton.core.corridor import Corridor  # noqa: E402
+from haviton.core.workspace import GameProject, slugify  # noqa: E402
+
+ok(slugify("con") != "con" and slugify("LPT1") != "LPT1", "зарезервовані імена Windows")
+ok(len(GameProject.create(str(TMP / "store"), "Дуже " * 30).root.name) <= 40, "довга назва гри скорочена")
+proj = TMP / "store" / "p1"
+(proj / "agent").mkdir(parents=True)
+(proj / "agent" / "run.json").write_text('{"stage": 99, "version": -3, "lap": "x", "status": "дивне",'
+                                         ' "events": [{"text": "a"}, 5]}', encoding="utf-8")
+c = Corridor.load(proj)
+ok(0 <= c.stage < len(c.stages) and c.current() is not None and c.status == "пауза", "зіпсований run.json")
+
+# --- версії: збереження й повернення ---
+import shutil  # noqa: E402
+from haviton.connectors.versions import GitConnector  # noqa: E402
+
+if shutil.which("git"):
+    gr = TMP / "gitgame"
+    gr.mkdir()
+    git = GitConnector()
+    git.values["author"] = "Іван Петренко"
+    (gr / "level.json").write_text("перший", encoding="utf-8")
+    ok(git.save_version(gr, "перша").startswith("Версію збережено"), "перша версія")
+    (gr / "level.json").write_text("другий", encoding="utf-8")
+    (gr / "new.gd").write_text("extends Node", encoding="utf-8")
+    git.save_version(gr, "друга")
+    (gr / "level.json").write_text("незбережений", encoding="utf-8")
+    first = git.history(gr)[-1][0]
+    ok(git.restore(gr, first).startswith("Гру повернуто"), "повернення до першої версії")
+    ok((gr / "level.json").read_text(encoding="utf-8") == "перший" and not (gr / "new.gd").exists(),
+       "файли першої версії")
+    msgs = [m for _h, _d, m in git.history(gr)]
+    ok(any("Стан перед поверненням" in m for m in msgs), "незбережений стан записано перед поверненням")
+    ok(git.save_version(gr, "без змін").startswith("Змін немає"), "без змін — без нової версії")
+    ok(git.restore(gr, "zzz; rm -rf") == "Невідома версія", "дивний ідентифікатор версії відхилено")
+
 print(f"ЯДРО OK: перевірок {checks}")

@@ -11,9 +11,19 @@ from pathlib import Path
 SUBFOLDERS = ["design", "godot", "assets/models", "assets/sounds", "assets/textures", "builds", "logs"]
 
 
-def slugify(name: str) -> str:
-    slug = re.sub(r"[^\w\-]+", "_", name.strip(), flags=re.UNICODE).strip("_")
-    return slug or "game"
+# Імена, які Windows не дозволяє для папок (незалежно від регістру й розширення)
+RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+MAX_SLUG = 40
+
+
+def slugify(name: str, limit: int | None = None) -> str:
+    slug = re.sub(r"[^\w\-]+", "_", name.strip(), flags=re.UNICODE).strip("_.")
+    if limit:
+        slug = slug[:limit].rstrip("_-.")
+    slug = slug or "game"
+    if slug.split(".")[0].upper() in RESERVED:
+        slug += "_gra"
+    return slug
 
 
 @dataclass
@@ -24,6 +34,8 @@ class GameProject:
     @classmethod
     def create(cls, storage_folder: str, name: str) -> "GameProject":
         root = Path(storage_folder) / slugify(name)
+        if not root.exists():      # нова гра — коротка назва папки (довгі шляхи Windows)
+            root = Path(storage_folder) / slugify(name, MAX_SLUG)
         for sub in SUBFOLDERS:
             (root / sub).mkdir(parents=True, exist_ok=True)
         meta = root / "haviton.json"

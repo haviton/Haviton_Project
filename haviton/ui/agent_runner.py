@@ -19,7 +19,11 @@ class _Job(QRunnable):
         self.sig = _Sig()
 
     def run(self):
-        self.sig.done.emit(self.agent.work(self.snapshot))
+        try:
+            res = self.agent.work(self.snapshot)
+        except Exception as exc:  # noqa: BLE001 — інакше агент назавжди лишився б «зайнятим»
+            res = StepResult("stuck", [("fail", f"Непередбачена помилка агента: {exc}")])
+        self.sig.done.emit(res)
 
 
 class AgentRunner(QObject):
@@ -47,7 +51,7 @@ class AgentRunner(QObject):
             return False, "Гру завершено"
         if self.run.status == WAITING:
             return False, "Агент чекає вашого рішення"
-        if self.orc.budget_left() <= 0:
+        if not self.orc.connector("ai_model").is_free() and self.orc.budget_left() <= 0:
             if self.run.status != BUDGET:
                 self.run.set_status(BUDGET)
                 self.run.log("fail", f"Бюджет вичерпано: витрачено ${self.orc.spent_usd():.2f} з "
@@ -107,7 +111,7 @@ class AgentRunner(QObject):
         for e in self.run.events[before:]:
             mark = {"ok": "✓", "fail": "×", "back": "↺", "human": "👤", "ai": "◆"}.get(e.kind, "·")
             self.event.emit(f"{mark} [{e.stage}] {e.text}")
-        if self.run.status == RUNNING and self.orc.budget_left() <= 0:
+        if self.run.status == RUNNING and not self.orc.connector("ai_model").is_free() and self.orc.budget_left() <= 0:
             self.run.set_status(BUDGET)
             self.run.log("fail", f"Бюджет вичерпано: витрачено ${self.orc.spent_usd():.2f} з "
                                  f"${self.orc.connector('ai_model').budget():g} — агента зупинено")

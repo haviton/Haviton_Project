@@ -60,7 +60,8 @@ def _run(args, cwd=None, timeout=600):
 
 
 def safe_name(title: str) -> str:
-    name = re.sub(r"[^\w\- ]+", "", title, flags=re.UNICODE).strip().replace(" ", "_")
+    # коротко: назва повторюється в шляху тричі, а Windows обмежує шлях ~260 символами
+    name = re.sub(r"[^\w\- ]+", "", title, flags=re.UNICODE).strip().replace(" ", "_")[:32].strip("_-")
     return name or "Game"
 
 
@@ -95,8 +96,8 @@ class CompilerConnector(Connector):
     id: str = "compiler"
     name: str = "Компілятор гри"
     kind: Kind = Kind.COMPILER
-    description: str = ("Експортує гру з Godot у .exe і збирає інсталятор для Windows з номером версії. "
-                        "Потрібні шаблони експорту Godot і Inno Setup (обидва безкоштовні).")
+    description: str = ("Пакує гру в .exe з рушієм Godot і збирає інсталятор для Windows з номером версії. "
+                        "Потрібен лише Inno Setup (безкоштовний); шаблони експорту Godot не потрібні.")
     capabilities: list[str] = field(default_factory=lambda: ["експорт .exe", "інсталятор", "номер версії"])
     icon: str = "🏗"
     pricing: str = FREE

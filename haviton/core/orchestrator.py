@@ -201,7 +201,7 @@ class Orchestrator:
         return ai.budget()
 
     # --- версії гри (Git) ---------------------------------------------------------
-    def save_version(self, message: str = "") -> str:
+    def _git_ready(self) -> str:
         git = self.connector("git")
         if not self.project:
             return "Спершу відкрийте гру"
@@ -209,9 +209,37 @@ class Orchestrator:
             return "Увімкніть роз'єм «Git · версії гри» в каталозі роз'ємів"
         if git.check().status != Status.READY:
             return git.check().message
+        return ""
+
+    def save_version(self, message: str = "", push: bool = False) -> str:
+        """Записати версію локально. Надсилання на GitHub — окремо (push_version), у фоні."""
+        problem = self._git_ready()
+        if problem:
+            return problem
         msg = message or f"Версія гри: {self.corridor.label()}"
-        report = git.save_version(self.project.root, msg)
+        report = self.connector("git").save_version(self.project.root, msg, push=push)
         self.log(report)
+        return report
+
+    def wants_push(self) -> bool:
+        git = self.connector("git")
+        return bool(self.project and git.enabled and git.value("remote").strip())
+
+    def push_version(self) -> str:
+        """Надіслати версії на GitHub (довго — викликати у фоновому потоці)."""
+        return "" if self._git_ready() else self.connector("git").push(self.project.root)
+
+    def version_history(self, limit: int = 50) -> list[tuple[str, str, str]]:
+        return [] if self._git_ready() else self.connector("git").history(self.project.root, limit)
+
+    def restore_version(self, commit: str) -> str:
+        problem = self._git_ready()
+        if problem:
+            return problem
+        report = self.connector("git").restore(self.project.root, commit)
+        self.log(report)
+        if report.startswith("Гру повернуто"):
+            self.open_project(self.project.root.name)     # перечитати паспорт, джерела, хід агента
         return report
 
     # --- контекст для ШІ-асистента ----------------------------------------------
