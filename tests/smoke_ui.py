@@ -359,6 +359,13 @@ if godot_exe:
     def screens():
         return [m.get("screen") for m in gm if m.get("event") == "screen"]
 
+    def wait_screen(name, ms=8000):           # у CI гра малює кілька кадрів за секунду — чекаємо
+        for _ in range(ms // 250):
+            if screens() and screens()[-1] == name:
+                return True
+            QTest.qWait(250)
+        return False
+
     for _ in range(20):                            # попередження й заставка → головне меню
         if screens() and screens()[-1] == "menu":
             break
@@ -376,24 +383,28 @@ if godot_exe:
     shot(win.game_tab, "20_menu_holovne.png")
     press("back")                                 # Налаштування
     press("accept")
+    wait_screen("settings")
     press("right")                                # гучність звуків +10 %
     shot(win.game_tab, "21_menu_nalashtuvannia.png")
     press("pause")                                # Esc — назад у меню
+    wait_screen("menu")
     press("back")
     press("back")                                 # Титри
     press("accept")
+    wait_screen("credits")
     shot(win.game_tab, "22_menu_tytry.png")
     press("pause")
-    press("accept", 1200)                         # Грати
-    assert screens()[-1] == "play", f"гра не почалася з меню: {screens()}"
+    wait_screen("menu")
+    press("accept", 300)                          # Грати
+    assert wait_screen("play"), f"гра не почалася з меню: {screens()}"
     win.game_link.key("forward", True)
     QTest.qWait(1600)
     win.game_link.key("forward", False)
     QTest.qWait(1500)
     shot(win, "14_hra.png")
     shot(win.game_tab, "14_hra_zblyzka.png")
-    press("pause", 1000)                          # Esc у грі — пауза
-    assert screens()[-1] == "pause", f"Esc мав поставити паузу: {screens()}"
+    press("pause", 300)                           # Esc у грі — пауза
+    assert wait_screen("pause"), f"Esc мав поставити паузу: {screens()}"
     shot(win.game_tab, "23_menu_pauza.png")
     press("accept", 800)                          # Продовжити
     print("події гри:", [m.get("event") or m.get("type") for m in gm][-8:], "· екрани:", screens())
