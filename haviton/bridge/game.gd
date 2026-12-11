@@ -612,7 +612,7 @@ func _build_menu() -> void:
 	center.add_child(panel)
 	menu_box = VBoxContainer.new()
 	menu_box.add_theme_constant_override("separation", 12)
-	menu_box.custom_minimum_size = Vector2(420, 0)
+	menu_box.custom_minimum_size = Vector2(460, 0)
 	panel.add_child(menu_box)
 	menu_title = Label.new()
 	menu_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -689,12 +689,15 @@ func _show_screen(kind: String, text: String = "") -> void:
 	menu_footer.text = _copyright()
 	_screen_token += 1
 	_screen_frame = Engine.get_process_frames()
+	menu_box.custom_minimum_size = Vector2(460, 0)
+	menu_title.add_theme_font_size_override("font_size", 40)
 	var game_title := title if title != "" else "Гра"
 	match kind:
 		"epilepsy":
 			state = "menu"
 			menu_title.text = "Попередження про епілепсію"
-			menu_title.add_theme_font_size_override("font_size", 30)
+			menu_title.add_theme_font_size_override("font_size", 28)
+			menu_box.custom_minimum_size = Vector2(min(760, get_viewport().get_visible_rect().size.x - 80), 0)
 			menu_text.text = EPILEPSY_TEXT + "\n\nНатисніть будь-яку клавішу, щоб продовжити"
 			menu_back = ""
 			_auto_next(12.0, "splash" if bool(info.get("splash", true)) else "menu")
@@ -746,6 +749,7 @@ func _show_screen(kind: String, text: String = "") -> void:
 			_add_item("Назад", "back_settings")
 			menu_back = "back_settings"
 		"credits":
+			menu_box.custom_minimum_size = Vector2(min(760, get_viewport().get_visible_rect().size.x - 80), 0)
 			_came_from = state
 			state = "credits"
 			menu_title.text = "Титри"
@@ -858,6 +862,9 @@ func _do(action: String) -> void:
 			_send({"type": "game", "event": "screen", "screen": "play"})
 		"restart":
 			_restart()
+		"resize":
+			var size := Vector2i(clampi(int(cmd.get("w", 1280)), 320, 3840), clampi(int(cmd.get("h", 720)), 240, 2160))
+			DisplayServer.window_set_size(size)
 		"to_menu":
 			get_tree().reload_current_scene()      # новий запуск рівня починається з меню
 		"settings":

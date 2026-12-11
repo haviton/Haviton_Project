@@ -62,7 +62,9 @@ class SceneView(QWidget):
         if self.image is not None:
             p.fillRect(self.rect(), QColor("#111216"))
             img = self.image
-            scale = max(w / img.width(), h / img.height())   # заповнити вікно без смуг
+            fit = getattr(self, "fit", "cover")
+            pick = min if fit == "contain" else max            # contain — цілком; cover — без смуг
+            scale = pick(w / img.width(), h / img.height())
             tw, th = img.width() * scale, img.height() * scale
             p.drawImage(QRectF((w - tw) / 2, (h - th) / 2, tw, th), img)
             self._paint_overlay(p, w)

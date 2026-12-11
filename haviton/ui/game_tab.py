@@ -24,6 +24,18 @@ class GamePlayView(SceneView):
         self.link = link
         self._down: set[str] = set()
         self.setFocusPolicy(Qt.StrongFocus)
+        self.fit = "contain"      # гру показуємо цілком: меню й написи не обрізаються
+        link.message.connect(lambda m: m.get("type") == "hello" and self.send_size())
+
+    def send_size(self):
+        """Вікно Godot малює кадр того ж розміру, що й ця панель — без обрізання й смуг."""
+        w, h = max(320, self.width()), max(240, self.height())
+        if self.link.connected:
+            self.link.send({"cmd": "resize", "w": w, "h": h})
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.send_size()
 
     def mousePressEvent(self, e):
         self.setFocus()
