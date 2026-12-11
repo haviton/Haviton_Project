@@ -149,7 +149,7 @@ class CompilerConnector(Connector):
         return CheckResult(Status.READY, "Inno Setup знайдено")
 
     # ---------------------------------------------------------------- збирання
-    def build(self, project_root: Path, godot_exe: str, title: str, log=print) -> dict:
+    def build(self, project_root: Path, godot_exe: str, title: str, log=print, info: dict | None = None) -> dict:
         """Повертає {"ok", "exe", "installer", "version", "report"}."""
         root = Path(project_root)
         godot_dir = root / "godot"
@@ -213,7 +213,7 @@ class CompilerConnector(Connector):
         installer = ""
         if iscc:
             iss = out_dir / "installer.iss"
-            iss.write_text(self._iss(title, name, version, game_dir, out_dir), encoding="utf-8-sig")
+            iss.write_text(self._iss(title, name, version, game_dir, out_dir, info), encoding="utf-8-sig")
             code, out = _run([iscc, str(iss)], cwd=str(out_dir), timeout=900)
             found = sorted(out_dir.glob(f"{name}_Setup_{version}.exe"))
             if found:
@@ -232,9 +232,14 @@ class CompilerConnector(Connector):
         return {"ok": True, "exe": str(exe), "installer": installer, "version": version, "folder": str(out_dir),
                 "report": f"Гру зібрано: версія {version}" + (" · є інсталятор" if installer else "")}
 
-    def _iss(self, title: str, name: str, version: str, game_dir: Path, out_dir: Path) -> str:
+    def _iss(self, title: str, name: str, version: str, game_dir: Path, out_dir: Path, info: dict | None = None) -> str:
         app_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"haviton-game:{name}")).upper()
-        publisher = self.value("publisher") or "haviton"
+        info = info or {}
+        clean = lambda t: str(t).replace('"', "'").replace("\n", " ").replace("{", "(").replace("}", ")")  # noqa: E731
+        publisher = clean(info.get("owner") or self.value("publisher") or "haviton")
+        extra = f"AppCopyright=© {clean(info.get('year', ''))} {publisher}. {clean(info.get('rights', ''))}\n".strip() + "\n"
+        if info.get("site"):
+            extra += f"AppPublisherURL={clean(info['site'])}\nAppSupportURL={clean(info['site'])}\n"
         return f"""; Інсталятор гри «{title}», створений станцією Haviton
 [Setup]
 AppId={{{{{app_id}}}
@@ -242,7 +247,7 @@ AppName={title}
 AppVersion={version}
 AppVerName={title} {version}
 AppPublisher={publisher}
-DefaultDirName={{autopf}}\\{name}
+{extra}DefaultDirName={{autopf}}\\{name}
 DefaultGroupName={title}
 OutputDir={out_dir}
 OutputBaseFilename={name}_Setup_{version}

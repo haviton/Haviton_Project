@@ -92,6 +92,7 @@ class Agent:
         pin, pout = ai.prices() if hasattr(ai, "prices") else (0.0, 0.0)
         return {
             "budget_left": orc.budget_left(),
+            "game_info": orc.game_info() if hasattr(orc, "game_info") else {},
             "price_in": pin,
             "price_out": pout,
             "stage": run.current().id if run.current() else "",
@@ -346,6 +347,8 @@ class Agent:
         (godot_dir / "haviton").mkdir(parents=True, exist_ok=True)
         safe_io.write_text(godot_dir / "haviton" / f"level_{s['version_code']}.json", level_doc)
         safe_io.write_text(godot_dir / "haviton" / "level.json", level_doc)
+        if s.get("game_info"):                               # власник і права — для заставки й титрів
+            safe_io.write_json(godot_dir / "haviton" / "game_info.json", s["game_info"])
         credits_src = root / "assets" / "credits.json"      # титри гри: автори моделей і звуків
         if credits_src.exists():
             safe_io.write_text(godot_dir / "haviton" / "credits.json", credits_src.read_text(encoding="utf-8"))

@@ -334,6 +334,11 @@ if godot_exe:
     assert auto, "автотест рівня не запускався"
     gm = []
     win.game_link.message.connect(lambda m: gm.append(m))
+    win.orc.passport.values.update({"owner": "Haviton Games", "owner_site": "https://havit.in.ua"})
+    win.orc.save_passport(win.orc.passport)          # власник із паспорта переходить у гру
+    info = json.loads((win.orc.project.root / "godot" / "haviton" / "game_info.json").read_text(encoding="utf-8"))
+    print("власник у грі:", info.get("owner"), info.get("year"), info.get("rights"))
+    assert info.get("owner") == "Haviton Games", "власник не перенісся в гру"
     win.tabs.setCurrentWidget(win.game_tab)
     win.game_tab._play(hidden=True)
     for _ in range(120):
@@ -353,8 +358,20 @@ if godot_exe:
     def screens():
         return [m.get("screen") for m in gm if m.get("event") == "screen"]
 
+    for _ in range(20):                            # попередження й заставка → головне меню
+        if screens() and screens()[-1] == "menu":
+            break
+        if screens() and screens()[-1] == "epilepsy":
+            shot(win.game_tab, "24_epilepsiia.png")
+        if screens() and screens()[-1] == "splash":
+            shot(win.game_tab, "25_zastavka.png")
+        if screens() and screens()[-1] in ("epilepsy", "splash"):
+            press("accept", 900)
+        else:
+            QTest.qWait(500)
     print("екрани гри:", screens())
-    assert "menu" in screens(), "гра мала почати з головного меню"
+    assert {"epilepsy", "splash"} & set(screens()), "мали бути попередження або заставка"
+    assert screens()[-1] == "menu", "гра мала дійти до головного меню"
     shot(win.game_tab, "20_menu_holovne.png")
     press("back")                                 # Налаштування
     press("accept")

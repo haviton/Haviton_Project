@@ -18,6 +18,12 @@ extends Node3D
 
 const LEVEL_PATH := "res://haviton/level.json"
 const CREDITS_PATH := "res://haviton/credits.json"
+const INFO_PATH := "res://haviton/game_info.json"
+const EPILEPSY_TEXT := "У дуже невеликої кількості людей спалахи світла, мерехтіння чи яскраві візерунки " + \
+	"в іграх можуть спричинити епілептичні напади — навіть якщо раніше такого ніколи не бувало.\n\n" + \
+	"Якщо під час гри ви відчуєте запаморочення, порушення зору, посмикування м'язів, судоми, " + \
+	"втрату орієнтації чи свідомості — негайно припиніть гру й зверніться до лікаря.\n\n" + \
+	"Грайте в добре освітленому приміщенні, не сидьте надто близько до екрана й робіть перерви щогодини."
 const SETTINGS_PATH := "user://settings.cfg"
 const ACCENT := Color(0.91, 0.47, 0.17)
 const SPEED := 5.5
@@ -54,6 +60,10 @@ var menu_back := ""               # куди веде Esc з поточного 
 var screen := ""
 var settings := {"sfx": 0.8, "music": 0.6}
 var _came_from := "menu"
+var info := {}                    # власник і права з паспорта гри (game_info.json)
+var menu_footer: Label
+var _screen_token := 0
+var _screen_frame := -1            # кадр, у якому відкрито екран: та сама клавіша не діє двічі
 
 var autotest := false
 var _test_time := 0.0
@@ -77,6 +87,7 @@ func _ready() -> void:
 	_build_world()
 	var ok := _build_level()
 	_build_hud()
+	_load_info()
 	_build_menu()
 	if autotest:
 		state = "play"            # бот одразу грає, без меню
@@ -89,6 +100,10 @@ func _ready() -> void:
 		state = "play"
 		_hide_menu()
 		_send({"type": "game", "event": "screen", "screen": "play"})
+	elif bool(info.get("epilepsy_warning", true)):
+		_show_screen("epilepsy")
+	elif bool(info.get("splash", true)):
+		_show_screen("splash")
 	else:
 		_show_screen("menu")
 	if hidden:
@@ -503,6 +518,22 @@ func _update_camera(delta: float) -> void:
 
 
 # ------------------------------------------------------------------ меню й екрани
+func _load_info() -> void:
+	if FileAccess.file_exists(INFO_PATH):
+		var data = JSON.parse_string(FileAccess.get_file_as_string(INFO_PATH))
+		if typeof(data) == TYPE_DICTIONARY:
+			info = data
+	if title == "" and info.get("title", "") != "":
+		title = str(info["title"])
+
+
+func _copyright() -> String:
+	var owner := str(info.get("owner", ""))
+	if owner == "":
+		return ""
+	return "© %s %s. %s" % [info.get("year", ""), owner, info.get("rights", "Усі права захищено.")]
+
+
 func _load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) == OK:
@@ -595,6 +626,14 @@ func _build_menu() -> void:
 	menu_text.add_theme_color_override("font_color", Color(0.82, 0.84, 0.88))
 	menu_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	menu_box.add_child(menu_text)
+	menu_footer = Label.new()                 # власник і права внизу екрана
+	menu_footer.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	menu_footer.offset_top = -40
+	menu_footer.offset_bottom = -14
+	menu_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu_footer.add_theme_font_size_override("font_size", 15)
+	menu_footer.add_theme_color_override("font_color", Color(0.85, 0.86, 0.9, 0.85))
+	overlay.add_child(menu_footer)
 
 
 func _hide_menu() -> void:
@@ -647,10 +686,28 @@ func _show_screen(kind: String, text: String = "") -> void:
 		hud.visible = false
 	_clear_items()
 	menu_text.text = ""
+	menu_footer.text = _copyright()
+	_screen_token += 1
+	_screen_frame = Engine.get_process_frames()
 	var game_title := title if title != "" else "Гра"
 	match kind:
+		"epilepsy":
+			state = "menu"
+			menu_title.text = "Попередження про епілепсію"
+			menu_title.add_theme_font_size_override("font_size", 30)
+			menu_text.text = EPILEPSY_TEXT + "\n\nНатисніть будь-яку клавішу, щоб продовжити"
+			menu_back = ""
+			_auto_next(12.0, "splash" if bool(info.get("splash", true)) else "menu")
+		"splash":
+			state = "menu"
+			menu_title.add_theme_font_size_override("font_size", 52)
+			menu_title.text = game_title
+			menu_text.text = "Haviton представляє"
+			menu_back = ""
+			_auto_next(3.0, "menu")
 		"menu":
 			state = "menu"
+			menu_title.add_theme_font_size_override("font_size", 46)
 			menu_title.text = game_title
 			menu_text.text = "Зібрано в Haviton"
 			_add_item("Грати", "play")
@@ -699,6 +756,28 @@ func _show_screen(kind: String, text: String = "") -> void:
 	_send({"type": "game", "event": "screen", "screen": kind})
 
 
+func _auto_next(seconds: float, next: String) -> void:
+	var token := _screen_token
+	get_tree().create_timer(seconds).timeout.connect(func():
+		if token == _screen_token:
+			_show_screen(next))
+
+
+func _next_after_intro() -> void:
+	if screen == "epilepsy" and bool(info.get("splash", true)):
+		_show_screen("splash")
+	else:
+		_show_screen("menu")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	# заставку й попередження можна пропустити будь-якою клавішею чи клацанням
+	if screen in ["epilepsy", "splash"] and event.is_pressed() and not event.is_echo() \
+			and (event is InputEventKey or event is InputEventMouseButton):
+		_next_after_intro()
+		get_viewport().set_input_as_handled()
+
+
 func _volume_text(key: String) -> String:
 	var label := "Звуки" if key == "sfx" else "Музика"
 	return "%s:  ◀ %d%% ▶" % [label, int(round(settings[key] * 100))]
@@ -707,6 +786,12 @@ func _volume_text(key: String) -> String:
 func _credits_text() -> String:
 	var lines := []
 	lines.append(title if title != "" else "Гра")
+	if _copyright() != "":
+		lines.append(_copyright())
+	for key in ["site", "contact"]:
+		if str(info.get(key, "")) != "":
+			lines.append(str(info[key]))
+	lines.append("")
 	lines.append("Зроблено в Haviton · рушій Godot Engine (MIT)")
 	if FileAccess.file_exists(CREDITS_PATH):
 		var data = JSON.parse_string(FileAccess.get_file_as_string(CREDITS_PATH))
@@ -722,7 +807,12 @@ func _credits_text() -> String:
 
 
 func _menu_input() -> void:
+	if Engine.get_process_frames() == _screen_frame:
+		return
 	if menu_items.is_empty():
+		if screen in ["epilepsy", "splash"] and (Input.is_action_just_pressed("hv_accept")
+				or Input.is_action_just_pressed("hv_jump") or Input.is_action_just_pressed("hv_pause")):
+			_next_after_intro()      # клавіші, що прийшли з Haviton
 		return
 	if Input.is_action_just_pressed("hv_forward"):
 		_select(menu_index - 1)
@@ -866,10 +956,11 @@ func _handle(cmd: Dictionary) -> void:
 		"key":
 			var action := "hv_" + str(cmd.get("action", ""))
 			if InputMap.has_action(action):
-				if bool(cmd.get("pressed", false)):
-					Input.action_press(action)
-				else:
-					Input.action_release(action)
+				# через чергу подій: «щойно натиснуто» спрацює в наступному кадрі, як зі справжньої клавіатури
+				var ev := InputEventAction.new()
+				ev.action = action
+				ev.pressed = bool(cmd.get("pressed", false))
+				Input.parse_input_event(ev)
 		"restart":
 			_restart()
 		"stream":

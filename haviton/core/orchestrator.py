@@ -14,6 +14,7 @@ from . import config
 from .connector import Connector, Status
 from .corridor import PAUSED, WAITING, Corridor
 from .issues import ERROR, INFO, WARNING, Issue
+from . import safe_io
 from .passport import Passport
 from .sources import SourceLibrary
 from .workspace import GameProject
@@ -123,12 +124,40 @@ class Orchestrator:
             "game_version": f"01{VERSION[2:]}",
         }
 
+    def game_info(self) -> dict:
+        """Власник, права й заставка гри — з паспорта (розділ «Власник і права»)."""
+        import datetime as _dt
+        v = self.passport.values if self.passport else {}
+        owner = (v.get("owner") or "").strip() or (self.connector("git").value("author") or "").strip() \
+            or "Автор гри"
+        title = (v.get("title") or "").strip().strip("«»\"") or (self.project.name if self.project else "Гра")
+        return {
+            "title": title,
+            "owner": owner,
+            "year": (v.get("owner_year") or "").strip() or str(_dt.date.today().year),
+            "site": (v.get("owner_site") or "").strip(),
+            "contact": (v.get("owner_contact") or "").strip(),
+            "rights": (v.get("rights_text") or "").strip() or "Усі права захищено.",
+            "epilepsy_warning": (v.get("epilepsy_warning") or "Показувати") != "Не показувати",
+            "splash": (v.get("splash") or "Показувати") != "Не показувати",
+            "made_with": "Haviton",
+        }
+
+    def write_game_info(self) -> None:
+        """Переносить дані власника в гру (godot/haviton/game_info.json) — гра читає їх під час запуску."""
+        if not self.project:
+            return
+        godot_dir = self.project.root / "godot"
+        if godot_dir.exists():
+            safe_io.write_json(godot_dir / "haviton" / "game_info.json", self.game_info())
+
     def save_passport(self, passport: Passport) -> None:
         if not self.project:
             return
         passport.values.update(self.auto_values())
         self.passport = passport
         passport.save(self.project.root, self.sources.to_markdown() if self.sources else "")
+        self.write_game_info()
         q_done, q_total = passport.quick_progress()
         state = "затверджено" if passport.approved else "чернетка"
         self.log(f"Паспорт гри збережено: обов'язкові {q_done}/{q_total}, {state}.")
@@ -177,8 +206,9 @@ class Orchestrator:
         if not self.project:
             return {"ok": False, "report": "Спершу відкрийте гру"}
         comp = self.connector("compiler")
+        self.write_game_info()
         res = comp.build(self.project.root, self.connector("godot").value("godot_path"), self.project.name,
-                         log=log or (lambda _t: None))
+                         log=log or (lambda _t: None), info=self.game_info())
         return res
 
     # --- бюджет ---------------------------------------------------------------------
