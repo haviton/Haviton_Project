@@ -691,12 +691,15 @@ func _show_screen(kind: String, text: String = "") -> void:
 	_screen_frame = Engine.get_process_frames()
 	menu_box.custom_minimum_size = Vector2(460, 0)
 	menu_title.add_theme_font_size_override("font_size", 40)
+	var small := get_viewport().get_visible_rect().size.y < 620     # невелике вікно — дрібніший текст
+	menu_text.add_theme_font_size_override("font_size", 15 if small else 19)
 	var game_title := title if title != "" else "Гра"
 	match kind:
 		"epilepsy":
 			state = "menu"
 			menu_title.text = "Попередження про епілепсію"
-			menu_title.add_theme_font_size_override("font_size", 28)
+			menu_title.add_theme_font_size_override("font_size", 22 if small else 28)
+			menu_footer.text = ""
 			menu_box.custom_minimum_size = Vector2(min(760, get_viewport().get_visible_rect().size.x - 80), 0)
 			menu_text.text = EPILEPSY_TEXT + "\n\nНатисніть будь-яку клавішу, щоб продовжити"
 			menu_back = ""
