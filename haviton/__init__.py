@@ -2,7 +2,7 @@
 
 # Формат версії проєкту: номер версії + дата ДДММРРРР без роздільників.
 VERSION_NUMBER = "13"
-VERSION_DATE = "10122026"
+VERSION_DATE = "11122026"
 VERSION = f"{VERSION_NUMBER}{VERSION_DATE}"
 
 APP_NAME = "Haviton"
