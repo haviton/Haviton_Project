@@ -862,9 +862,6 @@ func _do(action: String) -> void:
 			_send({"type": "game", "event": "screen", "screen": "play"})
 		"restart":
 			_restart()
-		"resize":
-			var size := Vector2i(clampi(int(cmd.get("w", 1280)), 320, 3840), clampi(int(cmd.get("h", 720)), 240, 2160))
-			DisplayServer.window_set_size(size)
 		"to_menu":
 			get_tree().reload_current_scene()      # новий запуск рівня починається з меню
 		"settings":
@@ -970,6 +967,9 @@ func _handle(cmd: Dictionary) -> void:
 				Input.parse_input_event(ev)
 		"restart":
 			_restart()
+		"resize":
+			var size := Vector2i(clampi(int(cmd.get("w", 1280)), 320, 3840), clampi(int(cmd.get("h", 720)), 240, 2160))
+			DisplayServer.window_set_size(size)
 		"stream":
 			streaming = bool(cmd.get("on", true))
 			stream_fps = clamp(float(cmd.get("fps", stream_fps)), 1.0, 30.0)
