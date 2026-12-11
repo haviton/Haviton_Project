@@ -352,7 +352,7 @@ if godot_exe:
 
     def press(action, wait=700):
         win.game_link.key(action, True)
-        QTest.qWait(120)
+        QTest.qWait(150)
         win.game_link.key(action, False)
         QTest.qWait(wait)
 

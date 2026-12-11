@@ -63,6 +63,8 @@ var _came_from := "menu"
 var info := {}                    # власник і права з паспорта гри (game_info.json)
 var menu_footer: Label
 var _screen_token := 0
+var _taps := []                    # натискання між кадрами: не губляться навіть за низької частоти кадрів
+var _jump_tap := false
 var _screen_frame := -1            # кадр, у якому відкрито екран: та сама клавіша не діє двічі
 
 var autotest := false
@@ -457,6 +459,7 @@ func _restart() -> void:
 func _physics_process(delta: float) -> void:
 	if state != "play" and player != null:
 		player.velocity = Vector3.ZERO
+		_jump_tap = false
 		return
 	for e in enemies:
 		var n: Area3D = e["node"]
@@ -477,8 +480,9 @@ func _physics_process(delta: float) -> void:
 		input = _bot_input()
 	else:
 		input = Input.get_vector("hv_left", "hv_right", "hv_forward", "hv_back")
-		if Input.is_action_just_pressed("hv_jump") and player.is_on_floor():
+		if _jump_tap and player.is_on_floor():
 			player.velocity.y = JUMP
+		_jump_tap = false
 	var dir := (Basis(Vector3.UP, cam_yaw) * Vector3(input.x, 0, input.y)).normalized()
 	player.velocity.x = dir.x * SPEED
 	player.velocity.z = dir.z * SPEED
@@ -490,12 +494,17 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_handle_process(delta)
+	_taps.clear()
+
+
+func _handle_process(delta: float) -> void:
 	if not autotest:
 		if screen != "":
 			_menu_input()
-		elif Input.is_action_just_pressed("hv_pause") and state == "play":
+		elif _tap("hv_pause") and state == "play":
 			_show_screen("pause")
-		elif Input.is_action_just_pressed("hv_restart") and state in ["play", "win", "lose"]:
+		elif _tap("hv_restart") and state in ["play", "win", "lose"]:
 			_restart()
 			return
 	if Input.is_action_pressed("hv_cam_left"):
@@ -777,6 +786,20 @@ func _next_after_intro() -> void:
 		_show_screen("menu")
 
 
+func _input(event: InputEvent) -> void:
+	if event.is_echo() or not event.is_pressed():
+		return
+	for act in ["hv_forward", "hv_back", "hv_left", "hv_right", "hv_accept", "hv_jump", "hv_pause", "hv_restart"]:
+		if event.is_action_pressed(act):
+			_taps.append(act)
+			if act == "hv_jump":
+				_jump_tap = true
+
+
+func _tap(action: String) -> bool:
+	return action in _taps
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	# заставку й попередження можна пропустити будь-якою клавішею чи клацанням
 	if screen in ["epilepsy", "splash"] and event.is_pressed() and not event.is_echo() \
@@ -817,22 +840,22 @@ func _menu_input() -> void:
 	if Engine.get_process_frames() == _screen_frame:
 		return
 	if menu_items.is_empty():
-		if screen in ["epilepsy", "splash"] and (Input.is_action_just_pressed("hv_accept")
-				or Input.is_action_just_pressed("hv_jump") or Input.is_action_just_pressed("hv_pause")):
+		if screen in ["epilepsy", "splash"] and (_tap("hv_accept")
+				or _tap("hv_jump") or _tap("hv_pause")):
 			_next_after_intro()      # клавіші, що прийшли з Haviton
 		return
-	if Input.is_action_just_pressed("hv_forward"):
+	if _tap("hv_forward"):
 		_select(menu_index - 1)
-	elif Input.is_action_just_pressed("hv_back"):
+	elif _tap("hv_back"):
 		_select(menu_index + 1)
-	elif Input.is_action_just_pressed("hv_left") or Input.is_action_just_pressed("hv_right"):
+	elif _tap("hv_left") or _tap("hv_right"):
 		var it = menu_items[menu_index]
 		if it["kind"] == "slider":
-			var step := -0.1 if Input.is_action_just_pressed("hv_left") else 0.1
+			var step := -0.1 if _tap("hv_left") else 0.1
 			_change_volume(it, step)
-	elif Input.is_action_just_pressed("hv_accept") or Input.is_action_just_pressed("hv_jump"):
+	elif _tap("hv_accept") or _tap("hv_jump"):
 		_activate(menu_index)
-	elif Input.is_action_just_pressed("hv_pause") and menu_back != "":
+	elif _tap("hv_pause") and menu_back != "":
 		_do(menu_back)
 
 
