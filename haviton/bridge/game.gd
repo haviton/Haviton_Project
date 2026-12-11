@@ -102,6 +102,8 @@ func _ready() -> void:
 		state = "play"
 		_hide_menu()
 		_send({"type": "game", "event": "screen", "screen": "play"})
+	elif Engine.has_meta("hv_intro_done"):     # попередження й заставку показуємо раз за запуск гри
+		_show_screen("menu")
 	elif bool(info.get("epilepsy_warning", true)):
 		_show_screen("epilepsy")
 	elif bool(info.get("splash", true)):
@@ -722,6 +724,7 @@ func _show_screen(kind: String, text: String = "") -> void:
 			_auto_next(3.0, "menu")
 		"menu":
 			state = "menu"
+			Engine.set_meta("hv_intro_done", true)
 			menu_title.add_theme_font_size_override("font_size", 46)
 			menu_title.text = game_title
 			menu_text.text = "Зібрано в Haviton"

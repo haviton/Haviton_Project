@@ -403,6 +403,9 @@ if godot_exe:
     QTest.qWait(1500)
     shot(win, "14_hra.png")
     shot(win.game_tab, "14_hra_zblyzka.png")
+    if screens()[-1] == "lose":                   # героя міг піймати патрульний — «Спробувати знову»
+        press("accept", 300)
+        assert wait_screen("play"), f"«Спробувати знову» не повернуло в гру: {screens()}"
     press("pause", 300)                           # Esc у грі — пауза
     assert wait_screen("pause"), f"Esc мав поставити паузу: {screens()}"
     shot(win.game_tab, "23_menu_pauza.png")
