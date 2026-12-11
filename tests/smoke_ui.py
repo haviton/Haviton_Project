@@ -300,7 +300,8 @@ if godot_exe:
         run = win.orc.corridor
         print(f"[{label}] {run.label()} · етап {run.current().title if run.current() else '—'} · {run.status}")
         for e in run.events[-8:]:
-            print("    ", e.kind, "|", e.stage, "|", e.text.splitlines()[0][:110])
+            lines = e.text.splitlines()
+            print("    ", e.kind, "|", e.stage, "|", " ⏎ ".join(lines[:4] if e.kind == "fail" else lines[:1])[:400])
         return run
 
     run = run_agent("коло 1")
