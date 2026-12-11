@@ -10,10 +10,16 @@ extends Node3D
 ##   hazard  — небезпека (вода, шипи): торкнувся — поразка
 ##   ground, obstacle — тверді об'єкти; decor — лише для краси (без зіткнень)
 ##
+## Екрани: головне меню → гра → пауза (Esc) / перемога / поразка; налаштування гучності; титри.
+## Керування меню: стрілки або W/S — вибір, Enter або пробіл — підтвердити, Esc — назад; мишею теж.
+##
 ## Запуск з Haviton: -- --haviton-port=N [--haviton-hidden]
 ## Автоперевірка рівня: -- --haviton-autotest (друкує HAVITON_AUTOTEST_OK або HAVITON_AUTOTEST_FAIL)
 
 const LEVEL_PATH := "res://haviton/level.json"
+const CREDITS_PATH := "res://haviton/credits.json"
+const SETTINGS_PATH := "user://settings.cfg"
+const ACCENT := Color(0.91, 0.47, 0.17)
 const SPEED := 5.5
 const JUMP := 5.0
 
@@ -32,12 +38,22 @@ var goal_count := 0
 var goals := []
 var coins_total := 0
 var coins := 0
-var state := "play"         # play | win | lose
+var state := "menu"         # menu | play | pause | win | lose | settings | credits
 var enemies := []            # [{node, a, b, t, speed}]
 var spawn_point := Vector3(0, 1, 2)
 var hud: Label
 var banner: Label
 var title := ""
+var overlay: Control              # затемнення й панель меню
+var menu_box: VBoxContainer
+var menu_title: Label
+var menu_text: Label
+var menu_items := []              # [{button, action, kind}]
+var menu_index := 0
+var menu_back := ""               # куди веде Esc з поточного екрана
+var screen := ""
+var settings := {"sfx": 0.8, "music": 0.6}
+var _came_from := "menu"
 
 var autotest := false
 var _test_time := 0.0
@@ -57,13 +73,24 @@ func _ready() -> void:
 		elif a == "--haviton-autotest":
 			autotest = true
 	_setup_input()
+	_load_settings()
 	_build_world()
 	var ok := _build_level()
 	_build_hud()
+	_build_menu()
 	if autotest:
+		state = "play"            # бот одразу грає, без меню
+		_hide_menu()
 		if not ok:
 			_finish_test(false)
 		return
+	if Engine.has_meta("hv_skip_menu"):     # «Почати знову» — одразу в гру, без меню
+		Engine.remove_meta("hv_skip_menu")
+		state = "play"
+		_hide_menu()
+		_send({"type": "game", "event": "screen", "screen": "play"})
+	else:
+		_show_screen("menu")
 	if hidden:
 		Engine.max_fps = 30   # картинку однаково передаємо в Haviton ~25 к/с
 		DisplayServer.window_set_position(Vector2i(-32000, -32000))
@@ -91,6 +118,8 @@ func _setup_input() -> void:
 	_add_action("hv_restart", [KEY_R])
 	_add_action("hv_cam_left", [KEY_Q])
 	_add_action("hv_cam_right", [KEY_E])
+	_add_action("hv_accept", [KEY_ENTER, KEY_KP_ENTER])
+	_add_action("hv_pause", [KEY_ESCAPE, KEY_P])
 
 
 # ------------------------------------------------------------------ світ
@@ -327,9 +356,6 @@ func _build_hud() -> void:
 	banner.add_theme_constant_override("outline_size", 10)
 	layer.add_child(banner)
 	_update_hud()
-	if title != "" and not autotest:
-		banner.text = title
-		get_tree().create_timer(2.0).timeout.connect(_hide_title)
 
 
 func _hide_title() -> void:
@@ -341,7 +367,8 @@ func _update_hud() -> void:
 	if hud == null:
 		return
 	var t := "Монети: %d / %d" % [coins, coins_total] if coins_total > 0 else ""
-	hud.text = t + ("" if t == "" else "     ") + "WASD/стрілки — рух · пробіл — стрибок · Q/E — камера · R — заново"
+	hud.text = t + ("" if t == "" else "     ") + "WASD/стрілки — рух · пробіл — стрибок · Q/E — камера · R — заново · Esc — меню"
+	hud.visible = state == "play"
 
 
 # ------------------------------------------------------------------ гра
@@ -391,8 +418,9 @@ func _on_touch(body: Node, result: String, text: String) -> void:
 	if autotest and result == "lose":
 		return       # під час автоперевірки бот не зважає на патрульних
 	state = result
-	banner.text = text + "\nR — почати знову"
 	_send({"type": "game", "event": result, "text": text, "coins": coins})
+	if not autotest:
+		_show_screen(result, text)
 	if autotest and result == "win":
 		_test_report.append("бот дійшов до цілі")
 
@@ -407,10 +435,14 @@ func _on_coin(body: Node, coin: Area3D) -> void:
 
 
 func _restart() -> void:
+	Engine.set_meta("hv_skip_menu", true)
 	get_tree().reload_current_scene()
 
 
 func _physics_process(delta: float) -> void:
+	if state != "play" and player != null:
+		player.velocity = Vector3.ZERO
+		return
 	for e in enemies:
 		var n: Area3D = e["node"]
 		if not is_instance_valid(n):
@@ -443,9 +475,14 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
-	if Input.is_action_just_pressed("hv_restart"):
-		_restart()
-		return
+	if not autotest:
+		if screen != "":
+			_menu_input()
+		elif Input.is_action_just_pressed("hv_pause") and state == "play":
+			_show_screen("pause")
+		elif Input.is_action_just_pressed("hv_restart") and state in ["play", "win", "lose"]:
+			_restart()
+			return
 	if Input.is_action_pressed("hv_cam_left"):
 		cam_yaw += 1.8 * delta
 	if Input.is_action_pressed("hv_cam_right"):
@@ -463,6 +500,284 @@ func _update_camera(delta: float) -> void:
 	var offset := Basis(Vector3.UP, cam_yaw) * Vector3(0, 2.6, 5.2)
 	cam.global_position = cam.global_position.lerp(target + offset, clamp(6.0 * delta, 0.0, 1.0))
 	cam.look_at(target, Vector3.UP)
+
+
+# ------------------------------------------------------------------ меню й екрани
+func _load_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		settings["sfx"] = clamp(float(cfg.get_value("audio", "sfx", settings["sfx"])), 0.0, 1.0)
+		settings["music"] = clamp(float(cfg.get_value("audio", "music", settings["music"])), 0.0, 1.0)
+	_apply_volume()
+
+
+func _save_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("audio", "sfx", settings["sfx"])
+	cfg.set_value("audio", "music", settings["music"])
+	cfg.save(SETTINGS_PATH)
+
+
+func _bus(bus_name: String) -> int:
+	var idx := AudioServer.get_bus_index(bus_name)
+	if idx == -1:
+		AudioServer.add_bus()
+		idx = AudioServer.bus_count - 1
+		AudioServer.set_bus_name(idx, bus_name)
+		AudioServer.set_bus_send(idx, "Master")
+	return idx
+
+
+func _apply_volume() -> void:
+	for key in ["sfx", "music"]:
+		var idx := _bus("SFX" if key == "sfx" else "Music")
+		var v: float = settings[key]
+		AudioServer.set_bus_mute(idx, v <= 0.001)
+		AudioServer.set_bus_volume_db(idx, linear_to_db(max(v, 0.001)))
+
+
+func _panel_style() -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.08, 0.09, 0.11, 0.92)
+	sb.set_corner_radius_all(18)
+	sb.set_border_width_all(2)
+	sb.border_color = Color(ACCENT, 0.8)
+	sb.content_margin_left = 48
+	sb.content_margin_right = 48
+	sb.content_margin_top = 34
+	sb.content_margin_bottom = 34
+	sb.shadow_color = Color(0, 0, 0, 0.5)
+	sb.shadow_size = 18
+	return sb
+
+
+func _button_style(selected: bool) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = ACCENT if selected else Color(1, 1, 1, 0.07)
+	sb.set_corner_radius_all(10)
+	sb.content_margin_left = 24
+	sb.content_margin_right = 24
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 10
+	return sb
+
+
+func _build_menu() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 10
+	add_child(layer)
+	overlay = Control.new()
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(overlay)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.45)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _panel_style())
+	center.add_child(panel)
+	menu_box = VBoxContainer.new()
+	menu_box.add_theme_constant_override("separation", 12)
+	menu_box.custom_minimum_size = Vector2(420, 0)
+	panel.add_child(menu_box)
+	menu_title = Label.new()
+	menu_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu_title.add_theme_font_size_override("font_size", 46)
+	menu_title.add_theme_color_override("font_color", Color(1, 0.95, 0.88))
+	menu_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	menu_box.add_child(menu_title)
+	menu_text = Label.new()
+	menu_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu_text.add_theme_font_size_override("font_size", 19)
+	menu_text.add_theme_color_override("font_color", Color(0.82, 0.84, 0.88))
+	menu_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	menu_box.add_child(menu_text)
+
+
+func _hide_menu() -> void:
+	screen = ""
+	if overlay:
+		overlay.visible = false
+	if hud:
+		hud.visible = state == "play"
+
+
+func _clear_items() -> void:
+	for it in menu_items:
+		it["button"].queue_free()
+	menu_items.clear()
+	menu_index = 0
+
+
+func _add_item(text: String, action: String, kind: String = "button") -> void:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 24)
+	b.add_theme_color_override("font_color", Color(0.95, 0.95, 0.97))
+	b.add_theme_color_override("font_hover_color", Color.WHITE)
+	b.add_theme_color_override("font_pressed_color", Color.WHITE)
+	for st in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(st, _button_style(false))
+	var i := menu_items.size()
+	b.pressed.connect(_activate.bind(i))
+	b.mouse_entered.connect(_select.bind(i))
+	menu_box.add_child(b)
+	menu_items.append({"button": b, "action": action, "kind": kind})
+
+
+func _select(i: int) -> void:
+	if menu_items.is_empty():
+		return
+	menu_index = wrapi(i, 0, menu_items.size())
+	for k in menu_items.size():
+		var b: Button = menu_items[k]["button"]
+		var sel: bool = k == menu_index
+		for st in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(st, _button_style(sel))
+
+
+func _show_screen(kind: String, text: String = "") -> void:
+	screen = kind
+	overlay.visible = true
+	if hud:
+		hud.visible = false
+	_clear_items()
+	menu_text.text = ""
+	var game_title := title if title != "" else "Гра"
+	match kind:
+		"menu":
+			state = "menu"
+			menu_title.text = game_title
+			menu_text.text = "Зібрано в Haviton"
+			_add_item("Грати", "play")
+			_add_item("Налаштування", "settings")
+			_add_item("Титри", "credits")
+			_add_item("Вийти", "quit")
+			menu_back = ""
+		"pause":
+			state = "pause"
+			menu_title.text = "Пауза"
+			menu_text.text = ("Монети: %d / %d" % [coins, coins_total]) if coins_total > 0 else ""
+			_add_item("Продовжити", "resume")
+			_add_item("Почати рівень знову", "restart")
+			_add_item("Налаштування", "settings")
+			_add_item("Головне меню", "to_menu")
+			menu_back = "resume"
+		"win":
+			menu_title.text = text if text != "" else "Перемога!"
+			menu_text.text = ("Зібрано монет: %d з %d" % [coins, coins_total]) if coins_total > 0 else "Рівень пройдено"
+			_add_item("Грати знову", "restart")
+			_add_item("Головне меню", "to_menu")
+			menu_back = "to_menu"
+		"lose":
+			menu_title.text = "Поразка"
+			menu_text.text = text
+			_add_item("Спробувати знову", "restart")
+			_add_item("Головне меню", "to_menu")
+			menu_back = "to_menu"
+		"settings":
+			_came_from = state
+			state = "settings"
+			menu_title.text = "Налаштування"
+			menu_text.text = "◀ ▶ або A/D — змінити гучність"
+			_add_item(_volume_text("sfx"), "sfx", "slider")
+			_add_item(_volume_text("music"), "music", "slider")
+			_add_item("Назад", "back_settings")
+			menu_back = "back_settings"
+		"credits":
+			_came_from = state
+			state = "credits"
+			menu_title.text = "Титри"
+			menu_text.text = _credits_text()
+			_add_item("Назад", "back_credits")
+			menu_back = "back_credits"
+	_select(0)
+	_send({"type": "game", "event": "screen", "screen": kind})
+
+
+func _volume_text(key: String) -> String:
+	var label := "Звуки" if key == "sfx" else "Музика"
+	return "%s:  ◀ %d%% ▶" % [label, int(round(settings[key] * 100))]
+
+
+func _credits_text() -> String:
+	var lines := []
+	lines.append(title if title != "" else "Гра")
+	lines.append("Зроблено в Haviton · рушій Godot Engine (MIT)")
+	if FileAccess.file_exists(CREDITS_PATH):
+		var data = JSON.parse_string(FileAccess.get_file_as_string(CREDITS_PATH))
+		var items = data.get("items", data) if typeof(data) == TYPE_DICTIONARY else data
+		if typeof(items) == TYPE_ARRAY and not items.is_empty():
+			lines.append("")
+			lines.append("Ресурси:")
+			for it in items:
+				if typeof(it) == TYPE_DICTIONARY:
+					lines.append("%s — %s (%s, %s)" % [it.get("name", "?"), it.get("author", "?"),
+						it.get("license", "?"), it.get("source", "?")])
+	return "\n".join(lines)
+
+
+func _menu_input() -> void:
+	if menu_items.is_empty():
+		return
+	if Input.is_action_just_pressed("hv_forward"):
+		_select(menu_index - 1)
+	elif Input.is_action_just_pressed("hv_back"):
+		_select(menu_index + 1)
+	elif Input.is_action_just_pressed("hv_left") or Input.is_action_just_pressed("hv_right"):
+		var it = menu_items[menu_index]
+		if it["kind"] == "slider":
+			var step := -0.1 if Input.is_action_just_pressed("hv_left") else 0.1
+			_change_volume(it, step)
+	elif Input.is_action_just_pressed("hv_accept") or Input.is_action_just_pressed("hv_jump"):
+		_activate(menu_index)
+	elif Input.is_action_just_pressed("hv_pause") and menu_back != "":
+		_do(menu_back)
+
+
+func _change_volume(it: Dictionary, step: float) -> void:
+	var key: String = it["action"]
+	settings[key] = clamp(snappedf(settings[key] + step, 0.1), 0.0, 1.0)
+	it["button"].text = _volume_text(key)
+	_apply_volume()
+	_save_settings()
+
+
+func _activate(i: int) -> void:
+	if i < 0 or i >= menu_items.size():
+		return
+	_select(i)
+	var it = menu_items[i]
+	if it["kind"] == "slider":      # клік мишею по повзунку — по колу +10 %
+		var key: String = it["action"]
+		settings[key] = 0.0 if settings[key] >= 0.999 else settings[key]
+		_change_volume(it, 0.1)
+		return
+	_do(it["action"])
+
+
+func _do(action: String) -> void:
+	match action:
+		"play", "resume":
+			state = "play"
+			_hide_menu()
+			_send({"type": "game", "event": "screen", "screen": "play"})
+		"restart":
+			_restart()
+		"to_menu":
+			get_tree().reload_current_scene()      # новий запуск рівня починається з меню
+		"settings":
+			_show_screen("settings")
+		"credits":
+			_show_screen("credits")
+		"back_settings", "back_credits":
+			_show_screen("pause" if _came_from == "pause" else "menu")
+		"quit":
+			get_tree().quit()
 
 
 # ------------------------------------------------------------------ автоперевірка рівня
@@ -515,6 +830,7 @@ func _bridge(delta: float) -> void:
 			connected = true
 			_send({"type": "hello", "mode": "game", "godot": Engine.get_version_info().get("string", ""),
 				"coins_total": coins_total})
+			_send({"type": "game", "event": "screen", "screen": screen if screen != "" else "play"})
 		while ws.get_available_packet_count() > 0:
 			var pkt := ws.get_packet()
 			if ws.was_string_packet():

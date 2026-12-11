@@ -11,7 +11,9 @@ KEYS = {
     Qt.Key_W: "forward", Qt.Key_Up: "forward", Qt.Key_S: "back", Qt.Key_Down: "back",
     Qt.Key_A: "left", Qt.Key_Left: "left", Qt.Key_D: "right", Qt.Key_Right: "right",
     Qt.Key_Space: "jump", Qt.Key_Q: "cam_left", Qt.Key_E: "cam_right",
+    Qt.Key_Return: "accept", Qt.Key_Enter: "accept", Qt.Key_Escape: "pause", Qt.Key_P: "pause",
 }
+SCREENS = {"menu": "головне меню", "pause": "пауза", "settings": "налаштування", "credits": "титри"}
 
 
 class GamePlayView(SceneView):
@@ -128,6 +130,12 @@ class GameTab(QWidget):
                 self.result = "★ перемога"
             elif ev == "lose":
                 self.result = "× " + str(m.get("text", "поразка"))
+            elif ev == "screen":
+                scr = str(m.get("screen", ""))
+                if scr in SCREENS:
+                    self.result = SCREENS[scr] + " · Enter — вибрати, стрілки — рух по меню"
+                elif scr == "play":
+                    self.result = ""
             self._on_state(self.link.state)
         elif m.get("type") == "hello":
             self.result = ""

@@ -346,6 +346,9 @@ class Agent:
         (godot_dir / "haviton").mkdir(parents=True, exist_ok=True)
         safe_io.write_text(godot_dir / "haviton" / f"level_{s['version_code']}.json", level_doc)
         safe_io.write_text(godot_dir / "haviton" / "level.json", level_doc)
+        credits_src = root / "assets" / "credits.json"      # титри гри: автори моделей і звуків
+        if credits_src.exists():
+            safe_io.write_text(godot_dir / "haviton" / "credits.json", credits_src.read_text(encoding="utf-8"))
         roles_txt = ", ".join(f"{k} {v}" for k, v in sorted(roles_found.items()))
         msg = f"Збудовано: об'єктів {len(level)} ({roles_txt}), скриптів {len(scripts)}. {data.get('notes', '')}".strip()
         log = [("ok", msg)]

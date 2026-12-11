@@ -343,13 +343,42 @@ if godot_exe:
     print("Гра:", win.game_link.state, "кадр:", win.game_view.image is not None)
     assert win.game_link.connected, f"гра не вийшла на зв'язок: {win.game_link.state}"
     QTest.qWait(1500)
+
+    def press(action, wait=700):
+        win.game_link.key(action, True)
+        QTest.qWait(120)
+        win.game_link.key(action, False)
+        QTest.qWait(wait)
+
+    def screens():
+        return [m.get("screen") for m in gm if m.get("event") == "screen"]
+
+    print("екрани гри:", screens())
+    assert "menu" in screens(), "гра мала почати з головного меню"
+    shot(win.game_tab, "20_menu_holovne.png")
+    press("back")                                 # Налаштування
+    press("accept")
+    press("right")                                # гучність звуків +10 %
+    shot(win.game_tab, "21_menu_nalashtuvannia.png")
+    press("pause")                                # Esc — назад у меню
+    press("back")
+    press("back")                                 # Титри
+    press("accept")
+    shot(win.game_tab, "22_menu_tytry.png")
+    press("pause")
+    press("accept", 1200)                         # Грати
+    assert screens()[-1] == "play", f"гра не почалася з меню: {screens()}"
     win.game_link.key("forward", True)
     QTest.qWait(1600)
     win.game_link.key("forward", False)
     QTest.qWait(1500)
     shot(win, "14_hra.png")
     shot(win.game_tab, "14_hra_zblyzka.png")
-    print("події гри:", [m.get("event") or m.get("type") for m in gm][-6:])
+    press("pause", 1000)                          # Esc у грі — пауза
+    assert screens()[-1] == "pause", f"Esc мав поставити паузу: {screens()}"
+    shot(win.game_tab, "23_menu_pauza.png")
+    press("accept", 800)                          # Продовжити
+    print("події гри:", [m.get("event") or m.get("type") for m in gm][-8:], "· екрани:", screens())
     win.game_link.stop()
     QTest.qWait(500)
 
