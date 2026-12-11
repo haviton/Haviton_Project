@@ -365,10 +365,10 @@ if godot_exe:
             shot(win.game_tab, "24_epilepsiia.png")
         if screens() and screens()[-1] == "splash":
             shot(win.game_tab, "25_zastavka.png")
-        if screens() and screens()[-1] in ("epilepsy", "splash"):
-            press("accept", 900)
+        if screens() and screens()[-1] == "epilepsy":
+            press("accept", 900)                   # попередження пропускаємо клавішею
         else:
-            QTest.qWait(500)
+            QTest.qWait(500)                       # заставка сама переходить у меню за 3 с
     print("екрани гри:", screens())
     assert {"epilepsy", "splash"} & set(screens()), "мали бути попередження або заставка"
     assert screens()[-1] == "menu", "гра мала дійти до головного меню"
