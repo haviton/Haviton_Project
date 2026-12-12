@@ -1431,8 +1431,14 @@ func _show_screen(kind: String, text: String = "") -> void:
 			menu_title.text = "Клавіші"
 			menu_text.text = "Enter — змінити клавішу, потім натисніть нову (Esc — скасувати)." + \
 				("\nУ вкладці «Гра» Haviton клавіші міняються лише у вікні гри." if _hidden else "")
+			var grid := GridContainer.new()       # дві колонки — щоб влізло й у мале вікно
+			grid.columns = 2
+			grid.add_theme_constant_override("h_separation", 8)
+			grid.add_theme_constant_override("v_separation", 6)
+			menu_box.add_child(grid)
+			_extra_nodes.append(grid)
 			for pair in BIND_ACTIONS:
-				_add_item(_bind_text(str(pair[0])), "bind:" + str(pair[0]), "bind")
+				_add_item(_bind_text(str(pair[0])), "bind:" + str(pair[0]), "bind", grid)
 			_add_item("Скинути до стандартних", "reset_keys")
 			_add_item("Назад", "back_keys")
 			menu_back = "back_keys"

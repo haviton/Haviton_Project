@@ -341,6 +341,7 @@ if godot_exe:
     for _ in range(16):
         QTest.qWait(250)
     shot(win.scene_tab, "34_scena_riven2.png")
+    print("журнал Godot (сцена):", " ⏎ ".join(win.godot_log.toPlainText().splitlines()[-12:])[:1500])
     win.scene_tab._show_level(0)
 
     # --- вкладка «Гра»: справжня гра з рівня агента ---
