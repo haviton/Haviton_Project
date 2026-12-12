@@ -76,6 +76,9 @@ def main() -> int:
                                                 "(панель завдань Windows).")
         return 0
 
+    # фонові завдання (агент, бібліотеки, оновлення, чат) не мають чекати одне одного навіть на 2 ядрах
+    pool = QThreadPool.globalInstance()
+    pool.setMaxThreadCount(max(8, pool.maxThreadCount()))
     win = MainWindow()
     win.show()
     code = app.exec()

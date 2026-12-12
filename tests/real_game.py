@@ -115,6 +115,7 @@ QTest.qWait(1000)
 shot(win, "real_3_hra.png")
 win.game_link.stop()
 
+win._quiet_build = True                 # без вікна «Гру зібрано» (тест без людини)
 win.game_tab.btn_build.click()
 t = time.monotonic()
 while win.builder.busy and time.monotonic() - t < 1500:

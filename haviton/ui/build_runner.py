@@ -34,6 +34,10 @@ class BuildRunner(QObject):
         self.busy = False
         self._job = None
         self.last: dict = {}
+        # Окремий потік лише для збирання: на планшеті з 2 ядрами спільний пул зайнятий агентом
+        # (запит до ШІ триває хвилини), і збирання чекало б у черзі, нічого не показуючи.
+        self.pool = QThreadPool(self)
+        self.pool.setMaxThreadCount(1)
 
     def start(self) -> bool:
         if self.busy or not self.orc.project:
@@ -43,7 +47,7 @@ class BuildRunner(QObject):
         self._job = _Job(self.orc)
         self._job.sig.line.connect(self.line)
         self._job.sig.done.connect(self._done)
-        QThreadPool.globalInstance().start(self._job)
+        self.pool.start(self._job)
         return True
 
     def _done(self, res: dict):
@@ -53,4 +57,4 @@ class BuildRunner(QObject):
         self.finished.emit(res)
 
     def wait(self, ms: int = 900000) -> bool:
-        return QThreadPool.globalInstance().waitForDone(ms)
+        return self.pool.waitForDone(ms)

@@ -1221,6 +1221,25 @@ class MainWindow(QMainWindow):
         if res.get("ok"):
             self.orc.corridor.log("ok", f"📦 {res.get('report')}: {res.get('installer') or res.get('exe')}")
         self.refresh_all()
+        if getattr(self, "_quiet_build", False):
+            return
+        target = res.get("installer") or res.get("exe") or ""
+        box = QMessageBox(self)
+        box.setWindowTitle(APP_NAME)
+        if res.get("ok") and target:
+            box.setIcon(QMessageBox.Information)
+            box.setText("Гру зібрано!")
+            box.setInformativeText(f"{res.get('report', '')}\n\nФайл: {target}")
+            open_btn = box.addButton("Відкрити теку з грою", QMessageBox.AcceptRole)
+            box.addButton("Закрити", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is open_btn:
+                self._open_folder(str(Path(target).parent))
+        else:
+            box.setIcon(QMessageBox.Warning)
+            box.setText("Гру не зібрано")
+            box.setInformativeText(res.get("report", "") + "\n\nПодробиці — у консолі, вкладка «Godot».")
+            box.exec()
 
     def unstick(self, hint: str):
         self.orc.corridor.unstick(hint)
