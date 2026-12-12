@@ -208,6 +208,7 @@ func _handle(cmd: Dictionary) -> void:
 			_update_camera()
 		"focus":
 			_frame_all()
+			_send({"type": "focused", "count": models.size()})
 		"idle":
 			# Поки йде гра, перегляд сцени «спить», щоб два Godot не ділили процесор.
 			if bool(cmd.get("on", true)):

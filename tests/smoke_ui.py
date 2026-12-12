@@ -337,10 +337,15 @@ if godot_exe:
     win.scene_tab.refresh_levels()
     assert win.scene_tab.levels.count() == 3, "у сцені мав бути перемикач із 3 рівнями"
     win.scene_tab.levels.setCurrentIndex(1)
+    vm = []
+    win.godot.message.connect(lambda m: vm.append(m))
+    frames_before = getattr(win.godot, "frames_received", 0)
     win.scene_tab._show_level(1)                 # рівень 2: пагорби, ставок, ліс, живі пірати
     for _ in range(16):
         QTest.qWait(250)
     shot(win.scene_tab, "34_scena_riven2.png")
+    print("відповіді сцени:", [(m.get("type"), m.get("count")) for m in vm if m.get("type") != "pong"][-6:],
+          "кадрів:", getattr(win.godot, "frames_received", 0) - frames_before)
     print("журнал Godot (сцена):", " ⏎ ".join(win.godot_log.toPlainText().splitlines()[-12:])[:1500])
     win.scene_tab._show_level(0)
 
