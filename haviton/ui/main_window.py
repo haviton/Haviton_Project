@@ -143,6 +143,10 @@ class MainWindow(QMainWindow):
         self._auto_timer.timeout.connect(self._auto_updates)
         self._auto_timer.start(6 * 3600 * 1000)
         QTimer.singleShot(8000, self._auto_updates)
+        self._resume_dismissed = False
+        self._live_timer = QTimer(self)          # живий рядок «Агент думає… 0:42 · що робить · токени»
+        self._live_timer.timeout.connect(self._tick_live)
+        self._live_timer.start(1000)
 
         self._append_log("Станцію запущено. Створіть гру кнопкою «＋ Нова гра» або виберіть наявну.")
         self.refresh_all()
@@ -234,6 +238,8 @@ class MainWindow(QMainWindow):
         self.overview.card_rules.clicked.connect(self._open_rules)
         self.overview.card_feedback.clicked.connect(self.open_feedback)
         d.take_feedback.connect(self._take_feedback)
+        d.resume.connect(self._resume)
+        d.keep_paused.connect(self._keep_paused)
         self._pending_feedback: list[dict] = []
         self.scene_tab = SceneTab(self.godot, self.orc)
         self.scene_view = self.scene_tab.view
@@ -839,6 +845,48 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.code_view)
         self.code_view.open_file(self.orc.project.root / file, line, same)
 
+    # ================================================================ живий стан агента
+    def _live_text(self) -> str:
+        import time as _time
+        if not self.agent.busy:
+            return ""
+        live = getattr(self.agent.agent, "live", None) or {}
+        sec = int(_time.monotonic() - float(live.get("started") or _time.monotonic()))
+        tok = ""
+        if live.get("tin") or live.get("tout"):
+            tok = f" · ↑{live['tin']:,} ↓{live['tout']:,} токенів".replace(",", " ")
+        what = live.get("what") or "працює"
+        return f"◆ Агент думає… {sec // 60}:{sec % 60:02d} · {what}{tok}"
+
+    def _live_html(self) -> str:
+        t = self._live_text()
+        return f"<br><span style='color:{theme.C['accent']}'><b>{t}</b></span>" if t else ""
+
+    def _tick_live(self):
+        if not self.agent.busy:
+            if getattr(self, "_live_was", False):
+                self._live_was = False
+                self.refresh_all()
+            return
+        self._live_was = True
+        t = self._live_text()
+        self.stage_label.setText(t)
+        run = self.orc.corridor
+        stage = run.current()
+        color = theme.C["accent"]
+        self.overview.agent_status.setText(
+            f"<span style='color:{color}'>●</span> Агент: <b>{run.status}</b>"
+            + (f" · етап «{stage.title}»" if stage else "")
+            + (f" · спроба {run.attempts + 1} з 3" if run.attempts else "") + self._live_html())
+
+    def _resume(self):
+        self._resume_dismissed = False
+        self._start()
+
+    def _keep_paused(self):
+        self._resume_dismissed = True
+        self.refresh_all()
+
     # ================================================================ автоматичні оновлення
     @staticmethod
     def _auto_on(key: str) -> bool:
@@ -1050,7 +1098,8 @@ class MainWindow(QMainWindow):
         stage = run.current()
         ov.agent_status.setText(f"<span style='color:{color}'>●</span> Агент: <b>{run.status}</b>"
                                 + (f" · етап «{stage.title}»" if stage else "")
-                                + (f" · спроба {run.attempts + 1} з 3" if run.attempts else ""))
+                                + (f" · спроба {run.attempts + 1} з 3" if run.attempts else "")
+                                + self._live_html())
         icons = {"ok": "✓", "fail": "×", "back": "↺", "human": "👤", "ai": "◆", "info": "·", "scope": "⚠"}
         cols = {"ok": theme.OK, "fail": theme.ERR, "back": theme.WARN, "human": theme.BLUE, "scope": theme.WARN}
         lines = []
@@ -1060,7 +1109,8 @@ class MainWindow(QMainWindow):
             lines.append(f"<span style='color:{col}'>{icons.get(e.kind, '·')}</span> "
                          f"<span style='color:{theme.C['muted']}'>р{e.version + 1}·к{e.lap}·{e.stage}</span> {text}")
         ov.events.setText("<br>".join(lines) or "<span style='color:gray'>Натисніть «▶ Старт» — агент почне з «Задуму».</span>")
-        ov.decision.show_for(run, len(self.orc.feedback.new()) if self.orc.project else 0)
+        ov.decision.show_for(run, len(self.orc.feedback.new()) if self.orc.project else 0,
+                             resume=not self.agent.busy and not self._resume_dismissed)
 
     def approve_passport_and_continue(self):
         p = self.orc.passport

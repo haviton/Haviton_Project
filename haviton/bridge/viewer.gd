@@ -310,7 +310,7 @@ func _spawn_special(cmd: Dictionary) -> Node3D:
 		var n := Props.make_prop(shape, cmd)
 		n.position = Props.pos_of(cmd)
 		return n
-	if str(cmd.get("role", "")) == "player" and shape in ["capsule", "character", "box"]:
+	if str(cmd.get("role", "")) in ["player", "npc"] and shape in ["capsule", "character", "box"]:
 		var hero := Props.make_humanoid(1.6, Color.from_string(str(cmd.get("color", "")), Color(0.94, 0.54, 0.17)))
 		hero.position = Props.pos_of(cmd)
 		return hero

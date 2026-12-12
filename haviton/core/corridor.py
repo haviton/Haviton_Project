@@ -128,6 +128,19 @@ class Corridor:
         c.events = [RunEvent(**{k: e.get(k) for k in fields}) for e in data.get("events", []) if isinstance(e, dict)]
         if c.status == RUNNING:
             c.status = PAUSED          # програму закрили посеред роботи
+        infl = Path(project_root) / "agent" / "inflight.json"
+        if infl.exists():              # крок обірвався (вимкнули світло, закрили) — оплачені токени враховуємо
+            try:
+                d = json.loads(infl.read_text(encoding="utf-8"))
+                c.tokens_in += max(int(d.get("tin", 0)), 0)
+                c.tokens_out += max(int(d.get("tout", 0)), 0)
+                c.events.append(RunEvent(dt.datetime.now().strftime("%d.%m %H:%M:%S"), c.version, c.lap,
+                                         c.stages[c.stage].title, "info",
+                                         f"Крок обірвався — враховано витрачені токени: ↑{d.get('tin', 0)} ↓{d.get('tout', 0)}"))
+            except (OSError, ValueError, TypeError):
+                pass
+            infl.unlink(missing_ok=True)
+            c.save()
         c._update_states()
         return c
 

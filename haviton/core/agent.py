@@ -10,6 +10,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -28,7 +29,8 @@ MAX_TOKENS = 6000          # перший запит
 MAX_TOKENS_CAP = 16000     # якщо відповідь обрізано — повторюємо з більшим лімітом, але не вище цього
 
 SHAPES = {"box", "sphere", "cylinder", "capsule", "plane", "tree", "pine", "rock", "bush", "character"}
-ROLES = {"player", "enemy", "goal", "pickup", "hazard", "ground", "obstacle", "decor", "terrain", "water"}
+ROLES = {"player", "enemy", "goal", "pickup", "hazard", "ground", "obstacle", "decor", "terrain", "water", "npc",
+         "item", "checkpoint"}
 SKIES = {"day", "evening", "night", "fog"}
 MOODS = {"calm", "happy", "tense", "mystery", "epic"}
 SFX = ["step", "jump", "coin", "win", "lose", "click", "hit", "splash"]
@@ -144,6 +146,7 @@ def _json_from(text: str):
 class Agent:
     def __init__(self, orchestrator):
         self.orc = orchestrator
+        self.live = {"what": "", "started": 0.0, "tin": 0, "tout": 0, "asking": False}
 
     @property
     def run(self) -> Corridor:
@@ -170,6 +173,7 @@ class Agent:
             "budget_left": orc.budget_left(),
             "rules_md": rules.text(root),
             "scope_hint": run.scope_hint,
+            "design_file": run.design_file,
             "game_info": orc.game_info() if hasattr(orc, "game_info") else {},
             "price_in": pin,
             "price_out": pout,
@@ -185,7 +189,10 @@ class Agent:
             "passport_approved": bool(orc.passport and orc.passport.approved),
             "sources_md": orc.sources.to_markdown() if orc.sources else "",
             "design_text": design_text, "assets": assets, "sounds": sounds,
-            "textures": texture_files(root), "root": str(root), "title": orc.project.name,
+            "textures": texture_files(root),
+            "skies": sorted(p.relative_to(root).as_posix() for p in (root / "assets" / "textures" / "sky").rglob("*")
+                            if p.suffix.lower() in (".hdr", ".exr")) if (root / "assets" / "textures" / "sky").exists()
+            else [], "root": str(root), "title": orc.project.name,
             "godot_exe": godot.value("godot_path"), "godot_connected": self._godot_connected(),
             "last_scripts": list(getattr(self, "last_scripts", [])),
             "source_texts": [(x.title, str(orc.sources.text_path(x.id))) for x in orc.sources.ready()]
@@ -199,9 +206,21 @@ class Agent:
         return bool(link and link.connected)
 
     # ================================================================ робота (фоновий потік)
+    STAGE_TITLES = {"idea": "Задум", "design": "Дизайн", "build": "Будівництво", "check": "Перевірка",
+                    "review": "Оцінка"}
+
+    def _say(self, what: str) -> None:
+        """Що агент робить просто зараз — для живого рядка у вікні (читається з головного потоку)."""
+        if getattr(self, "live", None) is None:
+            self.live = {"what": "", "started": time.monotonic(), "tin": 0, "tout": 0, "asking": False}
+        self.live["what"] = what
+
     def work(self, s: dict) -> StepResult:
         stage = s["stage"]
         self._step_tokens = [0, 0]
+        self._inflight = Path(s["root"]) / "agent" / "inflight.json" if s.get("root") else None
+        self.live = {"what": self.STAGE_TITLES.get(stage, stage), "started": time.monotonic(), "tin": 0, "tout": 0,
+                     "asking": False}
         try:
             story_log, story_tokens = self._story(s) if stage in ("idea", "design") else ([], (0, 0))
             res = {"idea": self._idea, "design": self._design, "build": self._build,
@@ -232,8 +251,11 @@ class Agent:
             system += "\n\nПРАВИЛА ПРОЄКТУ (від людини — дотримуйся їх завжди):\n" + s["rules_md"]
         tin = tout = 0
         limit = MAX_TOKENS
+        live = getattr(self, "live", None)
         while True:
             self._budget_guard(s)
+            if live is not None:
+                live["asking"] = True
             reply = ask(s["provider"], s["model"], s["api_key"], system, [{"role": "user", "content": prompt}],
                         max_tokens=limit, timeout=300)
             tin, tout = tin + reply.input_tokens, tout + reply.output_tokens
@@ -241,6 +263,17 @@ class Agent:
             if steps is not None:
                 steps[0] += reply.input_tokens
                 steps[1] += reply.output_tokens
+                live = getattr(self, "live", None)
+                if live is not None:
+                    live["tin"], live["tout"] = steps
+                # витрати пишемо одразу після кожного запиту: якщо зникне світло, оплачене не загубиться
+                infl = getattr(self, "_inflight", None)
+                if infl is not None and (steps[0] or steps[1]):
+                    try:
+                        infl.parent.mkdir(parents=True, exist_ok=True)
+                        infl.write_text(json.dumps({"tin": steps[0], "tout": steps[1]}), encoding="utf-8")
+                    except OSError:
+                        pass
             if not (reply.ok and reply.truncated):
                 return reply.ok, reply.text, (tin, tout)
             if limit >= MAX_TOKENS_CAP:
@@ -268,6 +301,7 @@ class Agent:
         tin = tout = 0
         notes = []
         for i, part in enumerate(parts, 1):
+            self._say(f"Читаю джерела · частина {i} з {len(parts)}")
             ok, out, (a, b) = self._ask(dict(s, stage="story_map"), story.map_prompt(i, len(parts), part))
             tin, tout = tin + a, tout + b
             if not ok:
@@ -352,7 +386,8 @@ class Agent:
         textures_txt = "\n".join(f"- {Path(a).parent.name}" for a in s.get("textures", [])) or "(немає)"
         return (
             "Збудуй грабельний рівень для Godot 4 за дизайн-документом. Відповідай ЛИШЕ JSON:\n"
-            '{"title": "назва рівня", "sky": "day|evening|night|fog", "music": "calm|happy|tense|mystery|epic або '
+            '{"title": "назва рівня", "quest": "завдання рівня", "sky": "day|evening|night|fog або назва неба з бібліотеки", '
+            '"music": "calm|happy|tense|mystery|epic або '
             'назва музики з бібліотеки", "sounds": {"coin": "назва звуку з бібліотеки", ...} (необов’язково), '
             '"notes": "що зроблено", "objects": [{"id": "унікальна_назва", "role": "player|enemy|goal|pickup|hazard|'
             'ground|obstacle|decor|terrain|water", "shape": "box|sphere|cylinder|capsule|plane|tree|pine|rock|bush|'
@@ -364,6 +399,13 @@ class Agent:
             "щонайменше один goal (дійти — перемога), enemy ходить туди-сюди на вектор patrol (торкнувся героя — "
             "поразка; shape character — людиноподібний ворог з анімацією ходьби), pickup — монети, hazard — "
             "небезпека, obstacle і ground — тверді, decor — без зіткнень.\n"
+            "ІСТОРІЯ В РІВНІ: \"quest\": \"коротке завдання рівня\" (видно гравцеві). npc — персонаж, з яким можна "
+            "поговорити (shape character, \"name\": \"Ім'я\", \"dialog\": [\"репліка 1\", \"репліка 2\"] — 1–4 короткі "
+            "репліки, що підказують завдання). item — предмет, який герой підбирає (\"item\": \"Ключ\"). Поле \"requires\": "
+            "\"Ключ\" у obstacle робить його брамою/дверима, що відчиняються цим предметом, а в goal — ціль "
+            "зараховується лише з предметом. checkpoint — контрольна точка (після поразки гра починається з неї).\n"
+            "ВОРОГИ: \"behavior\": \"chase\" — вартовий помічає героя (\"sight\": відстань у метрах, типово 6), "
+            "женеться за ним і повертається на маршрут, якщо загубив; без behavior — просто ходить туди-сюди.\n"
             "ЛАНДШАФТ: terrain — пагорби: size [ширина, 0, довжина] у метрах (до 120), height — висота пагорбів, "
             "seed — число для форми, color — колір трави; біля об'єктів гри й на шляху героя до цілі гра сама "
             "робить рівно. water — вода: position — рівень поверхні (напр. y = 0.3), size [ширина, глибина, "
@@ -380,6 +422,8 @@ class Agent:
             "game.add_coin(), game.play_sound(\"" + "|".join(SFX) + "\"). Скрипти лише в scripts/. "
             "Заборонено: OS.execute та інші системні виклики, FileAccess, "
             "DirAccess, мережа, Expression, set_script, load не з res:// — такий скрипт відхилю.\n"
+            "НЕБО з бібліотеки гри (поле sky): " + (", ".join(Path(x).parent.name for x in s.get("skies", [])) or "(немає)")
+            + "\n"
             "ЗВУК: звуки подій (" + ", ".join(SFX) + ") і музику гра синтезує сама; поле sounds/music — лише якщо "
             f"хочеш звук із бібліотеки гри:\n{sounds_txt}\n"
             "ТЕКСТУРИ: поле \"texture\": \"назва\" у простої фігури (box, sphere, cylinder, plane) накладає картинку "
@@ -425,9 +469,15 @@ class Agent:
         notes: list[str] = []
         roles_total: dict[str, int] = {}
         kept, asked = [], []
+        stamp = f"{s.get('design_file', '')}|коло {s.get('lap', 1)}"   # мітка: рівень збудовано за цим дизайном
         for li, desc in enumerate(plan, 1):
             old = prev[li - 1] if li - 1 < len(prev) else None
-            if old is not None and li not in rebuild:
+            resumed = old is not None and not s["errors"] and old.get("stamp") == stamp
+            if resumed:
+                self._say(f"Будівництво · рівень {li} з {len(plan)} уже збудовано до перерви — беру його")
+            else:
+                self._say(f"Будівництво · рівень {li} з {len(plan)}: {level_name(desc, li)}")
+            if old is not None and (li not in rebuild or resumed):
                 levels.append(old)          # цей рівень без помилок — не чіпаємо (і не платимо за нього)
                 kept.append(li)
                 self._count_roles(old.get("objects", []), roles_total)
@@ -451,6 +501,7 @@ class Agent:
                 return StepResult("stuck", [("fail", f"ШІ-модель недоступна: {text}")], tokens=(tin, tout))
             data = _json_from(text)
             if old is not None and data.get("keep") is True and not data.get("objects"):
+                old = dict(old, stamp=stamp)
                 levels.append(old)          # модель сказала: цей рівень лишити як є
                 kept.append(li)
                 self._count_roles(old.get("objects", []), roles_total)
@@ -466,10 +517,20 @@ class Agent:
             for k, v in roles.items():
                 roles_total[k] = roles_total.get(k, 0) + v
             lvl = {"title": str(data.get("title") or (old or {}).get("title") or level_name(desc, li))[:60],
-                   "chapter": chapter, "chapter_title": s.get("version_title", ""), "objects": objects}
-            sky = str(data.get("sky", "") or (old or {}).get("sky", "")).lower()
-            if sky in SKIES:
-                lvl["sky"] = sky
+                   "chapter": chapter, "chapter_title": s.get("version_title", ""), "stamp": stamp, "objects": objects}
+            sky_raw = str(data.get("sky", "") or (old or {}).get("sky", ""))
+            if sky_raw.lower() in SKIES:
+                lvl["sky"] = sky_raw.lower()
+            elif sky_raw.startswith("res://"):
+                lvl["sky"] = sky_raw
+            elif sky_raw:
+                hdri = self._sky_ref(s, godot_dir, sky_raw)
+                if hdri:
+                    lvl["sky"] = hdri
+            if str(data.get("quest", "")).strip():
+                lvl["quest"] = str(data["quest"]).strip()[:120]
+            elif old and old.get("quest"):
+                lvl["quest"] = old["quest"]
             music = self._sound_ref(s, godot_dir, str(data.get("music", "")))
             if music:
                 lvl["music"] = music
@@ -482,6 +543,9 @@ class Agent:
                 if name in SFX and path and name not in sounds:
                     sounds[name] = path
             levels.append(lvl)
+            # кожен рівень зберігаємо одразу: після збою агент продовжить з наступного, а не почне знову
+            self._save_partial(godot_dir, s, before + levels + prev[li:] + after,
+                               len(before) + len(plan) + len(after), sounds)
             if data.get("notes"):
                 notes.append(f"{li}. {data['notes']}" if len(plan) > 1 else str(data["notes"]))
         if not sounds:
@@ -571,6 +635,21 @@ class Agent:
             shutil.copy2(src, dst)
         return f"res://assets/sounds/{src.name}"
 
+    def _sky_ref(self, s: dict, godot_dir: Path, name: str) -> str:
+        """Небо з бібліотеки (HDRI у assets/textures/sky) → res://assets/sky/файл."""
+        key = Path(name.strip()).stem.lower()
+        skies = s.get("skies", [])
+        match = next((x for x in skies if Path(x).parent.name.lower() == key or Path(x).stem.lower() == key), None) \
+            or next((x for x in skies if key and key in x.lower()), None)
+        if not match:
+            return ""
+        src = Path(s["root"]) / match
+        dst = godot_dir / "assets" / "sky" / src.name
+        if src.is_file() and not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+        return f"res://assets/sky/{src.name}"
+
     def _texture_ref(self, s: dict, godot_dir: Path, name: str) -> str:
         key = Path(name.strip()).stem.lower()
         if not key:
@@ -610,6 +689,16 @@ class Agent:
                 extra["seed"] = int(o["seed"])
             if o.get("deep"):
                 extra["deep"] = True
+            for key in ("name", "item", "requires"):
+                if o.get(key):
+                    extra[key] = str(o[key])[:40]
+            if o.get("dialog"):
+                lines = o["dialog"] if isinstance(o["dialog"], list) else [o["dialog"]]
+                extra["dialog"] = [str(x)[:240] for x in lines[:8] if str(x).strip()]
+            if str(o.get("behavior", "")).lower() == "chase":
+                extra["behavior"] = "chase"
+                if isinstance(o.get("sight"), (int, float)):
+                    extra["sight"] = float(o["sight"])
             if o.get("texture"):
                 tex = self._texture_ref(s, godot_dir, str(o["texture"]))
                 if tex:
@@ -667,7 +756,8 @@ class Agent:
             scripts = [str(p.relative_to(godot_dir)).replace("\\", "/") for p in (godot_dir / "scripts").rglob("*.gd")]
         if not exe or not Path(exe).is_file():
             return StepResult("stuck", [("fail", "Для перевірки потрібен Godot — вкажіть шлях у роз'ємі «Рушій Godot»")])
-        for rel in scripts:
+        for i, rel in enumerate(scripts, 1):
+            self._say(f"Перевірка · Godot перевіряє код {i} з {len(scripts)}: {rel}")
             rc, out = proc.run([exe, "--headless", "--path", str(godot_dir), "--check-only", "--script", f"res://{rel}"],
                                timeout=120)
             found = []
@@ -694,6 +784,7 @@ class Agent:
             rng = [f"--haviton-test-from={mine[0]}", f"--haviton-test-to={mine[-1]}"] if mine else []
             n_levels = len(mine) or n_levels
             limit = 60 + 30 * n_levels          # бот проходить рівні цього розділу підряд, до 20 с на кожен
+            self._say(f"Перевірка · бот проходить рівні розділу ({n_levels})")
             rc, out = proc.run([exe, "--headless", "--path", str(godot_dir), GAME_SCENE, "--", "--haviton-autotest", *rng],
                                timeout=limit)
             if rc == 124 and "HAVITON_AUTOTEST_" not in out:
@@ -729,6 +820,8 @@ class Agent:
         run = self.run
         run.tokens_in += r.tokens[0]
         run.tokens_out += r.tokens[1]
+        if run.root:                     # крок завершено — витрати вже в лічильнику
+            (Path(run.root) / "agent" / "inflight.json").unlink(missing_ok=True)
         for kind, text in r.log:
             run.log(kind, text)
         if r.passport_updates and self.orc.passport:

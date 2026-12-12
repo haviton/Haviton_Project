@@ -12,9 +12,11 @@ KEYS = {
     Qt.Key_A: "left", Qt.Key_Left: "left", Qt.Key_D: "right", Qt.Key_Right: "right",
     Qt.Key_Space: "jump", Qt.Key_Q: "cam_left", Qt.Key_E: "cam_right",
     Qt.Key_Return: "accept", Qt.Key_Enter: "accept", Qt.Key_Escape: "pause", Qt.Key_P: "pause",
+    Qt.Key_F: "interact",
 }
 SCREENS = {"menu": "головне меню", "pause": "пауза", "settings": "налаштування", "credits": "титри",
-           "levels": "вибір рівня", "keys": "клавіші", "feedback": "відгук", "thanks": "відгук надіслано"}
+           "levels": "вибір рівня", "keys": "клавіші", "feedback": "відгук", "thanks": "відгук надіслано",
+           "dialog": "розмова · Enter — далі", "chapter": "новий розділ"}
 
 
 class GamePlayView(SceneView):

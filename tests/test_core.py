@@ -501,4 +501,77 @@ with _tf.TemporaryDirectory() as _d:
     ok(lib.refresh() == [] and lib.get(url.id).status == url.status and "старий текст" in lib.text(url.id),
        "без інтернету посилання не ламається — лишається старий текст")
 
+# --- збій посеред будівництва: збудовані рівні не губляться, токени враховуються ---
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    asked = []
+    old_ask = _agent_mod.ask
+
+    def _flaky(p, m, k, system, msgs, **kw):
+        asked.append(msgs[0]["content"])
+        if len(asked) == 2 and "boom" in globals().get("_MODE", ""):
+            raise KeyboardInterrupt("світло вимкнули")
+        return type("R", (), {"ok": True, "truncated": False, "input_tokens": 100, "output_tokens": 50,
+                              "text": _fm.answer(system, msgs[0]["content"])})()
+    _agent_mod.ask = _flaky
+    ag = _agent_mod.Agent(type("O", (), {})())
+    base = {"stage": "build", "attempt": 1, "lap": 1, "version_code": "ch1", "version_title": "Берег",
+            "version_goal": "", "title": "Т", "passport_md": "", "sources_md": "",
+            "design_text": _fm.answer("[[stage:design]] [[chapter:1]]", ""), "design_file": "design/rozdil1_kolo1.md",
+            "assets": [], "provider": "", "model": "", "api_key": "", "sounds": [], "textures": [], "root": str(root),
+            "feedback": "", "errors": [], "godot_connected": False, "game_info": {}}
+    _MODE = "boom"
+    ag._step_tokens = [0, 0]
+    ag._inflight = root / "agent" / "inflight.json"
+    try:
+        ag._build(dict(base))
+    except KeyboardInterrupt:
+        pass
+    saved = lv.load_levels(root / "godot")
+    ok(len(saved) == 1 and saved[0]["stamp"].startswith("design/rozdil1_kolo1.md"), "рівень 1 збережено до збою")
+    infl = _json.loads((root / "agent" / "inflight.json").read_text(encoding="utf-8"))
+    ok(infl == {"tin": 100, "tout": 50}, f"витрати записано одразу після запиту: {infl}")
+    from haviton.core.corridor import Corridor as _C3
+    c3 = _C3(root=root)
+    c3.save()
+    c3 = _C3.load(root)
+    ok(c3.tokens_in == 100 and c3.tokens_out == 50 and not (root / "agent" / "inflight.json").exists(),
+       "після перезапуску токени обірваного кроку враховано")
+    _MODE = ""
+    asked.clear()
+    r = ag._build(dict(base))
+    ok(len(asked) == 1 and "[[level:2]]" in asked[0] and "лишено рівні 1" in r.log[0][1],
+       f"після збою агент продовжив з рівня 2: запитів {len(asked)}")
+    _agent_mod.ask = old_ask
+
+# --- історія в рівні: персонажі, предмети, брами, завдання, розумні вороги ---
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    old_ask = _agent_mod.ask
+    _agent_mod.ask = lambda p, m, k, system, msgs, **kw: type("R", (), {"ok": True, "truncated": False,
+        "input_tokens": 1, "output_tokens": 1, "text": _fm.answer(system, msgs[0]["content"])})()
+    ag = _agent_mod.Agent.__new__(_agent_mod.Agent)
+    base = {"stage": "build", "attempt": 2, "lap": 1, "version_code": "ch1", "version_title": "Берег", "version_goal": "",
+            "title": "Т", "passport_md": "", "sources_md": "", "design_text": _fm.answer("[[stage:design]] [[chapter:1]]", ""),
+            "assets": [], "provider": "", "model": "", "api_key": "", "sounds": [], "textures": [], "skies": [],
+            "root": str(root), "feedback": "", "errors": [], "godot_connected": False, "game_info": {}}
+    ag._build(base)
+    l1, l2 = lv.load_levels(root / "godot")
+    by = {o["id"]: o for o in l1["objects"]}
+    ok(l1.get("quest", "").startswith("Знайди ключ"), "завдання рівня збережено")
+    ok(by["captain"]["role"] == "npc" and len(by["captain"]["dialog"]) == 2 and by["captain"]["name"] == "Капітан Смолетт",
+       "персонаж із розмовою")
+    ok(by["key"]["role"] == "item" and by["key"]["item"] == "Ключ" and by["gate"]["requires"] == "Ключ",
+       "предмет і брама, що ним відчиняється")
+    ok(by["camp"]["role"] == "checkpoint", "контрольна точка")
+    pir = next(o for o in l2["objects"] if o["id"] == "pirate_2")
+    ok(pir.get("behavior") == "chase" and pir.get("sight") == 6.0, "вартовий, що переслідує героя")
+    sky_dir = root / "assets" / "textures" / "sky" / "evening_sky"
+    sky_dir.mkdir(parents=True)
+    (sky_dir / "evening_sky_1k.hdr").write_bytes(b"#?RADIANCE")
+    ok(ag._sky_ref(dict(base, skies=["assets/textures/sky/evening_sky/evening_sky_1k.hdr"]), root / "godot",
+                   "evening_sky") == "res://assets/sky/evening_sky_1k.hdr" and
+       (root / "godot" / "assets" / "sky" / "evening_sky_1k.hdr").exists(), "небо з бібліотеки потрапляє в гру")
+    _agent_mod.ask = old_ask
+
 print(f"ЯДРО OK: перевірок {checks}")

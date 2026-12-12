@@ -281,6 +281,8 @@ class DecisionCard(QFrame):
     raise_budget = Signal()
     open_settings = Signal()
     take_feedback = Signal()          # узяти побажання з відгуків гравців
+    resume = Signal()                 # продовжити роботу з місця, де зупинилися
+    keep_paused = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -317,8 +319,8 @@ class DecisionCard(QFrame):
         self.mode = ""
         self.hide()
 
-    def show_for(self, run, new_feedback: int = 0) -> None:
-        from ..core.corridor import BUDGET, STUCK, WAITING
+    def show_for(self, run, new_feedback: int = 0, resume: bool = False) -> None:
+        from ..core.corridor import BUDGET, PAUSED, STUCK, WAITING
         c = theme.C
         stage = run.current()
         mode = ""
@@ -330,6 +332,8 @@ class DecisionCard(QFrame):
             mode = "stuck"
         elif run.status == BUDGET:
             mode = "budget"
+        elif run.status == PAUSED and resume and stage is not None:
+            mode = "resume"
         if mode != self.mode:
             self.feedback.clear()
             self.from_idea.setChecked(False)
@@ -363,8 +367,17 @@ class DecisionCard(QFrame):
             self.from_idea.show()
             self.b1.setText("✓ Прийняти розділ")
             self.b2.setText("↺ Повернути на доопрацювання")
-        elif mode == "budget":
-            self.title.setText("💰  Бюджет на цю гру вичерпано")
+        elif mode == "resume":
+            last = run.events[-1].text.split("\n")[0] if run.events else ""
+            interrupted = any("посеред кроку" in e.text or "Крок обірвався" in e.text for e in run.events[-3:])
+            self.title.setText("⏸  Роботу перервано" if interrupted else "⏸  Агент на паузі")
+            self.text.setText(f"Розділ {run.version + 1} з {run.chapter_count} «{run.version_title}» · етап "
+                              f"«{stage.title}» · коло {run.lap}.\nАгент продовжить саме з цього етапу; уже збудовані "
+                              f"рівні й витрачені токени збережено.\nОстання подія: {last[:160]}")
+            self.feedback.hide()
+            self.from_idea.hide()
+            self.b1.setText("▶ Продовжити з цього місця")
+            self.b2.setText("Залишити на паузі")
             self.text.setText(run.events[-1].text if run.events else "Агент зупинився, щоб не витратити більше, ніж ви дозволили.")
             self.feedback.hide()
             self.from_idea.hide()
@@ -391,6 +404,8 @@ class DecisionCard(QFrame):
             self.unstick.emit(txt)
         elif self.mode == "budget":
             self.raise_budget.emit()
+        elif self.mode == "resume":
+            self.resume.emit()
 
     def _b2(self):
         txt = self.feedback.toPlainText().strip()
@@ -404,6 +419,8 @@ class DecisionCard(QFrame):
                 self.feedback.setPlaceholderText("Напишіть, що змінити, — і натисніть ще раз")
         elif self.mode == "budget":
             self.open_settings.emit()
+        elif self.mode == "resume":
+            self.keep_paused.emit()
         else:
             self.open_passport.emit()
 

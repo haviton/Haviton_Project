@@ -458,6 +458,16 @@ if godot_exe:
     press("pause")
     assert wait_screen("menu"), f"Esc мав повернути в меню: {screens()}"
     assert choose(0, "play"), f"гра не почалася з меню: {screens()}"     # Грати
+    QTest.qWait(1500)
+    press("interact", 400)                        # F — поговорити з капітаном поруч
+    assert wait_screen("dialog"), f"розмова з персонажем не почалася: {screens()}"
+    QTest.qWait(1500)
+    shot(win.game_tab, "36_rozmova.png")
+    for _ in range(6):
+        if screens()[-1] == "play":
+            break
+        press("accept", 900)
+    assert wait_screen("play"), f"розмова мала закінчитися: {screens()}"
     win.game_link.key("forward", True)
     QTest.qWait(1600)
     win.game_link.key("forward", False)

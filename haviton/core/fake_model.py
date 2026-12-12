@@ -149,11 +149,21 @@ def answer(system: str, prompt: str) -> str:
         for i, z in enumerate((-1.5, -6.5, -10.5)):
             objects.append({"id": f"coin_{i + 1}", "role": "pickup", "shape": "cylinder", "size": [0.5, 0.08, 0.5],
                             "color": "#ffd23f", "position": [0, 0.6, z], "script": "scripts/coin_spin.gd"})
+        objects += [
+            {"id": "captain", "role": "npc", "shape": "character", "size": [0.6, 1.7, 0.6], "color": "#3f7fd9",
+             "position": [-1.6, 0.86, 1.2], "name": "Капітан Смолетт",
+             "dialog": ["Джиме, скриня біля маяка замкнена.", "Ключ загубили на стежці — знайди його!"]},
+            {"id": "key", "role": "item", "item": "Ключ", "shape": "box", "size": [0.35, 0.2, 0.15], "color": "#ffcc33",
+             "position": [0, 0.5, -4.5]},
+            {"id": "camp", "role": "checkpoint", "shape": "box", "size": [0.4, 1.8, 0.4], "position": [0, 0.9, -7.5]},
+            {"id": "gate", "role": "obstacle", "shape": "box", "size": [3.6, 1.6, 0.3], "color": "#6b4a2b",
+             "position": [0, 0.8, -11], "requires": "Ключ"},
+        ]
         if version not in ("v1", "ch1"):
             objects.append({"id": "barrel", "role": "obstacle", "asset": "Barrel_01", "position": [-1.4, 0, 1]})
         broken = lap == 1 and attempt == 1 and version in ("v1", "ch1")
         return json.dumps({
-            "title": "Берег", "sky": "day", "music": "calm",
+            "title": "Берег", "sky": "day", "music": "calm", "quest": "Знайди ключ і відчини браму до скрині",
             "notes": "Прототип рівня: стежка, герой, патрульні, ящики-укриття, маяк і скриня.",
             "objects": objects,
             "scripts": [{"path": "scripts/coin_spin.gd", "code": SPIN_BROKEN if broken else SPIN_OK}],
@@ -173,7 +183,7 @@ def _level_path() -> dict:
         {"id": "pirate_1", "role": "enemy", "shape": "character", "size": [0.6, 1.7, 0.6], "color": "#b3343a",
          "position": [2.2, 0.86, -5], "patrol": [-4.4, 0, 0], "speed": 0.22},
         {"id": "pirate_2", "role": "enemy", "shape": "character", "size": [0.6, 1.7, 0.6], "color": "#7a2a8c",
-         "position": [-2.2, 0.86, -10], "patrol": [4.4, 0, 0], "speed": 0.18},
+         "position": [-2.2, 0.86, -10], "patrol": [4.4, 0, 0], "speed": 0.18, "behavior": "chase", "sight": 6},
         {"id": "gate", "role": "goal", "shape": "box", "size": [1.4, 1.8, 0.3], "color": "#f2c14e",
          "position": [0, 0.92, -15]},
     ]
@@ -188,7 +198,7 @@ def _level_path() -> dict:
     for i, z in enumerate((-2.5, -7.5, -12.5)):
         objects.append({"id": f"coin2_{i + 1}", "role": "pickup", "shape": "cylinder", "size": [0.5, 0.08, 0.5],
                         "color": "#ffd23f", "position": [0, 0.6, z], "script": "scripts/coin_spin.gd"})
-    return {"title": "Стежка до маяка", "sky": "evening", "music": "tense",
+    return {"title": "Стежка до маяка", "sky": "evening", "music": "tense", "quest": "Прослизни повз піратів до воріт маяка",
             "notes": "Пагорби й ліс, ставок збоку, два пірати-патрульні, ворота маяка — ціль.", "objects": objects}
 
 
