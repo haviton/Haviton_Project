@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import glob
 import json
+import sys
 import os
 import re
 import shutil
@@ -91,6 +92,9 @@ application/product_name="{title}"
 """
 
 
+# Куди класти зібрані ігри, якщо людина не вибрала іншу теку (на Windows)
+DEFAULT_OUTPUT = r"C:\Мої ігри" if sys.platform == "win32" else ""
+
 @dataclass
 class CompilerConnector(Connector):
     id: str = "compiler"
@@ -108,7 +112,8 @@ class CompilerConnector(Connector):
                 default=r"C:\Program Files\Inno Setup 7\ISCC.exe"),
         Setting("templates_dir", "Папка шаблонів експорту Godot (порожньо — шукати автоматично)", is_folder=True),
         Setting("publisher", "Автор гри (для інсталятора)", default="haviton"),
-        Setting("output_dir", "Тека для готових ігор (порожньо — тека гри\\builds)", is_folder=True),
+        Setting("output_dir", "Тека для готових ігор (типово C:\\Мої ігри)", is_folder=True,
+                default=DEFAULT_OUTPUT),
     ])
 
     def is_configured(self) -> bool:
@@ -170,7 +175,7 @@ class CompilerConnector(Connector):
         n = int(meta.get("builds", 0)) + 1
         version = f"{n:02d}{dt.date.today():%d%m%Y}"
         name = safe_name(title)
-        custom = str(self.value("output_dir") or "").strip()
+        custom = str(self.value("output_dir") or "").strip() or DEFAULT_OUTPUT
         out_base = Path(custom).expanduser() if custom else root / "builds"
         try:
             out_base.mkdir(parents=True, exist_ok=True)
