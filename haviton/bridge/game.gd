@@ -25,6 +25,8 @@ const EPILEPSY_TEXT := "У дуже невеликої кількості люд
 	"втрату орієнтації чи свідомості — негайно припиніть гру й зверніться до лікаря.\n\n" + \
 	"Грайте в добре освітленому приміщенні, не сидьте надто близько до екрана й робіть перерви щогодини."
 const SETTINGS_PATH := "user://settings.cfg"
+const FEEDBACK_PATH := "user://feedback.json"
+const FB_TAGS := ["Легко", "Важко", "Цікаво", "Нудно", "Є помилки"]
 const ACCENT := Color(0.91, 0.47, 0.17)
 const SPEED := 5.5
 const SFX_NAMES := ["step", "jump", "coin", "win", "lose", "click", "hit", "splash"]
@@ -121,6 +123,13 @@ var sfx_pool := []
 var music: AudioStreamPlayer
 var sound_stats := {"files": 0, "synth": 0, "played": 0}
 var _step_timer := 0.0
+
+# відгук гравця
+var fb := {"rating": 4, "tags": [], "text": ""}
+var fb_input: LineEdit
+var _extra_nodes := []                # рядки-контейнери меню, які треба прибрати разом із пунктами
+var _fb_from := "pause"
+var _last_text := ""
 
 
 func _ready() -> void:
@@ -1155,6 +1164,10 @@ func _on_touch(body: Node, result: String, text: String) -> void:
 	if autotest and result == "lose":
 		return       # під час автоперевірки бот не зважає на патрульних
 	state = result
+	_last_text = text
+	if result == "lose" and not autotest:
+		var dkey := "hv_deaths_%d" % level_index
+		Engine.set_meta(dkey, int(Engine.get_meta(dkey, 0)) + 1)
 	play_sound(result)
 	_send({"type": "game", "event": result, "text": text, "coins": coins, "level": level_index + 1})
 	if not autotest:
@@ -1398,10 +1411,15 @@ func _clear_items() -> void:
 	for it in menu_items:
 		it["button"].queue_free()
 	menu_items.clear()
+	fb_input = null
+	for n in _extra_nodes:
+		if is_instance_valid(n):
+			n.queue_free()
+	_extra_nodes.clear()
 	menu_index = 0
 
 
-func _add_item(text: String, action: String, kind: String = "button") -> void:
+func _add_item(text: String, action: String, kind: String = "button", parent: Control = null) -> void:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
@@ -1414,7 +1432,11 @@ func _add_item(text: String, action: String, kind: String = "button") -> void:
 	var i := menu_items.size()
 	b.pressed.connect(_activate.bind(i))
 	b.mouse_entered.connect(_select.bind(i))
-	menu_box.add_child(b)
+	if parent:
+		b.add_theme_font_size_override("font_size", 15 if _small else 18)
+		parent.add_child(b)
+	else:
+		menu_box.add_child(b)
 	menu_items.append({"button": b, "action": action, "kind": kind})
 
 
@@ -1423,7 +1445,7 @@ func _select(i: int) -> void:
 		return
 	menu_index = wrapi(i, 0, menu_items.size())
 	for k in menu_items.size():
-		var b: Button = menu_items[k]["button"]
+		var b: Control = menu_items[k]["button"]
 		var sel: bool = k == menu_index
 		for st in ["normal", "hover", "pressed"]:
 			b.add_theme_stylebox_override(st, _button_style(sel))
@@ -1488,6 +1510,7 @@ func _show_screen(kind: String, text: String = "") -> void:
 			menu_text.text = ("Монети: %d / %d" % [coins, coins_total]) if coins_total > 0 else ""
 			_add_item("Продовжити", "resume")
 			_add_item("Почати рівень знову", "restart")
+			_add_item("Залишити відгук", "feedback")
 			_add_item("Налаштування", "settings")
 			_add_item("Головне меню", "to_menu")
 			menu_back = "resume"
@@ -1505,12 +1528,14 @@ func _show_screen(kind: String, text: String = "") -> void:
 			if not last:
 				_add_item("Наступний рівень", "next")
 			_add_item("Грати знову", "restart")
+			_add_item("Залишити відгук", "feedback")
 			_add_item("Головне меню", "to_menu")
 			menu_back = "to_menu"
 		"lose":
 			menu_title.text = "Поразка"
 			menu_text.text = text
 			_add_item("Спробувати знову", "restart")
+			_add_item("Залишити відгук", "feedback")
 			_add_item("Головне меню", "to_menu")
 			menu_back = "to_menu"
 		"settings":
@@ -1522,6 +1547,35 @@ func _show_screen(kind: String, text: String = "") -> void:
 			_add_item(_volume_text("music"), "music", "slider")
 			_add_item("Назад", "back_settings")
 			menu_back = "back_settings"
+		"feedback":
+			if state != "feedback":
+				_fb_from = state
+			state = "feedback"
+			menu_title.text = "Ваш відгук"
+			menu_text.text = "Стрілки й Enter — оцінка та позначки; коментар — клацніть і пишіть"
+			_add_item(_rating_text(), "rating", "slider")
+			var row := HFlowContainer.new()        # позначки — в один-два рядки, щоб меню влізло в мале вікно
+			row.alignment = FlowContainer.ALIGNMENT_CENTER
+			row.add_theme_constant_override("h_separation", 6)
+			row.add_theme_constant_override("v_separation", 6)
+			menu_box.add_child(row)
+			_extra_nodes.append(row)
+			for t in FB_TAGS:
+				_add_item(_tag_text(t), "tag:" + t, "toggle", row)
+			_add_input()
+			_add_item("Надіслати", "send_feedback")
+			_add_item("Назад", "back_feedback")
+			menu_back = "back_feedback"
+		"thanks":
+			menu_title.text = "Дякуємо!"
+			var where := ProjectSettings.globalize_path(FEEDBACK_PATH)
+			if connected:
+				menu_text.text = "Відгук передано в Haviton — агент врахує його в наступному колі."
+			else:
+				menu_text.text = "Відгук збережено у файлі:\n" + where + "\nНадішліть цей файл автору гри."
+				_add_item("Відкрити папку з відгуками", "open_feedback_dir")
+			_add_item("Назад", "back_feedback")
+			menu_back = "back_feedback"
 		"levels":
 			menu_title.text = "Рівні"
 			menu_text.text = "Пройдіть рівень, щоб відкрити наступний"
@@ -1612,6 +1666,10 @@ func _credits_text() -> String:
 func _menu_input() -> void:
 	if Engine.get_process_frames() == _screen_frame:
 		return
+	if fb_input and is_instance_valid(fb_input) and fb_input.has_focus():
+		if _tap("hv_pause"):         # Esc — вийти з поля коментаря
+			fb_input.release_focus()
+		return                       # літери йдуть у коментар, а не в меню
 	if menu_items.is_empty():
 		if screen in ["epilepsy", "splash"] and (_tap("hv_accept")
 				or _tap("hv_jump") or _tap("hv_pause")):
@@ -1634,8 +1692,55 @@ func _menu_input() -> void:
 		_do(menu_back)
 
 
+func _rating_text() -> String:
+	return "Оцінка:  ◀ %d з 5 ▶" % int(fb["rating"])
+
+
+func _tag_text(tag: String) -> String:
+	return ("●  " if tag in fb["tags"] else "○  ") + tag
+
+
+func _add_input() -> void:
+	var le := LineEdit.new()
+	le.placeholder_text = "Коментар (необов'язково): що сподобалось, що ні"
+	le.max_length = 300
+	le.text = str(fb.get("text", ""))
+	le.add_theme_font_size_override("font_size", 16 if _small else 18)
+	le.text_changed.connect(func(t): fb["text"] = t)
+	le.text_submitted.connect(func(_t):
+		le.release_focus()
+		_screen_frame = Engine.get_process_frames())
+	menu_box.add_child(le)
+	fb_input = le
+	menu_items.append({"button": le, "action": "comment", "kind": "input"})
+
+
+func _send_feedback() -> void:
+	var entry := {"id": "%x%x" % [Time.get_ticks_usec(), randi() % 65536], "time": Time.get_datetime_string_from_system(),
+		"rating": int(fb["rating"]), "tags": fb["tags"].duplicate(), "text": str(fb.get("text", "")).strip_edges(),
+		"level": level_index + 1, "level_title": level_title, "version": str(level_doc.get("version", "")),
+		"lap": level_doc.get("lap", 0), "deaths": int(Engine.get_meta("hv_deaths_%d" % level_index, 0)), "game": title}
+	var items := []
+	if FileAccess.file_exists(FEEDBACK_PATH):
+		var old = JSON.parse_string(FileAccess.get_file_as_string(FEEDBACK_PATH))
+		if typeof(old) == TYPE_ARRAY:
+			items = old
+	items.append(entry)
+	var f := FileAccess.open(FEEDBACK_PATH, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(items, "  "))
+		f.close()
+	_send({"type": "game", "event": "feedback", "entry": entry})
+	fb = {"rating": 4, "tags": [], "text": ""}
+	_show_screen("thanks")
+
+
 func _change_volume(it: Dictionary, step: float) -> void:
 	var key: String = it["action"]
+	if key == "rating":
+		fb["rating"] = clampi(int(fb["rating"]) + (1 if step > 0 else -1), 1, 5)
+		it["button"].text = _rating_text()
+		return
 	settings[key] = clamp(snappedf(settings[key] + step, 0.1), 0.0, 1.0)
 	it["button"].text = _volume_text(key)
 	_apply_volume()
@@ -1648,6 +1753,21 @@ func _activate(i: int) -> void:
 	_select(i)
 	play_sound("click", 1.2)
 	var it = menu_items[i]
+	if it["kind"] == "toggle":
+		var tag := str(it["action"]).substr(4)
+		if tag in fb["tags"]:
+			fb["tags"].erase(tag)
+		else:
+			fb["tags"].append(tag)
+		it["button"].text = _tag_text(tag)
+		return
+	if it["kind"] == "input":
+		it["button"].grab_focus()
+		return
+	if it["action"] == "rating":     # клік по оцінці — по колу 1…5
+		fb["rating"] = 1 if int(fb["rating"]) >= 5 else int(fb["rating"]) + 1
+		it["button"].text = _rating_text()
+		return
 	if it["kind"] == "slider":      # клік мишею по повзунку — по колу +10 %
 		var key: String = it["action"]
 		settings[key] = 0.0 if settings[key] >= 0.999 else settings[key]
@@ -1670,6 +1790,15 @@ func _do(action: String) -> void:
 			_show_screen("levels")
 		"back_levels":
 			_show_screen("menu")
+		"feedback":
+			_show_screen("feedback")
+		"send_feedback":
+			_send_feedback()
+		"back_feedback":
+			state = _fb_from
+			_show_screen(_fb_from, _last_text)
+		"open_feedback_dir":
+			OS.shell_open(ProjectSettings.globalize_path("user://"))
 		"restart":
 			_restart()
 		"to_menu":

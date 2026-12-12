@@ -225,6 +225,10 @@ class MainWindow(QMainWindow):
         d.raise_budget.connect(self.raise_budget)
         d.open_settings.connect(lambda: self._edit_connector_id("ai_model"))
         self.overview.card_connectors.button.setText("Каталог роз'ємів")
+        self.overview.card_rules.clicked.connect(self._open_rules)
+        self.overview.card_feedback.clicked.connect(self.open_feedback)
+        d.take_feedback.connect(self._take_feedback)
+        self._pending_feedback: list[dict] = []
         self.scene_tab = SceneTab(self.godot, self.orc)
         self.scene_view = self.scene_tab.view
         self.game_tab = GameTab(self.game_link, self.orc)
@@ -232,6 +236,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.overview, "◧  Огляд")
         self.tabs.addTab(self.scene_tab, "⬡  Сцена")
         self.game_tab.btn_build.clicked.connect(self.build_game)
+        self.game_tab.btn_feedback.clicked.connect(self.open_feedback)
+        self.game_link.message.connect(self._game_message)
         self.tabs.addTab(self.game_tab, "▶  Гра")
         self.code_view = CodeView()
         self.code_view.saved.connect(lambda path: self._append_log(f"Збережено файл: {path}"))
@@ -334,6 +340,8 @@ class MainWindow(QMainWindow):
         act(game, "Зберегти версію гри", self.save_version, "Ctrl+Shift+S")
         act(game, "Історія версій… (повернутися до будь-якої)", self.open_versions, "Ctrl+H")
         act(game, "📦 Зібрати гру (.exe та інсталятор)", self.build_game, "Ctrl+B")
+        act(game, "💬 Дати пограти й відгуки гравців…", self.open_feedback, "Ctrl+J")
+        act(game, "📏 Правила агента…", self._open_rules, "Ctrl+R")
         act(game, "Старт агента", self._start, "F5")
         act(game, "Один крок агента", self.agent.step_once, "F6")
         act(game, "Пауза агента", self.agent.pause)
@@ -500,6 +508,19 @@ class MainWindow(QMainWindow):
         else:
             ov.card_sources.value.setText("—")
             ov.card_sources.detail.setText("спершу виберіть гру")
+        if orc.project:
+            from ..core import rules as rules_mod
+            own = rules_mod.own_rules(rules_mod.text(orc.project.root))
+            ov.card_rules.value.setText(str(len(own)))
+            ov.card_rules.detail.setText("ваших правил · стиль GDScript і рецепти — агент читає їх щоразу")
+            fb_all, fb_new = orc.feedback.all(), orc.feedback.new()
+            s = orc.feedback.summary(fb_all)
+            ov.card_feedback.value.setText(f"{len(fb_all)}" + (f" · ★{s['avg']:g}" if s["avg"] else ""))
+            ov.card_feedback.detail.setText(f"нових: {len(fb_new)} · підуть у побажання для нового кола")
+        else:
+            for card in (ov.card_rules, ov.card_feedback):
+                card.value.setText("—")
+                card.detail.setText("спершу виберіть гру")
         active = orc.active_connectors()
         ready = sum(1 for c in active if c.check().status == Status.READY)
         ov.card_connectors.value.setText(f"{ready}/{len(active)}")
@@ -543,6 +564,9 @@ class MainWindow(QMainWindow):
                 node(src, f"{SOURCE_ICON[s.kind]}  {s.title}", ("source", s.id))
             if (orc.project.root / "design" / "story.md").exists():
                 node(None, "📖  Сюжет з книги", ("story",), True)
+            node(None, "📏  Правила агента", ("rules",), True)
+            n_fb = len(orc.feedback.all())
+            node(None, f"💬  Відгуки гравців  ({n_fb})", ("feedback",), True)
             sc = node(None, f"🎬  Сцена  ({len(self.godot.scene.items)})", ("scene",), True)
             for it in self.godot.scene.items:
                 node(sc, f"🧊  {it['id']}", ("scene_item", it["id"]))
@@ -632,6 +656,22 @@ class MainWindow(QMainWindow):
                                       ("Рівнів", str(n_lv)), ("Розмір", f"{len(text)} символів")],
                                      [("Відкрити й редагувати", self._open_story, True),
                                       ("Скласти заново з джерел", self._redo_story, False)])
+        elif kind == "rules":
+            from ..core import rules as rules_mod
+            body = rules_mod.text(orc.project.root)
+            own = rules_mod.own_rules(body)
+            self.inspector.show_item("📏 Правила агента", "Агент читає цей файл перед кожним запитом: ваші правила, "
+                                     "стиль GDScript і рецепти поведінки. Правте його, як вам зручно.",
+                                     [("Файл", rules_mod.RULES_FILE), ("Ваших правил", str(len(own))),
+                                      ("Розмір", f"{len(body)} символів")],
+                                     [("Відкрити й редагувати", self._open_rules, True)])
+        elif kind == "feedback":
+            fb_all, fb_new = orc.feedback.all(), orc.feedback.new()
+            s = orc.feedback.summary(fb_all)
+            self.inspector.show_item("💬 Відгуки гравців", "Відгуки з гри у вкладці «Гра» та з файлів від друзів.",
+                                     [("Усього", str(len(fb_all))), ("Нових", str(len(fb_new))),
+                                      ("Середня оцінка", f"{s['avg']:g} з 5" if s["avg"] else "—")],
+                                     [("Відкрити відгуки", self.open_feedback, True)])
         elif kind == "sources" and orc.sources:
             self.inspector.show_item("📚 Джерела задуму", "Книги, документи, посилання й нотатки.",
                                      [("Усього", str(len(orc.sources.sources))),
@@ -868,8 +908,8 @@ class MainWindow(QMainWindow):
         ov.agent_status.setText(f"<span style='color:{color}'>●</span> Агент: <b>{run.status}</b>"
                                 + (f" · етап «{stage.title}»" if stage else "")
                                 + (f" · спроба {run.attempts + 1} з 3" if run.attempts else ""))
-        icons = {"ok": "✓", "fail": "×", "back": "↺", "human": "👤", "ai": "◆", "info": "·"}
-        cols = {"ok": theme.OK, "fail": theme.ERR, "back": theme.WARN, "human": theme.BLUE}
+        icons = {"ok": "✓", "fail": "×", "back": "↺", "human": "👤", "ai": "◆", "info": "·", "scope": "⚠"}
+        cols = {"ok": theme.OK, "fail": theme.ERR, "back": theme.WARN, "human": theme.BLUE, "scope": theme.WARN}
         lines = []
         for e in run.events[-7:]:
             col = cols.get(e.kind, theme.C["muted"])
@@ -877,7 +917,7 @@ class MainWindow(QMainWindow):
             lines.append(f"<span style='color:{col}'>{icons.get(e.kind, '·')}</span> "
                          f"<span style='color:{theme.C['muted']}'>v{e.version + 1}·к{e.lap}·{e.stage}</span> {text}")
         ov.events.setText("<br>".join(lines) or "<span style='color:gray'>Натисніть «▶ Старт» — агент почне з «Задуму».</span>")
-        ov.decision.show_for(run)
+        ov.decision.show_for(run, len(self.orc.feedback.new()) if self.orc.project else 0)
 
     def approve_passport_and_continue(self):
         p = self.orc.passport
@@ -916,9 +956,53 @@ class MainWindow(QMainWindow):
             self.orc.passport.unapprove()
             self.orc.save_passport(self.orc.passport)
         run.new_lap(feedback, "idea" if from_idea else "design")
+        if self._pending_feedback:                 # ці відгуки вже враховано в побажаннях
+            self.orc.feedback.mark_used(self._pending_feedback)
+            self._pending_feedback = []
         self.agent_log.appendPlainText(f"👤 Повернуто на доопрацювання: {feedback}")
         self.agent.start()
         self.refresh_all()
+
+    def _open_rules(self):
+        if not self.orc.project:
+            return
+        from ..core import rules as rules_mod
+        self.tabs.setCurrentWidget(self.code_view)
+        self.code_view.open_file(rules_mod.ensure(self.orc.project.root))
+
+    def open_feedback(self):
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
+            return
+        from .feedback_dialog import FeedbackDialog
+        dlg = FeedbackDialog(self.orc, self)
+        dlg.build_requested.connect(self.build_game)
+        dlg.to_wishes.connect(self._take_feedback)
+        self._feedback_dialog = dlg
+        dlg.exec()
+        self._feedback_dialog = None
+        self.refresh_all()
+
+    def _take_feedback(self):
+        """Нові відгуки → текст побажань на картці «Оцінка»."""
+        entries = self.orc.feedback.new()
+        if not entries:
+            return
+        text = self.orc.feedback.wishes(entries)
+        box = self.overview.decision.feedback
+        old = box.toPlainText().strip()
+        box.setPlainText((old + "\n\n" if old else "") + text)
+        self._pending_feedback = entries
+        self.tabs.setCurrentWidget(self.overview)
+        if self.overview.decision.mode != "review":
+            self._append_log("💬 Побажання з відгуків готові — вони підуть агенту, коли версія чекатиме оцінки")
+
+    def _game_message(self, m: dict):
+        if m.get("type") == "game" and m.get("event") == "feedback" and self.orc.project:
+            if self.orc.add_feedback(m.get("entry") or {}):
+                self.refresh_all()
+                if getattr(self, "_feedback_dialog", None):
+                    self._feedback_dialog.refresh()
 
     def raise_budget(self):
         new = self.orc.raise_budget(10)

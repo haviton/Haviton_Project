@@ -12,6 +12,8 @@ from typing import Callable
 from ..connectors import default_connectors
 from . import config
 from .connector import Connector, Status
+from . import rules
+from .feedback import Feedback
 from .corridor import PAUSED, WAITING, Corridor
 from .issues import ERROR, INFO, WARNING, Issue
 from . import safe_io
@@ -97,9 +99,22 @@ class Orchestrator:
         if not self.passport.values.get("title"):
             self.passport.values["title"] = name
         self.corridor = Corridor.load(self.project.root)
+        rules.ensure(self.project.root)          # правила проєкту для агента — людина може правити
         self.external_issues = []
         self.log(f"Відкрито проєкт гри «{self.project.name}» у {self.project.root}")
         return self.project
+
+    @property
+    def feedback(self) -> Feedback:
+        return Feedback(self.project.root if self.project else None)
+
+    def add_feedback(self, entry: dict) -> dict | None:
+        e = self.feedback.add(entry)
+        if e:
+            self.corridor.log("human", f"💬 Відгук гравця: оцінка {e['rating'] or '—'}"
+                              + (f", {', '.join(e['tags'])}" if e["tags"] else "")
+                              + (f" — «{e['text'][:80]}»" if e["text"] else ""))
+        return e
 
     def on_passport_approved(self) -> bool:
         """Людина затвердила паспорт. Якщо агент чекав на це на «Задумі» — йдемо далі. True — можна продовжити."""

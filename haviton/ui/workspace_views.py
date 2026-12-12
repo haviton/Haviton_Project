@@ -273,6 +273,7 @@ class DecisionCard(QFrame):
     unstick = Signal(str)
     raise_budget = Signal()
     open_settings = Signal()
+    take_feedback = Signal()          # узяти побажання з відгуків гравців
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -292,10 +293,16 @@ class DecisionCard(QFrame):
         self.b1 = QPushButton()
         self.b1.setObjectName("primary")
         self.b2 = QPushButton()
+        self.b3 = QPushButton()
+        self.b3.clicked.connect(self.take_feedback)
+        self.tip = QLabel()
+        self.tip.setWordWrap(True)
+        self.tip.setStyleSheet(f"color: {theme.WARN};")
         row.addWidget(self.b1)
         row.addWidget(self.b2)
+        row.addWidget(self.b3)
         row.addStretch()
-        for wdg in (self.title, self.text, self.feedback, self.from_idea):
+        for wdg in (self.title, self.text, self.tip, self.feedback, self.from_idea):
             lay.addWidget(wdg)
         lay.addLayout(row)
         self.b1.clicked.connect(self._b1)
@@ -303,7 +310,7 @@ class DecisionCard(QFrame):
         self.mode = ""
         self.hide()
 
-    def show_for(self, run) -> None:
+    def show_for(self, run, new_feedback: int = 0) -> None:
         from ..core.corridor import BUDGET, STUCK, WAITING
         c = theme.C
         stage = run.current()
@@ -324,6 +331,12 @@ class DecisionCard(QFrame):
             self.hide()
             return
         border = theme.ERR if mode in ("stuck", "budget") else c["accent"]
+        from ..core import scope
+        tip = scope.review_tip(run) if mode == "review" else ""
+        self.tip.setText(tip)
+        self.tip.setVisible(bool(tip))
+        self.b3.setVisible(mode == "review" and new_feedback > 0)
+        self.b3.setText(f"💬 З відгуків гравців ({new_feedback})")
         self.setStyleSheet(f"QFrame#decision {{ background: {c['panel_2']}; border: 2px solid {border}; border-radius: 10px; }}")
         if mode == "idea":
             self.title.setText("👤  Потрібне ваше рішення: паспорт гри")
@@ -459,8 +472,12 @@ class OverviewView(QScrollArea):
         self.card_passport = Card("📋", "Паспорт гри", "Відкрити паспорт")
         self.card_sources = Card("📚", "Джерела задуму", "Керувати джерелами")
         self.card_connectors = Card("🔌", "Роз'єми", "Перевірити")
+        self.card_rules = Card("📏", "Правила агента", "Відкрити правила")
+        self.card_feedback = Card("💬", "Відгуки гравців", "Дати пограти")
         for i, c in enumerate((self.card_passport, self.card_sources, self.card_connectors)):
             grid.addWidget(c, 0, i)
+        grid.addWidget(self.card_rules, 1, 0)
+        grid.addWidget(self.card_feedback, 1, 1)
         lay.addLayout(grid)
         lay.addStretch()
         self.setWidget(body)

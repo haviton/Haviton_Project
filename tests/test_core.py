@@ -140,4 +140,65 @@ if shutil.which("git"):
     ok(git.save_version(gr, "без змін").startswith("Змін немає"), "без змін — без нової версії")
     ok(git.restore(gr, "zzz; rm -rf") == "Невідома версія", "дивний ідентифікатор версії відхилено")
 
+# --- фаза Б: правила проєкту, сигнали «зменш обсяг», відгуки гравців ---
+import json as _json
+import tempfile as _tf
+from pathlib import Path as _P
+
+from haviton.core import rules as _rules, scope as _scope
+from haviton.core.corridor import Corridor as _Corridor
+from haviton.core.feedback import Feedback as _Feedback
+from haviton.core import agent as _agent_mod
+
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    body = _rules.text(root)
+    ok((root / _rules.RULES_FILE).exists() and "## Рецепти" in body, "правила створено з шаблону")
+    ok(_rules.own_rules(body) == [], "приклад у «Мої правила» не рахується правилом")
+    (root / _rules.RULES_FILE).write_text(body.replace("- (наприклад", "- Вороги повільні\n- (наприклад"), encoding="utf-8")
+    ok(_rules.own_rules(_rules.text(root)) == ["Вороги повільні"], "власне правило людини")
+    seen = {}
+    a = _agent_mod.Agent.__new__(_agent_mod.Agent)
+    old_ask = _agent_mod.ask
+    _agent_mod.ask = lambda p, m, k, system, msgs, **kw: (seen.update(system=system) or
+        type("R", (), {"ok": True, "truncated": False, "input_tokens": 1, "output_tokens": 1, "text": "x"})())
+    a._ask({"stage": "design", "attempt": 1, "lap": 1, "version_code": "v1", "version_title": "П", "version_goal": "",
+            "title": "Т", "passport_md": "", "sources_md": "", "rules_md": _rules.text(root),
+            "provider": "", "model": "", "api_key": ""}, "привіт")
+    _agent_mod.ask = old_ask
+    ok("Вороги повільні" in seen.get("system", ""), "правила йдуть агенту в кожному запиті")
+
+    run = _Corridor(root=root)
+    run.goto("build")
+    run.attempts = 1
+    ok("вдруге" in _scope.on_retry(run, ["Parse Error at line 5"], ["Parse Error at line 9"]), "та сама помилка вдруге")
+    run.attempts = 2
+    msg = _scope.on_retry(run, ["a"], ["b"])
+    ok("утретє" in msg and run.scope_hint == _scope.SHRINK, "третя спроба — прохання зменшити обсяг")
+    run.lap = 2
+    run.new_lap("ще ящиків")
+    ok(run.lap == 3 and "коло 3" in run.scope_hint and run.events[-1].kind == "scope", "третє коло — сигнал")
+    ok(_scope.review_tip(run).startswith("⚠"), "порада на картці оцінки")
+    run.accept_version()
+    ok(run.scope_hint == "", "прийнята версія скидає «зменш обсяг»")
+    ok(_scope.on_build(400, 3, 2) and not _scope.on_build(60, 3, 1), "великий обсяг рівнів")
+
+    fb = _Feedback(root)
+    e1 = fb.add({"rating": 2, "tags": ["Важко", "Чужа"], "text": "Рівень 2 занадто складний", "level": 2,
+                 "level_title": "Джунглі"})
+    ok(e1 and e1["tags"] == ["Важко"], "відгук додано, невідомі позначки відкинуто")
+    ok(fb.add(dict(e1)) is None and fb.add({"rating": 0}) is None, "дубль і порожній відгук не додаються")
+    gamefile = root / "feedback.json"
+    gamefile.write_text(_json.dumps([{"id": "f1", "rating": 5, "tags": ["Цікаво"], "level": 1},
+                                     {"id": "f2", "rating": 4, "tags": ["Нудно"], "text": "мало монет", "level": 1}]),
+                        encoding="utf-8")
+    ok(fb.import_file(gamefile, "Оля") == 2 and fb.import_file(gamefile) == 0, "імпорт файлу відгуків без дублів")
+    with fb.file.open("a", encoding="utf-8") as f:
+        f.write("пошкоджений рядок\n")
+    ok(len(fb.all()) == 3, "пошкоджений рядок не губить відгуки")
+    w = fb.wishes(fb.new())
+    ok("середня оцінка 3.7" in w and "Рівень 2 «Джунглі» здається важким" in w and "мало монет" in w, "побажання з відгуків")
+    fb.mark_used(fb.new())
+    ok(fb.new() == [] and len(fb.all()) == 3, "враховані відгуки не повторюються")
+
 print(f"ЯДРО OK: перевірок {checks}")

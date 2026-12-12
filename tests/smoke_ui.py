@@ -373,8 +373,18 @@ if godot_exe:
             QTest.qWait(250)
         return False
 
+    def goto(n):
+        # стрілками до пункту n (гра повідомляє вибраний пункт)
+        for _ in range(20):
+            sel = [m.get("index") for m in gm if m.get("event") == "select"]
+            cur = sel[-1] if sel else 0
+            if cur == n:
+                return True
+            press("back" if cur < n else "forward", 500)
+        return False
+
     def choose(n, screen_name):
-        # стрілками до пункту n (гра повідомляє вибраний пункт), потім Enter — і чекаємо потрібний екран
+        # стрілками до пункту n, потім Enter — і чекаємо потрібний екран
         for _ in range(16):
             sel = [m.get("index") for m in gm if m.get("event") == "select"]
             cur = sel[-1] if sel else 0
@@ -431,7 +441,26 @@ if godot_exe:
     press("pause", 300)                           # Esc у грі — пауза
     assert wait_screen("pause"), f"Esc мав поставити паузу: {screens()}"
     shot(win.game_tab, "23_menu_pauza.png")
-    press("accept", 800)                          # Продовжити
+    # --- відгук гравця прямо з гри ---
+    assert choose(2, "feedback"), f"екран відгуку не відкрився: {screens()}"
+    press("right")                                # оцінка 4 → 5
+    assert goto(2), "не вдалося дійти до позначки «Важко»"
+    press("accept")                               # позначка «Важко»
+    QTest.qWait(1500)
+    shot(win.game_tab, "29_vidhuk_u_hri.png")
+    assert choose(7, "thanks"), f"відгук не надіслано: {screens()}"
+    for _ in range(20):
+        if win.orc.feedback.all():
+            break
+        QTest.qWait(250)
+    fb_all = win.orc.feedback.all()
+    print("відгук з гри:", fb_all[-1:] )
+    assert fb_all and fb_all[-1]["rating"] == 5 and "Важко" in fb_all[-1]["tags"], "відгук не дійшов до Haviton"
+    QTest.qWait(1200)
+    shot(win.game_tab, "30_vidhuk_diakuiemo.png")
+    press("pause")                                # назад у паузу
+    assert wait_screen("pause"), f"мала повернутися пауза: {screens()}"
+    assert choose(0, "play"), f"«Продовжити» не повернуло в гру: {screens()}"
     for idx, name in ((1, "27_riven2_landshaft.png"), (2, "28_riven3_nich.png")):
         n_before = len(screens())
         win.game_link.send({"cmd": "level", "index": idx})      # рівні з пагорбами, водою й лісом
@@ -450,8 +479,28 @@ if godot_exe:
     win.game_link.stop()
     QTest.qWait(500)
 
+    from haviton.ui.feedback_dialog import FeedbackDialog
+    fdlg = FeedbackDialog(win.orc, win)
+    fdlg.show()
+    QTest.qWait(400)
+    shot(fdlg, "31_vidhuky.png")
+    fdlg.close()
+    win.select_in_tree(("rules",))
+    win._open_rules()
+    QTest.qWait(300)
+    shot(win, "32_pravyla_agenta.png")
+    win.tabs.setCurrentWidget(win.overview)
+    win.refresh_all()
     win.overview.decision.feedback.setPlainText("Додай більше ящиків-укриттів на шляху до маяка")
+    assert not win.overview.decision.b3.isHidden(), "на картці оцінки мала бути кнопка «З відгуків гравців»"
+    win.overview.decision.b3.click()
+    wishes = win.overview.decision.feedback.toPlainText()
+    print("побажання:", wishes.replace("\n", " ⏎ ")[:300])
+    assert "Відгуки гравців (1)" in wishes and "ящиків" in wishes, "відгуки не перейшли в побажання"
+    QTest.qWait(300)
+    shot(win, "33_pobazhannia_z_vidhukiv.png")
     win.overview.decision._b2()          # «Повернути на доопрацювання»
+    assert win.orc.feedback.new() == [], "враховані відгуки мали позначитися"
     run = run_agent("коло 2")
     assert run.lap == 2 and run.status == R_WAITING, "нове коло не відпрацювало"
     for _ in range(20):

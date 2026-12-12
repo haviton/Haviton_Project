@@ -109,7 +109,7 @@ class AgentRunner(QObject):
         before = len(self.run.events)
         self.agent.apply(result)
         for e in self.run.events[before:]:
-            mark = {"ok": "✓", "fail": "×", "back": "↺", "human": "👤", "ai": "◆"}.get(e.kind, "·")
+            mark = {"ok": "✓", "fail": "×", "back": "↺", "human": "👤", "ai": "◆", "scope": "⚠"}.get(e.kind, "·")
             self.event.emit(f"{mark} [{e.stage}] {e.text}")
         if self.run.status == RUNNING and not self.orc.connector("ai_model").is_free() and self.orc.budget_left() <= 0:
             self.run.set_status(BUDGET)

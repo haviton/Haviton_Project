@@ -13,7 +13,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import proc, safe_io, script_guard, story
+from . import proc, rules, safe_io, scope, script_guard, story
 from .ai_client import ask
 from .corridor import BUDGET, MAX_ATTEMPTS, STUCK, VERSIONS, WAITING, Corridor
 from .passport import AUTO, FILE, SOURCE, all_fields, quick_fields
@@ -120,6 +120,8 @@ class Agent:
         pin, pout = ai.prices() if hasattr(ai, "prices") else (0.0, 0.0)
         return {
             "budget_left": orc.budget_left(),
+            "rules_md": rules.text(root),
+            "scope_hint": run.scope_hint,
             "game_info": orc.game_info() if hasattr(orc, "game_info") else {},
             "price_in": pin,
             "price_out": pout,
@@ -172,6 +174,8 @@ class Agent:
         )
         if s.get("story_md"):
             system += "\n\n" + s["story_md"][:6000]
+        if s.get("rules_md"):
+            system += "\n\nПРАВИЛА ПРОЄКТУ (від людини — дотримуйся їх завжди):\n" + s["rules_md"]
         tin = tout = 0
         limit = MAX_TOKENS
         while True:
@@ -261,6 +265,8 @@ class Agent:
             prompt += f"\n\nПобажання людини для цього кола: {s['feedback']}\nДодай розділ «## Що змінено в цьому колі»."
         if s["errors"]:
             prompt += "\n\nПопередня спроба не пройшла перевірку: " + "; ".join(s["errors"])
+        if s.get("scope_hint"):
+            prompt += "\n\n" + s["scope_hint"]
         ok, text, tokens = self._ask(s, prompt)
         if not ok:
             return StepResult("stuck", [("fail", f"ШІ-модель недоступна: {text}")], tokens=tokens)
@@ -325,6 +331,8 @@ class Agent:
             base += f"\n\nПобажання людини: {s['feedback']}"
         if s["errors"]:
             base += "\n\nПОПЕРЕДНЯ СПРОБА МАЛА ПОМИЛКИ — виправ їх:\n" + "\n".join(s["errors"])
+        if s.get("scope_hint"):
+            base += "\n\n" + s["scope_hint"]
         tin = tout = 0
         scripts: list[str] = []
         levels: list[dict] = []
@@ -389,6 +397,9 @@ class Agent:
                f"звуків з бібліотеки {len(sounds) + sum(1 for x in levels if str(x.get('music', '')).startswith('res://'))}"
                f". {' '.join(notes)}").strip()
         log = [("ok", msg[:1500])]
+        big = scope.on_build(count, len(scripts), len(levels))
+        if big:
+            log.append(("scope", big))
         if not s["godot_connected"]:
             log.append(("info", "Godot не на зв'язку — сцену покажу, щойно він запуститься"))
         return StepResult("next", log, godot=cmds, tokens=(tin, tout), scripts=scripts)
@@ -577,7 +588,11 @@ class Agent:
             run.next_stage()
         elif r.then in ("retry", "back_build"):
             run.attempts += 1
+            prev = list(run.last_errors)
             run.last_errors = r.errors
+            signal = scope.on_retry(run, prev, r.errors) if run.attempts < MAX_ATTEMPTS else ""
+            if signal:
+                run.log("scope", signal)
             if run.attempts >= MAX_ATTEMPTS:
                 run.set_status(STUCK)
                 run.log("fail", f"Після {MAX_ATTEMPTS} спроб помилки лишилися — потрібна ваша допомога "

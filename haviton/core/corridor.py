@@ -73,7 +73,7 @@ class RunEvent:
     version: int
     lap: int
     stage: str
-    kind: str          # info | ok | fail | back | human | ai
+    kind: str          # info | ok | fail | back | human | ai | scope
     text: str
 
 
@@ -92,6 +92,7 @@ class Corridor:
     tokens_out: int = 0
     events: list[RunEvent] = field(default_factory=list)
     laps_total: int = 1
+    scope_hint: str = ""       # «зменш обсяг» — додається до запитів агента, поки версію не прийнято
     root: Path | None = field(default=None, repr=False)
 
     # ---------------------------------------------------------------- збереження
@@ -108,7 +109,7 @@ class Corridor:
         if not isinstance(data, dict):
             return c
         for k in ("version", "lap", "stage", "attempts", "status", "feedback", "last_errors", "design_file",
-                  "tokens_in", "tokens_out", "laps_total"):
+                  "tokens_in", "tokens_out", "laps_total", "scope_hint"):
             if k in data:
                 setattr(c, k, data[k])
         try:     # пошкоджені чи старі значення не повинні валити програму
@@ -132,7 +133,8 @@ class Corridor:
             return
         self.file.parent.mkdir(parents=True, exist_ok=True)
         data = {k: getattr(self, k) for k in ("version", "lap", "stage", "attempts", "status", "feedback",
-                                               "last_errors", "design_file", "tokens_in", "tokens_out", "laps_total")}
+                                               "last_errors", "design_file", "tokens_in", "tokens_out", "laps_total",
+                                               "scope_hint")}
         data["events"] = [asdict(e) for e in self.events[-500:]]
         safe_io.write_json(self.file, data, backup=True)
 
@@ -201,11 +203,16 @@ class Corridor:
         self.goto(to_stage)
         self.log("back", f"Нове коло {self.lap}: повернення до етапу «{self.stages[self.stage].title}». "
                          f"Побажання: {feedback}")
+        from . import scope
+        msg = scope.on_new_lap(self)
+        if msg:
+            self.log("scope", msg)
 
     def accept_version(self) -> bool:
         """Версію прийнято. Повертає True, якщо є наступна версія."""
         self.log("ok", f"Версію {self.version_code} «{self.version_title}» прийнято")
         self.feedback = ""
+        self.scope_hint = ""
         self.attempts = 0
         self.last_errors = []
         if self.version + 1 >= len(VERSIONS):
