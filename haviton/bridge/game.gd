@@ -1426,6 +1426,7 @@ func _select(i: int) -> void:
 		var sel: bool = k == menu_index
 		for st in ["normal", "hover", "pressed"]:
 			b.add_theme_stylebox_override(st, _button_style(sel))
+	_send({"type": "game", "event": "select", "index": menu_index})
 
 
 func _show_screen(kind: String, text: String = "") -> void:

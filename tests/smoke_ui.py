@@ -373,6 +373,20 @@ if godot_exe:
             QTest.qWait(250)
         return False
 
+    def choose(n, screen_name):
+        # стрілками до пункту n (гра повідомляє вибраний пункт), потім Enter — і чекаємо потрібний екран
+        for _ in range(16):
+            sel = [m.get("index") for m in gm if m.get("event") == "select"]
+            cur = sel[-1] if sel else 0
+            if cur == n:
+                break
+            press("back" if cur < n else "forward", 500)
+        for _ in range(3):
+            press("accept", 300)
+            if wait_screen(screen_name, 4000):
+                return True
+        return False
+
     for _ in range(20):                            # попередження й заставка → головне меню
         if screens() and screens()[-1] == "menu":
             break
@@ -388,30 +402,20 @@ if godot_exe:
     assert {"epilepsy", "splash"} & set(screens()), "мали бути попередження або заставка"
     assert screens()[-1] == "menu", "гра мала дійти до головного меню"
     shot(win.game_tab, "20_menu_holovne.png")
-    press("back")                                 # Рівні
-    press("accept")
-    assert wait_screen("levels"), f"екран рівнів не відкрився: {screens()}"
+    assert choose(1, "levels"), f"екран рівнів не відкрився: {screens()}"     # Рівні
     shot(win.game_tab, "26_menu_rivni.png")
     press("pause")
-    wait_screen("menu")
-    press("back")
-    press("back")                                 # Налаштування
-    press("accept")
-    wait_screen("settings")
+    assert wait_screen("menu"), f"Esc мав повернути в меню: {screens()}"
+    assert choose(2, "settings"), f"налаштування не відкрилися: {screens()}"
     press("right")                                # гучність звуків +10 %
     shot(win.game_tab, "21_menu_nalashtuvannia.png")
     press("pause")                                # Esc — назад у меню
-    wait_screen("menu")
-    press("back")
-    press("back")
-    press("back")                                 # Титри
-    press("accept")
-    wait_screen("credits")
+    assert wait_screen("menu"), f"Esc мав повернути в меню: {screens()}"
+    assert choose(3, "credits"), f"титри не відкрилися: {screens()}"
     shot(win.game_tab, "22_menu_tytry.png")
     press("pause")
-    wait_screen("menu")
-    press("accept", 300)                          # Грати
-    assert wait_screen("play"), f"гра не почалася з меню: {screens()}"
+    assert wait_screen("menu"), f"Esc мав повернути в меню: {screens()}"
+    assert choose(0, "play"), f"гра не почалася з меню: {screens()}"     # Грати
     win.game_link.key("forward", True)
     QTest.qWait(1600)
     win.game_link.key("forward", False)
