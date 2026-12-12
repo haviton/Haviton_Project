@@ -21,6 +21,8 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\Haviton.exe
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "ukrainian"; MessagesFile: "compiler:Languages\Ukrainian.isl"
@@ -39,3 +41,5 @@ Name: "{autodesktop}\Haviton"; Filename: "{app}\Haviton.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Haviton.exe"; Description: "{cm:LaunchProgram,Haviton}"; Flags: nowait postinstall skipifsilent
+; автоматичне оновлення (тихе встановлення) — Haviton відкривається знову сам
+Filename: "{app}\Haviton.exe"; Flags: nowait; Check: WizardSilent

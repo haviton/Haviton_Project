@@ -105,6 +105,19 @@ class Orchestrator:
         self.log(f"Відкрито проєкт гри «{self.project.name}» у {self.project.root}")
         return self.project
 
+    def refresh_sources(self) -> list[str]:
+        """Автоматичне оновлення джерел задуму (посилання — раз на добу, файли — коли змінилися на диску)."""
+        if not self.sources:
+            return []
+        changed = self.sources.refresh()
+        if changed:
+            from . import story as story_mod
+            msg = "📚 Джерела оновилися: " + ", ".join(f"«{t}»" for t in changed)
+            if self.project and (self.project.root / story_mod.STORY_FILE).exists():
+                msg += " — якщо зміни важливі, перескладіть сюжет (дерево → «Сюжет з книги» → «Скласти заново»)"
+            self.corridor.log("info", msg)
+        return changed
+
     def refresh_chapters(self) -> list[dict]:
         """Розділи гри з сюжету (design/story.md) або з поля паспорта «Рівні»."""
         if not self.project:

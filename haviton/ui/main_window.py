@@ -137,6 +137,12 @@ class MainWindow(QMainWindow):
         self._build_menu()
         self._restore_layout()
         QTimer.singleShot(400, self._show_recovery_notes)
+        # автоматичні оновлення: Haviton (з GitHub) і джерела задуму — за 8 с після запуску, потім кожні 6 год
+        self._update_ready = None
+        self._auto_timer = QTimer(self)
+        self._auto_timer.timeout.connect(self._auto_updates)
+        self._auto_timer.start(6 * 3600 * 1000)
+        QTimer.singleShot(8000, self._auto_updates)
 
         self._append_log("Станцію запущено. Створіть гру кнопкою «＋ Нова гра» або виберіть наявну.")
         self.refresh_all()
@@ -364,7 +370,20 @@ class MainWindow(QMainWindow):
         view.addSeparator()
         act(view, "Скинути розкладку панелей", self._reset_layout)
 
+        game.addSeparator()
+        self.act_auto_sources = act(game, "Оновлювати джерела задуму автоматично",
+                                    lambda on: self._set_auto("auto_sources", on))
+        self.act_auto_sources.setCheckable(True)
+        self.act_auto_sources.setChecked(self._auto_on("auto_sources"))
+        act(game, "Оновити джерела зараз", lambda: self._refresh_sources(manual=True))
+
         help_menu = bar.addMenu("Довідка")
+        act(help_menu, "Перевірити оновлення Haviton…", lambda: self._check_update(manual=True))
+        self.act_auto_update = act(help_menu, "Оновлювати Haviton автоматично",
+                                   lambda on: self._set_auto("auto_update", on))
+        self.act_auto_update.setCheckable(True)
+        self.act_auto_update.setChecked(self._auto_on("auto_update"))
+        help_menu.addSeparator()
         act(help_menu, "Папка налаштувань і журналу збоїв", self._open_crash_folder)
         act(help_menu, "Про Haviton", lambda: QMessageBox.about(
             self, APP_NAME,
@@ -416,6 +435,8 @@ class MainWindow(QMainWindow):
         s.setValue("geometry", self.saveGeometry())
         s.setValue("state", self.saveState())
         super().closeEvent(event)
+        if event.isAccepted():
+            self._install_pending_update()     # завантажене оновлення ставиться тихо; Haviton відкриється знову
 
     # ================================================================ оновлення
     def refresh_all(self) -> None:
@@ -816,6 +837,106 @@ class MainWindow(QMainWindow):
         same = {i.line for i in self.orc.collect_issues() if i.file == file and i.line and i.level == ERROR}
         self.tabs.setCurrentWidget(self.code_view)
         self.code_view.open_file(self.orc.project.root / file, line, same)
+
+    # ================================================================ автоматичні оновлення
+    @staticmethod
+    def _auto_on(key: str) -> bool:
+        from ..core import config
+        return bool(config.load().get(key, True))
+
+    @staticmethod
+    def _set_auto(key: str, on: bool) -> None:
+        from ..core import config
+        data = config.load()
+        data[key] = bool(on)
+        config.save(data)
+
+    def _auto_updates(self):
+        if self._auto_on("auto_update"):
+            self._check_update(manual=False)
+        if self._auto_on("auto_sources"):
+            self._refresh_sources(manual=False)
+
+    def _refresh_sources(self, manual: bool = False):
+        if not self.orc.project or not self.orc.sources:
+            if manual:
+                QMessageBox.information(self, APP_NAME, "Спершу відкрийте гру — джерела в кожної гри свої.")
+            return
+        if self.agent.busy and not manual:
+            return                     # агент саме читає джерела — оновимо наступного разу
+
+        def done(res, err):
+            if err:
+                self._append_log(f"📚 Оновлення джерел: {err}")
+            elif res:
+                self._append_log("📚 Оновлено джерела: " + ", ".join(res))
+            elif manual:
+                self._append_log("📚 Джерела без змін")
+            self.refresh_all()
+        run_bg(self.orc.refresh_sources, done)
+
+    def _check_update(self, manual: bool = False):
+        from .. import BUILD
+        from ..core import updater
+        if not BUILD:
+            if manual:
+                QMessageBox.information(self, APP_NAME, "Це запуск із вихідного коду — оновлення приходять лише "
+                                                        "у встановлену програму (HavitonSetup.exe).")
+            return
+        if self._update_ready:
+            self._offer_install()
+            return
+
+        def found(upd, err):
+            if err:
+                if manual:
+                    QMessageBox.information(self, APP_NAME, f"Не вдалося перевірити оновлення: {err}")
+                return
+            if not updater.newer(upd, BUILD):
+                if manual:
+                    QMessageBox.information(self, APP_NAME, f"У вас найновіша збірка ({BUILD}).")
+                return
+            self.statusBar().showMessage(f"⇣ Завантажую оновлення Haviton: збірка {upd.build}…")
+            self._append_log(f"⇣ Знайдено нову збірку Haviton {upd.build} — завантажую у фоні")
+            run_bg(lambda: updater.download(upd), lambda path, e: self._downloaded(upd, path, e, manual))
+        run_bg(updater.latest, found)
+
+    def _downloaded(self, upd, path, err, manual):
+        if err:
+            self._append_log(f"⇣ Оновлення не завантажилося: {err}")
+            if manual:
+                QMessageBox.information(self, APP_NAME, f"Оновлення не завантажилося: {err}")
+            return
+        self._update_ready = (upd, path)
+        self.statusBar().showMessage(f"✓ Оновлення Haviton (збірка {upd.build}) готове — встановиться під час закриття",
+                                     15000)
+        self._append_log(f"✓ Оновлення до збірки {upd.build} завантажено")
+        self._offer_install()
+
+    def _offer_install(self):
+        upd, path = self._update_ready
+        box = QMessageBox(QMessageBox.Information, APP_NAME,
+                          f"Готове оновлення Haviton: збірка {upd.build}.\n\nВстановити зараз? Haviton закриється, "
+                          "оновиться й відкриється знову (стан гри збережено).\n"
+                          "«Пізніше» — оновлення встановиться, коли ви закриєте програму.", parent=self)
+        now = box.addButton("Встановити зараз", QMessageBox.AcceptRole)
+        box.addButton("Пізніше", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is now:
+            busy = self._busy_reason()
+            if busy:
+                QMessageBox.information(self, APP_NAME, f"Зараз {busy}. Оновлення встановиться, коли закриєте Haviton.")
+                return
+            self.close()
+
+    def _install_pending_update(self):
+        if not self._update_ready:
+            return
+        from ..core import updater
+        try:
+            updater.install(self._update_ready[1])
+        except Exception as exc:  # noqa: BLE001
+            self._append_log(f"Оновлення не запустилося: {exc}")
 
     def _show_recovery_notes(self):
         from ..core import config

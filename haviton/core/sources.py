@@ -193,6 +193,7 @@ class Source:
     chars: int = 0
     pages: int = 0
     added: str = field(default_factory=lambda: dt.datetime.now().isoformat(timespec="seconds"))
+    checked: str = ""        # коли джерело востаннє перечитано (для автоматичного оновлення)
 
     def describe(self) -> str:
         if self.status == OK:
@@ -292,10 +293,44 @@ class SourceLibrary:
             header = f"Джерело: {s.title}\n{s.location}\n\n" if s.location else f"Джерело: {s.title}\n\n"
             self.text_path(s.id).write_text(header + text, encoding="utf-8")
             s.status, s.message, s.chars, s.pages = OK, "", len(text), pages
+            s.checked = dt.datetime.now().isoformat()
         except Exception as exc:  # noqa: BLE001
             s.status, s.message = ERROR, str(exc)[:200] or exc.__class__.__name__
         self.save()
         return s
+
+    # --- автоматичне оновлення ---
+    def due(self, max_age_hours: float = 24.0, now: dt.datetime | None = None) -> list[Source]:
+        """Посилання, які давно не перечитували, і файли, змінені на диску після останнього читання."""
+        now = now or dt.datetime.now()
+        out = []
+        for s in self.sources:
+            try:
+                checked = dt.datetime.fromisoformat(s.checked or s.added)
+            except ValueError:
+                checked = dt.datetime.min
+            if s.kind == URL and s.status == OK and (now - checked).total_seconds() > max_age_hours * 3600:
+                out.append(s)
+            elif s.kind == FILE and s.status == OK and Path(s.location).is_file() and \
+                    dt.datetime.fromtimestamp(Path(s.location).stat().st_mtime) > checked + dt.timedelta(seconds=1):
+                out.append(s)
+        return out
+
+    def refresh(self, max_age_hours: float = 24.0) -> list[str]:
+        """Перечитує застарілі джерела. Повертає назви тих, чий текст змінився. Якщо сайт недоступний —
+        лишаємо старий текст (джерело не «ламається» через тимчасову відсутність інтернету)."""
+        changed = []
+        for s in self.due(max_age_hours):
+            old_text, old_title = self.text(s.id), s.title
+            self.extract(s)
+            if s.status != OK and old_text:
+                s.status, s.message = OK, f"не вдалося оновити ({s.message}) — лишився попередній текст"
+                s.checked = dt.datetime.now().isoformat(timespec="seconds")
+                self.save()
+                continue
+            if self.text(s.id).split("\n\n", 1)[-1] != old_text.split("\n\n", 1)[-1]:
+                changed.append(old_title)
+        return changed
 
     # --- для паспорта й агента ---
     def ready(self) -> list[Source]:

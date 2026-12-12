@@ -38,7 +38,15 @@ jobs:
 
       - name: Зібрати Haviton.exe (PyInstaller)
         timeout-minutes: 15
-        run: pyinstaller --noconfirm --windowed --name Haviton --add-data "haviton/bridge/viewer.gd;haviton/bridge" --add-data "haviton/bridge/game.gd;haviton/bridge" run_haviton.py
+        shell: pwsh
+        run: |
+          "BUILD = ${{ github.run_number }}" | Out-File -Encoding utf8 haviton\_build.py
+          pyinstaller --noconfirm --windowed --name Haviton --add-data "haviton/bridge/*.gd;haviton/bridge" run_haviton.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # у програмі мають бути всі файли Godot (без них сцена й гра не запустяться)
+          foreach ($f in "viewer.gd", "game.gd", "props.gd") {
+            if (-not (Get-ChildItem dist\Haviton -Recurse -Filter $f)) { Write-Host "::error::У збірці немає $f"; exit 1 }
+          }
 
       - name: Зібрати інсталятор
         shell: pwsh

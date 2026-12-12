@@ -426,4 +426,69 @@ with _tf.TemporaryDirectory() as _d:
     ok(_fl.AmbientCGConnector().enabled and _fl.OpenverseConnector().enabled and
        not _fl.SketchfabConnector().enabled, "без ключа — увімкнені одразу, з ключем — після налаштування")
 
+# --- автоматичне оновлення Haviton і джерел задуму ---
+import datetime as _dt
+import hashlib as _hl
+import os as _os
+from haviton.core import updater as _up
+from haviton.core.sources import SourceLibrary as _SL
+
+rels = [{"tag_name": "build-90", "draft": False, "name": "Haviton (збірка 90)",
+         "assets": [{"name": "HavitonSetup.exe", "browser_download_url": "https://gh/90.exe", "size": 5,
+                     "digest": "sha256:" + _hl.sha256(b"12345").hexdigest()}]},
+        {"tag_name": "build-95", "draft": True, "assets": [{"name": "HavitonSetup.exe", "browser_download_url": "x"}]},
+        {"tag_name": "build-88", "assets": [{"name": "DemoGame_Setup.exe"}]}]
+u = _up.latest(rels)
+ok(u and u.build == 90 and u.url.endswith("90.exe") and u.sha256, "оновлення: найновіша готова збірка (без чернеток)")
+ok(_up.newer(u, 81) and not _up.newer(u, 90) and not _up.newer(u, 0), "оновлення: лише новіша, і не з вихідного коду")
+
+
+import io as _io2
+
+
+class _FakeResp(_io2.BytesIO):
+    headers = {"Content-Length": "5"}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+with _tf.TemporaryDirectory() as _d:
+    _up.urlopen = lambda req, timeout=60: _FakeResp(b"12345")
+    path = _up.download(u, folder=_P(_d))
+    ok(path.exists() and path.read_bytes() == b"12345", "оновлення: інсталятор завантажено й перевірено")
+    _up.urlopen = lambda req, timeout=60: _FakeResp(b"54321")
+    path.unlink()
+    try:
+        _up.download(u, folder=_P(_d))
+        ok(False, "інсталятор з іншою контрольною сумою мав бути відкинутий")
+    except RuntimeError as exc:
+        ok("контрольна сума" in str(exc) and not any(_P(_d).rglob("*.exe")), "оновлення: підмінений файл відкинуто")
+
+    root = _P(_d) / "game"
+    root.mkdir()
+    book = root / "book.txt"
+    book.write_text("Розділ перший. " * 50, encoding="utf-8")
+    lib = _SL(root)
+    src = lib.add_file(str(book))
+    lib.extract(src)
+    ok(src.status == "прочитано" or src.chars > 0, "джерело прочитано")
+    ok(lib.due() == [], "свіже джерело не перечитується")
+    old = _dt.datetime.now().timestamp() + 5
+    book.write_text("Розділ перший і новий. " * 50, encoding="utf-8")
+    _os.utime(book, (old, old))
+    ok([s.id for s in lib.due()] == [src.id], "змінений файл — у черзі на оновлення")
+    ok(lib.refresh() == [src.title] and "новий" in lib.text(src.id), "файл перечитано, зміну помічено")
+    ok(lib.refresh() == [], "без змін — нічого не оновлюється")
+    url = lib.add_url("https://example.org/book")
+    url.status, url.checked = "прочитано", (_dt.datetime.now() - _dt.timedelta(hours=30)).isoformat()
+    lib.text_path(url.id).write_text("Джерело: x\nhttps://example.org/book\n\nстарий текст", encoding="utf-8")
+    import haviton.core.sources as _srcmod
+    _srcmod.read_url = lambda u, timeout=30: (_ for _ in ()).throw(OSError("немає інтернету"))
+    ok(lib.refresh() == [] and lib.get(url.id).status == url.status and "старий текст" in lib.text(url.id),
+       "без інтернету посилання не ламається — лишається старий текст")
+
 print(f"ЯДРО OK: перевірок {checks}")
