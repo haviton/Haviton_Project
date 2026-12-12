@@ -403,15 +403,18 @@ if godot_exe:
     assert screens()[-1] == "menu", "гра мала дійти до головного меню"
     shot(win.game_tab, "20_menu_holovne.png")
     assert choose(1, "levels"), f"екран рівнів не відкрився: {screens()}"     # Рівні
+    QTest.qWait(1500)                             # дочекатися кадру з новим екраном
     shot(win.game_tab, "26_menu_rivni.png")
     press("pause")
     assert wait_screen("menu"), f"Esc мав повернути в меню: {screens()}"
     assert choose(2, "settings"), f"налаштування не відкрилися: {screens()}"
     press("right")                                # гучність звуків +10 %
+    QTest.qWait(1200)
     shot(win.game_tab, "21_menu_nalashtuvannia.png")
     press("pause")                                # Esc — назад у меню
     assert wait_screen("menu"), f"Esc мав повернути в меню: {screens()}"
     assert choose(3, "credits"), f"титри не відкрилися: {screens()}"
+    QTest.qWait(1500)                             # дочекатися кадру з новим екраном
     shot(win.game_tab, "22_menu_tytry.png")
     press("pause")
     assert wait_screen("menu"), f"Esc мав повернути в меню: {screens()}"

@@ -90,6 +90,7 @@ var menu_footer: Label
 var _screen_token := 0
 var _taps := []                    # натискання між кадрами: не губляться навіть за низької частоти кадрів
 var _jump_tap := false
+var _small := false                # невелике вікно — меню щільніше
 var _screen_frame := -1            # кадр, у якому відкрито екран: та сама клавіша не діє двічі
 
 var autotest := false
@@ -1335,8 +1336,8 @@ func _button_style(selected: bool) -> StyleBoxFlat:
 	sb.set_corner_radius_all(10)
 	sb.content_margin_left = 24
 	sb.content_margin_right = 24
-	sb.content_margin_top = 10
-	sb.content_margin_bottom = 10
+	sb.content_margin_top = 5 if _small else 10
+	sb.content_margin_bottom = 5 if _small else 10
 	return sb
 
 
@@ -1404,7 +1405,7 @@ func _add_item(text: String, action: String, kind: String = "button") -> void:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_font_size_override("font_size", 24)
+	b.add_theme_font_size_override("font_size", 18 if _small else 24)
 	b.add_theme_color_override("font_color", Color(0.95, 0.95, 0.97))
 	b.add_theme_color_override("font_hover_color", Color.WHITE)
 	b.add_theme_color_override("font_pressed_color", Color.WHITE)
@@ -1444,6 +1445,8 @@ func _show_screen(kind: String, text: String = "") -> void:
 	menu_box.custom_minimum_size = Vector2(460, 0)
 	menu_title.add_theme_font_size_override("font_size", 40)
 	var small := get_viewport().get_visible_rect().size.y < 620     # невелике вікно — дрібніший текст
+	_small = small
+	menu_box.add_theme_constant_override("separation", 6 if small else 12)
 	menu_text.add_theme_font_size_override("font_size", 15 if small else 19)
 	var game_title := title if title != "" else "Гра"
 	match kind:
@@ -1466,7 +1469,7 @@ func _show_screen(kind: String, text: String = "") -> void:
 		"menu":
 			state = "menu"
 			Engine.set_meta("hv_intro_done", true)
-			menu_title.add_theme_font_size_override("font_size", 46)
+			menu_title.add_theme_font_size_override("font_size", 34 if small else 46)
 			menu_title.text = game_title
 			menu_text.text = "Зібрано в Haviton"
 			if levels.size() > 1:
