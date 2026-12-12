@@ -213,15 +213,18 @@ def walk_buttons(win, label, root=None, where=""):
     root = root or win
     say(f"\n=== Кнопки ({label}{' · ' + where if where else ''}) ===")
     seen = set()
-    for b in root.findChildren(QAbstractButton):
-        if isinstance(b, QToolButton) and isinstance(b.defaultAction(), QAction):
-            t = b.defaultAction().text()
-        else:
-            t = b.text()
-        t = t.strip().replace("&", "")
-        if not t or b in seen or not b.isVisible():
+    for b in list(root.findChildren(QAbstractButton)):
+        try:
+            if isinstance(b, QToolButton) and isinstance(b.defaultAction(), QAction):
+                t = b.defaultAction().text()
+            else:
+                t = b.text()
+            t = t.strip().replace("&", "")
+            if not t or t in seen or not b.isVisible():
+                continue
+        except RuntimeError:
             continue
-        seen.add(b)
+        seen.add(t)
         if any(s in t for s in SKIP_ACTIONS) or t in ("▶  Старт", "Старт", "■  Зупинити"):
             say(f"· «{t}» — пропущено")
             continue
@@ -231,17 +234,49 @@ def walk_buttons(win, label, root=None, where=""):
         run_action(f"кнопка «{t}»", b.click)
 
 
+def live_texts(root):
+    out = []
+    for b in root.findChildren(QPushButton):
+        try:
+            t = b.text().strip()
+            if t and b.isVisible() and b.isEnabled() and t not in out:
+                out.append(t)
+        except RuntimeError:
+            continue
+    return out
+
+
+def find_button(root, text):
+    for b in root.findChildren(QPushButton):
+        try:
+            if b.text().strip() == text and b.isVisible() and b.isEnabled():
+                return b
+        except RuntimeError:
+            continue
+    return None
+
+
+def safe(fn, *a):
+    try:
+        fn(*a)
+    except Exception:  # noqa: BLE001 — обхід не повинен падати через саму перевірку
+        hook(*sys.exc_info())
+
+
 def walk_tree(win, label):
     say(f"\n=== Дерево проєкту й інспектор ({label}) ===")
     items = list(win._iter_items())
     for it in items:
         name = it.text(0).strip()
         run_action(f"дерево: {name}", lambda it=it: win.tree.setCurrentItem(it))
-        insp = win.inspector
-        for b in insp.findChildren(QPushButton):
-            if b.isVisible() and b.isEnabled() and b.text().strip() and \
-                    not any(s in b.text() for s in SKIP_ACTIONS + ("Скласти заново",)):
-                run_action(f"   інспектор «{name}» → «{b.text().strip()}»", b.click)
+        for t in live_texts(win.inspector):
+            if any(s in t for s in SKIP_ACTIONS + ("Скласти заново",)):
+                continue
+            win.tree.setCurrentItem(it)          # інспектор міг перебудуватися — повертаємо цей пункт
+            app.processEvents()
+            b = find_button(win.inspector, t)
+            if b is not None:
+                run_action(f"   інспектор «{name}» → «{t}»", b.click)
 
 
 def walk_tabs(win, label):
@@ -265,22 +300,22 @@ ai.values["provider"] = "Тест (без ШІ)"
 OUT.write(f"(дія, що зависла б, буде видна внизу файла)\n")
 say(f"Аудит вікон Haviton · {time.strftime('%Y-%m-%d %H:%M')}")
 # --- прохід 1: без гри ---
-walk_menus(win, "без гри")
-walk_tabs(win, "без гри")
-walk_tree(win, "без гри")
+safe(walk_menus, win, "без гри")
+safe(walk_tabs, win, "без гри")
+safe(walk_tree, win, "без гри")
 
 # --- прохід 2: з відкритою грою ---
 win.orc.open_project("Аудит гри")
 win.refresh_all()
 app.processEvents()
-walk_menus(win, "з грою")
-walk_tabs(win, "з грою")
-walk_tree(win, "з грою")
+safe(walk_menus, win, "з грою")
+safe(walk_tabs, win, "з грою")
+safe(walk_tree, win, "з грою")
 say("\n=== Панелі ===")
 for dock_name in ("chat", "console", "dock_console"):
     w = getattr(win, dock_name, None)
     if w is not None:
-        walk_buttons(win, "з грою", w, dock_name)
+        safe(walk_buttons, win, "з грою", w, dock_name)
 
 say(f"\nПідсумок: помилок {len(ERRORS)}, повідомлень {len(MESSAGES)}")
 for e in ERRORS:
