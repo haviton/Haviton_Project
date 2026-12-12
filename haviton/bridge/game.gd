@@ -72,6 +72,7 @@ var state := "menu"         # menu | play | pause | win | lose | settings | cred
 var enemies := []            # [{node, a, b, t, speed}]
 var spawn_point := Vector3(0, 1, 2)
 var hud: Label
+var hint: Label
 var banner: Label
 var title := ""
 var overlay: Control              # затемнення й панель меню
@@ -1054,12 +1055,27 @@ func _synth_music(mood: String, music_seed: int) -> AudioStream:
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	hud = Label.new()
-	hud.position = Vector2(16, 12)
-	hud.add_theme_font_size_override("font_size", 20)
+	hud = Label.new()                       # рівень і монети — праворуч угорі
+	hud.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	hud.offset_left = -560
+	hud.offset_right = -18
+	hud.offset_top = 12
+	hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hud.add_theme_font_size_override("font_size", 22)
 	hud.add_theme_color_override("font_outline_color", Color.BLACK)
 	hud.add_theme_constant_override("outline_size", 6)
 	layer.add_child(hud)
+	hint = Label.new()                      # підказка з клавішами — унизу
+	hint.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	hint.offset_top = -36
+	hint.offset_bottom = -10
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.text = "WASD/стрілки — рух · пробіл — стрибок · Q/E — камера · R — заново · Esc — меню"
+	hint.add_theme_font_size_override("font_size", 15)
+	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
+	hint.add_theme_color_override("font_outline_color", Color.BLACK)
+	hint.add_theme_constant_override("outline_size", 5)
+	layer.add_child(hint)
 	banner = Label.new()
 	banner.set_anchors_preset(Control.PRESET_FULL_RECT)
 	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1079,11 +1095,15 @@ func _hide_title() -> void:
 func _update_hud() -> void:
 	if hud == null:
 		return
-	var t := "Монети: %d / %d" % [coins, coins_total] if coins_total > 0 else ""
+	var parts := []
 	if levels.size() > 1:
-		t = ("Рівень %d / %d" % [level_index + 1, levels.size()]) + ("" if t == "" else "  ·  " + t)
-	hud.text = t + ("" if t == "" else "     ") + "WASD/стрілки — рух · пробіл — стрибок · Q/E — камера · R — заново · Esc — меню"
+		parts.append("Рівень %d / %d" % [level_index + 1, levels.size()])
+	if coins_total > 0:
+		parts.append("Монети: %d / %d" % [coins, coins_total])
+	hud.text = "  ·  ".join(parts)
 	hud.visible = state == "play"
+	if hint:
+		hint.visible = state == "play"
 
 
 # ------------------------------------------------------------------ гра
@@ -1369,6 +1389,8 @@ func _hide_menu() -> void:
 		overlay.visible = false
 	if hud:
 		hud.visible = state == "play"
+	if hint:
+		hint.visible = state == "play"
 
 
 func _clear_items() -> void:
@@ -1411,6 +1433,8 @@ func _show_screen(kind: String, text: String = "") -> void:
 	overlay.visible = true
 	if hud:
 		hud.visible = false
+	if hint:
+		hint.visible = false
 	_clear_items()
 	menu_text.text = ""
 	menu_footer.text = _copyright()

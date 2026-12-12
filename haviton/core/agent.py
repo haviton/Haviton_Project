@@ -35,6 +35,8 @@ SFX = ["step", "jump", "coin", "win", "lose", "click", "hit", "splash"]
 SOUND_EXT = (".mp3", ".ogg", ".wav")
 MAX_LEVELS = 5
 # у вікні попереднього перегляду (viewer.gd) лише прості фігури — нові показуємо найближчими
+PROPS = {"tree", "pine", "rock", "bush", "character"}
+PROP_COLOR = {"tree": "#4a8c3f", "pine": "#2e6b3e", "rock": "#7f7f84", "bush": "#3f7f38", "character": "#d9534f"}
 VIEW_SHAPE = {"tree": "cylinder", "pine": "cylinder", "rock": "sphere", "bush": "sphere", "character": "capsule"}
 
 
@@ -473,16 +475,21 @@ class Agent:
             size = [max(0.02, float(v)) for v in (o.get("size") or [1, 1, 1])[:3]]
             while len(size) < 3:
                 size.append(1.0)
-            color = str(o.get("color", "#9aa0aa"))
+            color = str(o.get("color") or "")
+            if not color and shape not in PROPS and role not in ("terrain", "water"):
+                color = "#9aa0aa"
             if role == "terrain":
-                vshape, vsize, vpos, vcol = "box", [size[0], 0.1, size[2]], [pos[0], 0.05, pos[2]], color
+                vshape, vsize, vpos, vcol = "box", [size[0], 0.1, size[2]], [pos[0], 0.05, pos[2]], color or "#5a8a3c"
             elif role == "water":
                 vshape, vsize, vpos, vcol = "box", [size[0], 0.05, size[2]], pos, "#2f7fbf"
             else:
-                vshape, vsize, vpos, vcol = VIEW_SHAPE.get(shape, shape), size, pos, color
+                vshape, vsize, vpos, vcol = VIEW_SHAPE.get(shape, shape), size, pos, color or PROP_COLOR.get(shape, "#9aa0aa")
             view.append({"cmd": "spawn_shape", "id": oid, "shape": vshape, "size": vsize, "color": vcol,
                          "position": vpos})
-            level.append({"id": oid, "shape": shape, "size": size, "color": color, "position": pos, **extra})
+            item = {"id": oid, "shape": shape, "size": size, "position": pos, **extra}
+            if color:                 # без кольору дерева, каміння й ландшафт мають природні кольори гри
+                item["color"] = color
+            level.append(item)
             roles_found[role] = roles_found.get(role, 0) + 1
         return level, roles_found, view
 
