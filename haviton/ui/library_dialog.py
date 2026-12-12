@@ -46,9 +46,16 @@ class LibraryDialog(QDialog):
         for cid, kind, label in (("polyhaven", "models", "🧊 Poly Haven · 3D-моделі"),
                                  ("polyhaven", "textures", "🧱 Poly Haven · текстури"),
                                  ("polyhaven", "hdris", "🌅 Poly Haven · небо (HDRI)"),
+                                 ("ambientcg", "textures", "🪵 ambientCG · текстури (CC0)"),
+                                 ("ambientcg", "hdris", "🌄 ambientCG · небо (HDRI)"),
+                                 ("ambientcg", "models", "🪨 ambientCG · 3D-моделі"),
+                                 ("polypizza", "models", "🍕 Poly Pizza · моделі Kenney, Quaternius"),
+                                 ("sketchfab", "models", "🗿 Sketchfab · 3D-моделі (CC)"),
+                                 ("openverse", "textures", "🌐 Openverse · зображення"),
+                                 ("openverse", "sounds", "🌐 Openverse · звуки й музика"),
                                  ("freesound", "sounds", "🔊 Freesound · звуки")):
             c = self.orc.connector(cid)
-            if c.enabled:
+            if c and c.enabled:
                 self.kinds.append((cid, kind))
                 self.source.addItem(label)
         self.query = QLineEdit()
@@ -136,10 +143,15 @@ class LibraryDialog(QDialog):
 
     def _source_changed(self, *_):
         conn, _k = self._current()
-        self.credit.setText("Powered by Poly Haven" if conn and conn.id == "polyhaven" else
-                            ("Звуки з Freesound.org" if conn else ""))
+        credits = {"polyhaven": "Powered by Poly Haven", "freesound": "Звуки з Freesound.org",
+                   "ambientcg": "Матеріали з ambientCG.com (CC0)", "openverse": "Пошук Openverse — автори в титрах",
+                   "sketchfab": "Моделі з Sketchfab — автори в титрах", "polypizza": "Моделі з Poly Pizza"}
+        self.credit.setText(credits.get(conn.id, conn.name) if conn else "")
         if not conn:
-            self.status.setText("Увімкніть Poly Haven або Freesound у каталозі роз'ємів.")
+            self.status.setText("Увімкніть бібліотеку в каталозі роз'ємів: Poly Haven, ambientCG, Openverse, "
+                                "Poly Pizza, Sketchfab чи Freesound.")
+        elif conn.check().status.name == "NOT_CONFIGURED":
+            self.status.setText(f"{conn.name}: {conn.check().message}")
 
     def _run(self, fn, done, *args):
         job = _Job(fn, *args)

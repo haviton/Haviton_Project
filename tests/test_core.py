@@ -332,4 +332,97 @@ with _tf.TemporaryDirectory() as _d:
         c.set_enabled(True)
         ok(c.check().status.name == "NOT_CONFIGURED", f"{c.name}: без ключа — підказка")
 
+# --- безкоштовні бібліотеки: ambientCG, Openverse, Sketchfab, Poly Pizza (мережу підмінено) ---
+import io as _io
+import zipfile as _zip
+from haviton.connectors import free_libs as _fl
+
+
+def _zipbytes(files):
+    buf = _io.BytesIO()
+    with _zip.ZipFile(buf, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    net = []
+
+    def _net(url, timeout=40, raw=False, headers=None):
+        net.append((url, headers or {}))
+        if "ambientcg.com/api/v3/assets" in url and "id=" in url:
+            return {"assets": [{"id": "Wood051", "downloadFolders": {"default": {"downloadFiletypeCategories": {
+                "zip": {"downloads": [{"attribute": "1K-JPG", "downloadLink":
+                                       "https://ambientcg.com/get?file=Wood051_1K-JPG.zip"}]}}}}}]}
+        if "ambientcg.com/api/v3/assets" in url:
+            return {"assets": [{"id": "Wood051", "title": "Wood 051", "tags": ["wood", "planks"],
+                                "thumbnails": {"256-PNG": "https://acg.cdn/Wood051_256.png"}}]}
+        if "Wood051_1K-JPG.zip" in url:
+            return _zipbytes({"Wood051_1K-JPG_Color.jpg": b"jpg", "Wood051_1K-JPG_NormalGL.jpg": b"n",
+                              "Wood051_1K-JPG_Displacement.jpg": b"d", "../evil.jpg": b"x"})
+        if "openverse.org/v1/images" in url:
+            return {"results": [{"id": "abc12345-x", "title": "Old bricks", "creator": "Ann", "license": "by",
+                                 "license_version": "4.0", "url": "https://img/x.jpg", "thumbnail": "https://t",
+                                 "filetype": "jpg", "foreign_landing_url": "https://flickr/x"},
+                                {"id": "z", "title": "Svg", "url": "https://img/y.svg", "filetype": "svg"}]}
+        if "openverse.org/v1/audio" in url:
+            return {"results": [{"id": "snd1", "title": "Steps", "creator": "Bob", "license": "cc0",
+                                 "url": "https://cdn/steps.mp3", "filetype": "mp3"},
+                                {"id": "snd2", "title": "Flac", "url": "https://cdn/a.flac", "filetype": "flac"}]}
+        if "sketchfab.com/v3/search" in url:
+            return {"results": [{"uid": "u1", "name": "Pirate Ship", "isDownloadable": True,
+                                 "user": {"displayName": "Carl"}, "license": {"label": "CC Attribution"},
+                                 "thumbnails": {"images": [{"url": "https://t/1024", "width": 1024},
+                                                           {"url": "https://t/256", "width": 256}]}}]}
+        if "/models/u1/download" in url:
+            return {"glb": {"url": "https://s3/ship.glb"}}
+        if "poly.pizza/v1/search" in url:
+            return {"results": [{"ID": "pp1", "Title": "Knight", "Creator": {"Username": "Quaternius"},
+                                 "Download": "https://poly/knight.glb", "Licence": "CC0 1.0", "Animated": True,
+                                 "TriangleCount": 2400, "Thumbnail": "https://poly/t.png"}]}
+        if raw:
+            return b"glTF-or-media"
+        raise AssertionError(url)
+    _fl._get = _net
+    acg = _fl.AmbientCGConnector()
+    found = acg.search("wood", "textures")
+    ok(found and found[0].id == "Wood051" and found[0].thumb_url.endswith(".png") and found[0].license == "CC0",
+       "ambientCG: пошук текстур")
+    files = acg.download(found[0], root)
+    names = sorted(f.name for f in files)
+    ok(names == ["Wood051_1K-JPG_Color.jpg", "Wood051_1K-JPG_NormalGL.jpg"], f"ambientCG: колір і нормалі: {names}")
+    ok(not (root / "assets" / "textures" / "evil.jpg").exists(), "архів не пише за межі папки")
+    ok(any("Wood051" in t for t in _agent_mod.texture_files(root)), "агент бачить текстуру ambientCG")
+    ov = _fl.OpenverseConnector()
+    imgs = ov.search("bricks", "textures")
+    ok(len(imgs) == 1 and imgs[0].license == "CC BY 4.0", "Openverse: лише формати, які читає гра; ліцензія")
+    f = ov.download(imgs[0], root)[0]
+    ok(f.suffix == ".jpg" and f.exists(), "Openverse: зображення завантажено")
+    snd = ov.search("steps", "sounds")
+    ok(len(snd) == 1 and snd[0].license == "CC0", "Openverse: звуки mp3/ogg/wav")
+    ok(ov.download(snd[0], root)[0].parent.name == "sounds", "Openverse: звук у assets/sounds")
+    sk = _fl.SketchfabConnector()
+    ms = sk.search("ship")
+    ok(ms and ms[0].thumb_url == "https://t/256" and ms[0].license == "CC Attribution", "Sketchfab: пошук")
+    try:
+        sk.download(ms[0], root)
+        ok(False, "Sketchfab без токена мав відмовити")
+    except RuntimeError as exc:
+        ok("токен" in str(exc), "Sketchfab: без токена — зрозуміла підказка")
+    sk.values["api_key"] = "tok"
+    f = sk.download(ms[0], root)[0]
+    ok(f.suffix == ".glb" and net[-2][1].get("Authorization") == "Token tok", "Sketchfab: модель .glb з токеном")
+    pp = _fl.PolyPizzaConnector()
+    pp.values["api_key"] = "k"
+    ms = pp.search("knight")
+    ok(ms and "анімацією" in ms[0].info and net[-1][1].get("X-Auth-Token") == "k", "Poly Pizza: анімовані моделі")
+    ok(pp.download(ms[0], root)[0].name == "Knight.glb", "Poly Pizza: модель .glb")
+    credits = _json.loads((root / "assets" / "credits.json").read_text(encoding="utf-8"))
+    ok({c["source"] for c in credits} == {"ambientCG", "Openverse", "Sketchfab", "Poly Pizza"},
+       "титри: усі джерела з авторами й ліцензіями")
+    ok(_fl.AmbientCGConnector().enabled and _fl.OpenverseConnector().enabled and
+       not _fl.SketchfabConnector().enabled, "без ключа — увімкнені одразу, з ключем — після налаштування")
+
 print(f"ЯДРО OK: перевірок {checks}")

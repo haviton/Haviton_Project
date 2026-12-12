@@ -753,7 +753,7 @@ class MainWindow(QMainWindow):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
             return
-        sources = ("polyhaven", "freesound", "meshy", "tripo", "elevenlabs", "openai_images", "stability", "blender")
+        sources = ("polyhaven", "ambientcg", "openverse", "polypizza", "sketchfab", "freesound", "meshy", "tripo", "elevenlabs", "openai_images", "stability", "blender")
         if not any(self.orc.connector(c) and self.orc.connector(c).enabled for c in sources):
             QMessageBox.information(self, APP_NAME, "Підключіть у каталозі роз'ємів бібліотеку (Poly Haven, Freesound) "
                                                     "або генератор (Meshy, Tripo, ElevenLabs, OpenAI Images, Stability).")
