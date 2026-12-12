@@ -353,9 +353,10 @@ with _tf.TemporaryDirectory() as _d:
     def _net(url, timeout=40, raw=False, headers=None):
         net.append((url, headers or {}))
         if "ambientcg.com/api/v3/assets" in url and "id=" in url:
-            return {"assets": [{"id": "Wood051", "downloadFolders": {"default": {"downloadFiletypeCategories": {
-                "zip": {"downloads": [{"attribute": "1K-JPG", "downloadLink":
-                                       "https://ambientcg.com/get?file=Wood051_1K-JPG.zip"}]}}}}}]}
+            return {"totalResults": 1, "currentPageHttp": "https://ambientcg.com/api/v3/assets?id=wood051&include=downloads",
+                    "assets": [{"id": "Wood051", "downloads": [
+                        {"attributes": "2K-JPG", "extension": "zip", "url": "https://ambientcg.com/get?file=Wood051_2K-JPG.zip", "size": 9},
+                        {"attributes": "1K-JPG", "extension": "zip", "url": "https://ambientcg.com/get?file=Wood051_1K-JPG.zip", "size": 3}]}]}
         if "ambientcg.com/api/v3/assets" in url:
             return {"assets": [{"id": "Wood051", "title": "Wood 051", "tags": ["wood", "planks"],
                                 "thumbnails": {"256-PNG": "https://acg.cdn/Wood051_256.png"}}]}

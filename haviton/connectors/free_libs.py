@@ -130,20 +130,21 @@ class AmbientCGConnector(Connector):
 
     def _download_url(self, aid: str, kind: str) -> str:
         data = _get(f"{self.API}?{urlencode({'id': aid, 'include': 'downloads'})}")
+        items = data.get("assets") if isinstance(data, dict) else data
+        asset = next((a for a in items or [] if isinstance(a, dict) and str(a.get("id", "")).lower() == aid.lower()),
+                     (items or [{}])[0])
+        downloads = [d for d in asset.get("downloads") or [] if isinstance(d, dict) and d.get("url")]
         res = (self.value("resolution") or "1K").upper()
-        urls = _urls(data)
-        prefs = {"textures": [f"{res}-JPG", "1K-JPG", "2K-JPG", "JPG"],
-                 "hdris": ["1K-HDR", "2K-HDR", "HDR", "1K-EXR", "EXR"],
-                 "models": ["LQ", "SQ", "HQ", "GLB", "GLTF", "OBJ"]}.get(kind, ["1K-JPG"])
+        prefs = {"textures": [f"{res}-JPG", "1K-JPG", "2K-JPG", f"{res}-PNG", "1K-PNG"],
+                 "hdris": ["1K", "2K", "1K-HDR", "2K-HDR", "1K-EXR"],
+                 "models": ["LQ", "SQ", "1K-JPG", "HQ"]}.get(kind, ["1K-JPG"])
         for p in prefs:
-            hit = next((u for u in urls if p.lower() in u.lower() and ("download" in u.lower() or u.lower().endswith(
-                (".zip", ".hdr", ".exr", ".glb")))), None)
+            hit = next((d["url"] for d in downloads if str(d.get("attributes", d.get("attribute", ""))).upper() == p), None)
             if hit:
                 return hit
-        hit = next((u for u in urls if u.lower().endswith((".zip", ".hdr", ".exr", ".glb"))), "")
-        if not hit:
-            raise RuntimeError("ambientCG не дав посилання на завантаження")
-        return hit
+        if downloads:      # найменший файл — щоб не тягнути гігабайти
+            return min(downloads, key=lambda d: int(d.get("size") or 1 << 40))["url"]
+        raise RuntimeError("ambientCG не дав посилання на завантаження")
 
     def download(self, asset: Asset, project_root: Path) -> list[Path]:
         url = self._download_url(asset.id, asset.kind)
