@@ -23,6 +23,7 @@ var distance := 6.0
 var target := Vector3(0, 0.5, 0)
 var models := {}   # id -> Node3D
 var ground: MeshInstance3D
+var _awake := 0.0              # секунди, поки сцена малюється постійно (після команд Haviton)
 
 const GRID_SHADER := """
 shader_type spatial;
@@ -123,6 +124,10 @@ func _update_camera() -> void:
 
 
 func _process(delta: float) -> void:
+	if _awake > 0.0:
+		_awake -= delta
+		if _awake <= 0.0:
+			OS.low_processor_usage_mode = true
 	ws.poll()
 	var ws_state := ws.get_ready_state()
 	if ws_state == WebSocketPeer.STATE_OPEN:
@@ -169,6 +174,11 @@ func _send_frame() -> void:
 
 
 func _handle(cmd: Dictionary) -> void:
+	if not str(cmd.get("cmd", "")) in ["ack", "ping", "idle", "stream"]:
+		# В ощадному режимі Godot малює кадр лише «коли щось змінилося» і може не помітити нових об'єктів —
+		# після кожної команди кілька секунд малюємо постійно, щоб у Haviton прийшла свіжа картинка.
+		_awake = 3.0
+		OS.low_processor_usage_mode = false
 	match str(cmd.get("cmd", "")):
 		"ack":
 			_awaiting_ack = false
