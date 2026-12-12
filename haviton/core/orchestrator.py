@@ -288,8 +288,52 @@ class Orchestrator:
         return report
 
     # --- контекст для ШІ-асистента ----------------------------------------------
+    def game_context(self) -> str:
+        """Що вже є в грі — для ШІ-асистента: стан агента, рівні, сюжет, правила, відгуки."""
+        if not self.project:
+            return ""
+        from collections import Counter
+
+        from ..bridge.level_view import load_levels
+        from . import rules as rules_mod, story as story_mod
+        run = self.corridor
+        stage = run.current()
+        out = [f"Агент: версія {run.version_code} «{run.version_title}», коло {run.lap}, етап "
+               f"«{stage.title if stage else '—'}», стан: {run.status}."]
+        if run.last_errors:
+            out.append("Останні помилки агента: " + "; ".join(run.last_errors[:3])[:600])
+        levels = load_levels(self.project.root / "godot")
+        if levels:
+            out.append("Збудовані рівні:")
+            for i, lvl in enumerate(levels, 1):
+                objs = [o for o in lvl.get("objects", []) if isinstance(o, dict)]
+                roles = Counter(str(o.get("role", "obstacle")) for o in objs)
+                shapes = Counter(str(o.get("shape", "")) for o in objs if o.get("shape") in
+                                 ("tree", "pine", "rock", "bush", "character"))
+                scripts = sorted({str(o["script"]).rsplit("/", 1)[-1] for o in objs if o.get("script")})
+                line = (f"{i}. «{lvl.get('title', '')}» (небо {lvl.get('sky', 'day')}, музика {lvl.get('music', 'авто')}): "
+                        f"{len(objs)} об'єктів — " + ", ".join(f"{k} {v}" for k, v in sorted(roles.items())))
+                if shapes:
+                    line += "; " + ", ".join(f"{k} {v}" for k, v in sorted(shapes.items()))
+                if scripts:
+                    line += "; скрипти: " + ", ".join(scripts)
+                out.append(line)
+        else:
+            out.append("Рівнів ще немає — агент їх збудує на етапі «Будівництво».")
+        story_path = self.project.root / story_mod.STORY_FILE
+        if story_path.exists():
+            out.append("Сюжет (design/story.md):\n" + story_path.read_text(encoding="utf-8")[:2500])
+        own = rules_mod.own_rules(rules_mod.text(self.project.root))
+        if own:
+            out.append("Правила людини для агента: " + "; ".join(own))
+        fb = self.feedback
+        entries = fb.all()
+        if entries:
+            out.append(fb.wishes(entries))
+        return "\n".join(out)
+
     def assistant_system(self, with_passport: bool = True, file: tuple[str, str] | None = None,
-                         with_issues: bool = False) -> str:
+                         with_issues: bool = False, with_game: bool = False) -> str:
         parts = [
             "Ти — ШІ-асистент станції Haviton, яка допомагає людині без знання коду створювати 3D-ігри на рушії Godot 4. "
             "Відповідай українською, коротко й по суті, простими словами. Код пиши на GDScript (Godot 4) у блоках ```gdscript."
@@ -300,6 +344,8 @@ class Orchestrator:
             parts.append("Паспорт гри:\n" + self.passport.to_markdown())
         if with_passport and self.sources and self.sources.sources:
             parts.append(self.sources.to_markdown())
+        if with_game and self.project:
+            parts.append("ЩО ВЖЕ Є В ГРІ:\n" + self.game_context())
         if file:
             name, text = file
             parts.append(f"Відкритий файл {name}:\n```\n{text[:12000]}\n```")

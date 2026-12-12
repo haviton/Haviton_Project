@@ -33,6 +33,22 @@ SKIES = {"day", "evening", "night", "fog"}
 MOODS = {"calm", "happy", "tense", "mystery", "epic"}
 SFX = ["step", "jump", "coin", "win", "lose", "click", "hit", "splash"]
 SOUND_EXT = (".mp3", ".ogg", ".wav")
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def texture_files(root: Path) -> list[str]:
+    """Одна картинка-основа на кожну текстуру з бібліотеки (assets/textures/<назва>/…)."""
+    base = Path(root) / "assets" / "textures"
+    if not base.exists():
+        return []
+    out = []
+    for folder in sorted(p for p in base.iterdir() if p.is_dir() and p.name != "sky"):
+        imgs = [p for p in sorted(folder.rglob("*")) if p.suffix.lower() in IMAGE_EXT]
+        best = next((p for p in imgs if any(k in p.stem.lower() for k in ("diff", "albedo", "basecolor", "color"))),
+                    imgs[0] if imgs else None)
+        if best:
+            out.append(best.relative_to(root).as_posix())
+    return out
 MAX_LEVELS = 5
 # у вікні попереднього перегляду (viewer.gd) лише прості фігури — нові показуємо найближчими
 PROPS = {"tree", "pine", "rock", "bush", "character"}
@@ -50,6 +66,23 @@ def level_plan(design: str, story_md: str = "") -> list[str]:
             if items:
                 return items[:MAX_LEVELS]
     return [""]
+
+
+def failed_levels(errors: list[str], levels: list[dict]) -> set[int]:
+    """Номери рівнів, яких стосуються помилки: «рівень 2: …» або скрипт, підключений до об'єктів рівня."""
+    bad: set[int] = set()
+    for whole in errors:
+        # у звіті автотесту є й успішні рівні («рівень 1: бот дійшов») — беремо лише частини з ПОМИЛКА
+        parts = re.split(r";\s*", whole) if "HAVITON" in whole or "автотест" in whole.lower() else [whole]
+        e = " ".join(x for x in parts if "ПОМИЛКА" in x or "SCRIPT" in x or "scripts/" in x) \
+            if len(parts) > 1 else whole
+        for m in re.finditer(r"рів(?:ень|ні|ня)\s+(\d+)", e, re.I):
+            bad.add(int(m.group(1)))
+        for sp in re.findall(r"scripts/[\w\-./]+?\.gd", e):
+            for i, lvl in enumerate(levels, 1):
+                if any(str(o.get("script", "")).endswith(sp) for o in lvl.get("objects", []) if isinstance(o, dict)):
+                    bad.add(i)
+    return bad
 
 
 def level_name(desc: str, i: int) -> str:
@@ -134,7 +167,8 @@ class Agent:
             "passport_values": dict(orc.passport.values) if orc.passport else {},
             "passport_approved": bool(orc.passport and orc.passport.approved),
             "sources_md": orc.sources.to_markdown() if orc.sources else "",
-            "design_text": design_text, "assets": assets, "sounds": sounds, "root": str(root), "title": orc.project.name,
+            "design_text": design_text, "assets": assets, "sounds": sounds,
+            "textures": texture_files(root), "root": str(root), "title": orc.project.name,
             "godot_exe": godot.value("godot_path"), "godot_connected": self._godot_connected(),
             "last_scripts": list(getattr(self, "last_scripts", [])),
             "source_texts": [(x.title, str(orc.sources.text_path(x.id))) for x in orc.sources.ready()]
@@ -284,6 +318,7 @@ class Agent:
     def _build_prompt(self, s: dict) -> str:
         assets_txt = "\n".join(f"- {Path(a).parent.name}: {a}" for a in s["assets"]) or "(немає)"
         sounds_txt = "\n".join(f"- {Path(a).stem}" for a in s.get("sounds", [])) or "(немає — гра синтезує звуки сама)"
+        textures_txt = "\n".join(f"- {Path(a).parent.name}" for a in s.get("textures", [])) or "(немає)"
         return (
             "Збудуй грабельний рівень для Godot 4 за дизайн-документом. Відповідай ЛИШЕ JSON:\n"
             '{"title": "назва рівня", "sky": "day|evening|night|fog", "music": "calm|happy|tense|mystery|epic або '
@@ -316,6 +351,8 @@ class Agent:
             "DirAccess, мережа, Expression, set_script, load не з res:// — такий скрипт відхилю.\n"
             "ЗВУК: звуки подій (" + ", ".join(SFX) + ") і музику гра синтезує сама; поле sounds/music — лише якщо "
             f"хочеш звук із бібліотеки гри:\n{sounds_txt}\n"
+            "ТЕКСТУРИ: поле \"texture\": \"назва\" у простої фігури (box, sphere, cylinder, plane) накладає картинку "
+            f"(земля, стіни, ящики) — з бібліотеки гри:\n{textures_txt}\n"
             f"Для версії v1 — лише прості фігури; для v2 і далі можна моделі з бібліотеки гри:\n{assets_txt}\n\n"
             f"Дизайн-документ:\n{s['design_text'][:8000]}"
         )
@@ -324,8 +361,18 @@ class Agent:
         root = Path(s["root"])
         godot_dir = root / "godot"
         from ..bridge.godot_files import ensure_viewer
+        from ..bridge.level_view import load_levels, view_commands
         ensure_viewer(godot_dir, s["title"])
         plan = level_plan(s["design_text"], s.get("story_md", ""))
+        prev = load_levels(godot_dir)                  # рівні, збудовані раніше (попереднє коло чи спроба)
+        if len(prev) != len(plan):
+            prev = prev[:len(plan)] if prev and len(plan) > 1 else prev[:1]
+        # Повторна спроба після помилок: перебудовуємо лише рівні, яких стосуються помилки.
+        rebuild = set(range(1, len(plan) + 1))
+        if s["errors"] and int(s.get("attempt", 1)) > 1 and len(prev) == len(plan):
+            bad = failed_levels(s["errors"], prev)
+            if bad:
+                rebuild = bad & rebuild or rebuild
         base = self._build_prompt(s)
         if s["feedback"]:
             base += f"\n\nПобажання людини: {s['feedback']}"
@@ -334,36 +381,57 @@ class Agent:
         if s.get("scope_hint"):
             base += "\n\n" + s["scope_hint"]
         tin = tout = 0
-        scripts: list[str] = []
+        existing = sorted(p.relative_to(godot_dir).as_posix() for p in (godot_dir / "scripts").glob("*.gd")) \
+            if (godot_dir / "scripts").exists() else []
+        scripts: list[str] = []          # нові й переписані скрипти цього будівництва (їх перевірить Godot)
         levels: list[dict] = []
         sounds: dict[str, str] = {}
-        cmds: list[dict] = [{"cmd": "clear"}]
         notes: list[str] = []
         roles_total: dict[str, int] = {}
+        kept, asked = [], []
         for li, desc in enumerate(plan, 1):
+            old = prev[li - 1] if li - 1 < len(prev) else None
+            if old is not None and li not in rebuild:
+                levels.append(old)          # цей рівень без помилок — не чіпаємо (і не платимо за нього)
+                kept.append(li)
+                self._count_roles(old.get("objects", []), roles_total)
+                continue
             prompt = base
             if len(plan) > 1:   # кожен рівень — окремий запит: відповіді коротші, а помилка одного не губить інші
                 prompt += (f"\n\n[[level:{li}]] Зараз будуємо РІВЕНЬ {li} з {len(plan)}: {desc}\n"
                            "Інші рівні будуються окремими запитами — тут лише цей. Кожен рівень має свого player і goal.")
-                if scripts:
-                    prompt += "\nУже написані скрипти (можна підключати, не переписуючи): " + ", ".join(scripts)
+            known = sorted(set(existing) | set(scripts))
+            if known:
+                prompt += "\nУже написані скрипти (можна підключати, не переписуючи): " + ", ".join(known)
+            if old is not None and (s["feedback"] or s["errors"] or int(s.get("lap", 1)) > 1):
+                prompt += ("\n\nПОТОЧНА ВЕРСІЯ ЦЬОГО РІВНЯ (JSON). Змінюй лише те, чого вимагають побажання чи помилки, "
+                           "решту лиши як є (ті самі id, позиції, кольори). Якщо цей рівень змінювати не треба — "
+                           "відповідай лише {\"keep\": true}.\n"
+                           + json.dumps(old, ensure_ascii=False, separators=(",", ":"))[:14000])
+            asked.append(li)
             ok, text, (a, b) = self._ask(s, prompt)
             tin, tout = tin + a, tout + b
             if not ok:
                 return StepResult("stuck", [("fail", f"ШІ-модель недоступна: {text}")], tokens=(tin, tout))
             data = _json_from(text)
+            if old is not None and data.get("keep") is True and not data.get("objects"):
+                levels.append(old)          # модель сказала: цей рівень лишити як є
+                kept.append(li)
+                self._count_roles(old.get("objects", []), roles_total)
+                continue
             new_scripts, blocked = self._write_scripts(godot_dir, data)
             if blocked:
+                # рівні, збудовані досі, зберігаємо: наступна спроба переробить лише цей
+                self._save_partial(godot_dir, s, levels + prev[li - 1:], len(plan), sounds)
                 return StepResult("retry", [("fail", f"Рівень {li}: скрипти відхилено:\n" + "\n".join(blocked[:6]))],
-                                  errors=blocked[:8], tokens=(tin, tout))
+                                  errors=[f"рівень {li}: {x}" for x in blocked[:8]], tokens=(tin, tout))
             scripts += [x for x in new_scripts if x not in scripts]
-            objects, roles, view = self._objects(s, data, godot_dir, scripts)
-            if li == 1:
-                cmds += view           # у сцені показуємо перший рівень
+            objects, roles, _view = self._objects(s, data, godot_dir, sorted(set(existing) | set(scripts)))
             for k, v in roles.items():
                 roles_total[k] = roles_total.get(k, 0) + v
-            lvl = {"title": str(data.get("title") or level_name(desc, li))[:60], "objects": objects}
-            sky = str(data.get("sky", "")).lower()
+            lvl = {"title": str(data.get("title") or (old or {}).get("title") or level_name(desc, li))[:60],
+                   "objects": objects}
+            sky = str(data.get("sky", "") or (old or {}).get("sky", "")).lower()
             if sky in SKIES:
                 lvl["sky"] = sky
             music = self._sound_ref(s, godot_dir, str(data.get("music", "")))
@@ -371,6 +439,8 @@ class Agent:
                 lvl["music"] = music
             elif str(data.get("music", "")).lower() in MOODS:
                 lvl["music"] = str(data["music"]).lower()
+            elif old and old.get("music"):
+                lvl["music"] = old["music"]
             for name, ref in (data.get("sounds") or {}).items() if isinstance(data.get("sounds"), dict) else []:
                 path = self._sound_ref(s, godot_dir, str(ref))
                 if name in SFX and path and name not in sounds:
@@ -378,31 +448,54 @@ class Agent:
             levels.append(lvl)
             if data.get("notes"):
                 notes.append(f"{li}. {data['notes']}" if len(plan) > 1 else str(data["notes"]))
-        cmds.append({"cmd": "focus"})
-        doc = {"title": s["title"], "version": s["version_code"], "lap": s["lap"], "levels": levels,
-               "objects": levels[0]["objects"], "sounds": sounds, "notes": " ".join(notes)}
-        level_doc = json.dumps(doc, ensure_ascii=False, indent=2)
-        (godot_dir / "haviton").mkdir(parents=True, exist_ok=True)
-        safe_io.write_text(godot_dir / "haviton" / f"level_{s['version_code']}.json", level_doc)
-        safe_io.write_text(godot_dir / "haviton" / "level.json", level_doc)
+        if not sounds:
+            try:        # звуки з попереднього будівництва лишаються, якщо нових не обрано
+                sounds = json.loads((godot_dir / "haviton" / "level.json").read_text(encoding="utf-8")).get("sounds") or {}
+            except (OSError, ValueError, AttributeError):
+                sounds = {}
+        self._save_partial(godot_dir, s, levels, len(plan), sounds, " ".join(notes))
         if s.get("game_info"):                               # власник і права — для заставки й титрів
             safe_io.write_json(godot_dir / "haviton" / "game_info.json", s["game_info"])
         credits_src = root / "assets" / "credits.json"      # титри гри: автори моделей і звуків
         if credits_src.exists():
             safe_io.write_text(godot_dir / "haviton" / "credits.json", credits_src.read_text(encoding="utf-8"))
+        cmds = view_commands(levels[0], godot_dir) if levels else [{"cmd": "clear"}]   # у сцені — перший рівень
         roles_txt = ", ".join(f"{k} {v}" for k, v in sorted(roles_total.items()))
         count = sum(len(x["objects"]) for x in levels)
-        names = ", ".join(f"«{x['title']}»" for x in levels)
-        msg = (f"Збудовано рівнів: {len(levels)} ({names}) · об'єктів {count} ({roles_txt}), скриптів {len(scripts)}, "
-               f"звуків з бібліотеки {len(sounds) + sum(1 for x in levels if str(x.get('music', '')).startswith('res://'))}"
-               f". {' '.join(notes)}").strip()
+        names = ", ".join(f"«{x.get('title', '')}»" for x in levels)
+        how = ""
+        if kept:
+            how = (f" Без змін лишено рівні {', '.join(map(str, kept))}; запитів до ШІ: {len(asked)} з {len(plan)}.")
+        msg = (f"Збудовано рівнів: {len(levels)} ({names}) · об'єктів {count} ({roles_txt}), нових скриптів "
+               f"{len(scripts)}, звуків з бібліотеки "
+               f"{len(sounds) + sum(1 for x in levels if str(x.get('music', '')).startswith('res://'))}.{how}"
+               f" {' '.join(notes)}").strip()
         log = [("ok", msg[:1500])]
-        big = scope.on_build(count, len(scripts), len(levels))
+        big = scope.on_build(count, len(set(existing) | set(scripts)), len(levels))
         if big:
             log.append(("scope", big))
         if not s["godot_connected"]:
             log.append(("info", "Godot не на зв'язку — сцену покажу, щойно він запуститься"))
-        return StepResult("next", log, godot=cmds, tokens=(tin, tout), scripts=scripts)
+        return StepResult("next", log, godot=cmds, tokens=(tin, tout), scripts=scripts or existing)
+
+    @staticmethod
+    def _count_roles(objects: list, out: dict) -> None:
+        for o in objects:
+            if isinstance(o, dict):
+                r = str(o.get("role", "obstacle"))
+                out[r] = out.get(r, 0) + 1
+
+    @staticmethod
+    def _save_partial(godot_dir: Path, s: dict, levels: list[dict], planned: int, sounds: dict, notes: str = ""):
+        if not levels:
+            return
+        doc = {"title": s["title"], "version": s["version_code"], "lap": s["lap"], "levels": levels,
+               "objects": levels[0].get("objects", []), "sounds": sounds, "notes": notes}
+        text = json.dumps(doc, ensure_ascii=False, indent=2)
+        (godot_dir / "haviton").mkdir(parents=True, exist_ok=True)
+        safe_io.write_text(godot_dir / "haviton" / "level.json", text)
+        if len(levels) == planned:
+            safe_io.write_text(godot_dir / "haviton" / f"level_{s['version_code']}.json", text)
 
     def _write_scripts(self, godot_dir: Path, data: dict) -> tuple[list[str], list[str]]:
         scripts, blocked = [], []
@@ -437,6 +530,21 @@ class Agent:
             shutil.copy2(src, dst)
         return f"res://assets/sounds/{src.name}"
 
+    def _texture_ref(self, s: dict, godot_dir: Path, name: str) -> str:
+        key = Path(name.strip()).stem.lower()
+        if not key:
+            return ""
+        match = next((t for t in s.get("textures", []) if Path(t).parent.name.lower() == key), None) \
+            or next((t for t in s.get("textures", []) if key in Path(t).parent.name.lower()), None)
+        if not match:
+            return ""
+        src = Path(s["root"]) / match
+        dst = godot_dir / "assets" / "textures" / f"{src.parent.name}{src.suffix.lower()}"
+        if src.is_file() and not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+        return f"res://assets/textures/{dst.name}"
+
     def _objects(self, s: dict, data: dict, godot_dir: Path, scripts: list[str]):
         root = Path(s["root"])
         view: list[dict] = []
@@ -461,6 +569,10 @@ class Agent:
                 extra["seed"] = int(o["seed"])
             if o.get("deep"):
                 extra["deep"] = True
+            if o.get("texture"):
+                tex = self._texture_ref(s, godot_dir, str(o["texture"]))
+                if tex:
+                    extra["texture"] = tex
             if o.get("script"):
                 sp = script_guard.safe_path(godot_dir, str(o["script"]))
                 rel_sc = sp.relative_to(godot_dir.resolve()).as_posix() if sp else ""

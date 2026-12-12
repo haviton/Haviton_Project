@@ -47,6 +47,7 @@ os.environ["APPDATA"] = tmp
 SHOTS = os.path.join(ROOT, "screenshots")
 os.makedirs(SHOTS, exist_ok=True)
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -333,6 +334,14 @@ if godot_exe:
     shot(win, "16_siuzhet.png")
     win.tabs.setCurrentWidget(win.scene_tab)
     shot(win.scene_tab, "11_scena_prototyp.png")
+    win.scene_tab.refresh_levels()
+    assert win.scene_tab.levels.count() == 3, "у сцені мав бути перемикач із 3 рівнями"
+    win.scene_tab.levels.setCurrentIndex(1)
+    win.scene_tab._show_level(1)                 # рівень 2: пагорби, ставок, ліс, живі пірати
+    for _ in range(16):
+        QTest.qWait(250)
+    shot(win.scene_tab, "34_scena_riven2.png")
+    win.scene_tab._show_level(0)
 
     # --- вкладка «Гра»: справжня гра з рівня агента ---
     print(f"[{time.monotonic() - _T0:6.0f} с] крок: вкладка «Гра»: справжня гра з рівня агента")
@@ -423,6 +432,11 @@ if godot_exe:
     press("right")                                # гучність звуків +10 %
     QTest.qWait(1200)
     shot(win.game_tab, "21_menu_nalashtuvannia.png")
+    assert choose(4, "keys"), f"екран клавіш не відкрився: {screens()}"
+    QTest.qWait(1500)
+    shot(win.game_tab, "35_menu_klavishi.png")
+    press("pause")
+    assert wait_screen("settings"), f"Esc мав повернути в налаштування: {screens()}"
     press("pause")                                # Esc — назад у меню
     assert wait_screen("menu"), f"Esc мав повернути в меню: {screens()}"
     assert choose(3, "credits"), f"титри не відкрилися: {screens()}"
@@ -449,6 +463,21 @@ if godot_exe:
     assert goto(2), "не вдалося дійти до позначки «Важко»"
     press("accept")                               # позначка «Важко»
     QTest.qWait(1500)
+    assert goto(6), "не вдалося дійти до поля коментаря"
+    press("accept")                               # поле коментаря — гра просить текст
+    for _ in range(24):
+        if win.game_view.text_mode:
+            break
+        QTest.qWait(250)
+    assert win.game_view.text_mode, "вкладка «Гра» не перейшла в режим тексту"
+    win.game_view.setFocus()
+    QTest.keyClicks(win.game_view, "super gra")
+    QTest.qWait(1500)
+    QTest.keyClick(win.game_view, Qt.Key_Return)
+    for _ in range(24):
+        if not win.game_view.text_mode:
+            break
+        QTest.qWait(250)
     shot(win.game_tab, "29_vidhuk_u_hri.png")
     assert choose(7, "thanks"), f"відгук не надіслано: {screens()}"
     for _ in range(20):
@@ -458,6 +487,7 @@ if godot_exe:
     fb_all = win.orc.feedback.all()
     print("відгук з гри:", fb_all[-1:] )
     assert fb_all and fb_all[-1]["rating"] == 5 and "Важко" in fb_all[-1]["tags"], "відгук не дійшов до Haviton"
+    assert fb_all[-1]["text"] == "super gra", f"коментар, набраний у вкладці «Гра», не дійшов: {fb_all[-1]['text']!r}"
     QTest.qWait(1200)
     shot(win.game_tab, "30_vidhuk_diakuiemo.png")
     press("pause")                                # назад у паузу
@@ -465,7 +495,9 @@ if godot_exe:
     assert choose(0, "play"), f"«Продовжити» не повернуло в гру: {screens()}"
     for idx, name in ((1, "27_riven2_landshaft.png"), (2, "28_riven3_nich.png")):
         n_before = len(screens())
-        win.game_link.send({"cmd": "level", "index": idx})      # рівні з пагорбами, водою й лісом
+        win.game_tab.refresh_levels()
+        win.game_tab.levels.setCurrentIndex(idx)
+        win.game_tab._pick_level(idx)                           # перемикач рівнів у вкладці «Гра»
         for _ in range(60):
             QTest.qWait(250)
             if len(screens()) > n_before and screens()[-1] == "play":

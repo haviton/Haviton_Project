@@ -462,6 +462,7 @@ class MainWindow(QMainWindow):
 
         self._fill_tree()
         self.scene_tab.refresh_models()
+        self.game_tab.refresh_levels()
 
         # код і помилки
         root = orc.project.root if has_project else None
@@ -751,8 +752,10 @@ class MainWindow(QMainWindow):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
             return
-        if not any(self.orc.connector(c).enabled for c in ("polyhaven", "freesound", "meshy", "elevenlabs")):
-            QMessageBox.information(self, APP_NAME, "Підключіть Poly Haven, Freesound, Meshy або ElevenLabs у каталозі роз'ємів.")
+        sources = ("polyhaven", "freesound", "meshy", "tripo", "elevenlabs", "openai_images", "stability", "blender")
+        if not any(self.orc.connector(c) and self.orc.connector(c).enabled for c in sources):
+            QMessageBox.information(self, APP_NAME, "Підключіть у каталозі роз'ємів бібліотеку (Poly Haven, Freesound) "
+                                                    "або генератор (Meshy, Tripo, ElevenLabs, OpenAI Images, Stability).")
             self.open_catalog()
             return
         LibraryDialog(self.orc, cid, log=self._append_log, parent=self).exec()
@@ -965,6 +968,7 @@ class MainWindow(QMainWindow):
 
     def _open_rules(self):
         if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру — правила агента в кожної гри свої.")
             return
         from ..core import rules as rules_mod
         self.tabs.setCurrentWidget(self.code_view)

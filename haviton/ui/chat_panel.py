@@ -14,7 +14,8 @@ from . import theme
 
 QUICK_PROMPTS = [
     ("📋 Доповни паспорт", "Подивись на паспорт гри й запропонуй, як заповнити порожні поля. Коротко, списком."),
-    ("💡 Ідеї для рівнів", "Запропонуй 3 ідеї рівнів для цієї гри: назва, що робить гравець, головна перешкода."),
+    ("💡 Ідеї для рівнів", "Подивись на вже збудовані рівні й сюжет і запропонуй 3 ідеї: як покращити наявні рівні або "
+                          "який новий рівень додати — назва, що робить гравець, головна перешкода."),
     ("⛔ Поясни помилку", "Поясни простими словами поточні помилки й що з ними зробити."),
 ]
 
@@ -175,7 +176,9 @@ class ChatPanel(QWidget):
         self.ctx_passport = Toggle("📋 Паспорт", True)
         self.ctx_file = Toggle("‹/› Файл", False)
         self.ctx_issues = Toggle("⛔ Помилки", False)
-        for w in (hint, self.ctx_passport, self.ctx_file, self.ctx_issues):
+        self.ctx_game = Toggle("🎮 Гра", True)
+        self.ctx_game.setToolTip("Рівні, сюжет, правила, відгуки й стан агента")
+        for w in (hint, self.ctx_passport, self.ctx_game, self.ctx_file, self.ctx_issues):
             ctx.addWidget(w)
         ctx.addStretch()
         bl.addLayout(ctx)
@@ -211,7 +214,7 @@ class ChatPanel(QWidget):
         self.model_label.setToolTip(status)
         total = self.history.tokens_in + self.history.tokens_out
         self.tokens_label.setText(f"{total:,} токенів".replace(",", " "))
-        for t in (self.ctx_passport, self.ctx_file, self.ctx_issues):
+        for t in (self.ctx_passport, self.ctx_game, self.ctx_file, self.ctx_issues):
             t._restyle()
 
     def rebuild(self) -> None:
@@ -250,6 +253,8 @@ class ChatPanel(QWidget):
     def _quick(self, text: str):
         if text.startswith("Поясни") and not self.ctx_issues.isChecked():
             self.ctx_issues.setChecked(True)
+        if "рівн" in text and not self.ctx_game.isChecked():
+            self.ctx_game.setChecked(True)
         self.input.setPlainText(text)
         self.input.setFocus()
 
@@ -276,7 +281,8 @@ class ChatPanel(QWidget):
         file = self.current_file() if self.ctx_file.isChecked() else None
         kwargs = dict(
             provider=ai.value("provider"), model=ai.value("model"), api_key=ai.value("api_key"),
-            system=self.orc.assistant_system(self.ctx_passport.isChecked(), file, self.ctx_issues.isChecked()),
+            system=self.orc.assistant_system(self.ctx_passport.isChecked(), file, self.ctx_issues.isChecked(),
+                                             self.ctx_game.isChecked()),
             messages=self.history.for_model(),
         )
         self._busy = True

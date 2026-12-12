@@ -64,9 +64,11 @@ class LibraryDialog(QDialog):
 
         gen = QHBoxLayout()
         self.gen_source = QComboBox()
-        self.generators = [c for c in (self.orc.connector("meshy"), self.orc.connector("elevenlabs")) if c.enabled]
+        kinds = {"models": "3D-модель", "sounds": "звук", "textures": "текстура"}
+        self.generators = [c for c in (self.orc.connector(x) for x in ("meshy", "tripo", "elevenlabs", "openai_images",
+                                                                         "stability")) if c and c.enabled]
         for c in self.generators:
-            self.gen_source.addItem(f"{c.icon} {c.name} · " + ("3D-модель" if c.id == "meshy" else "звук"))
+            self.gen_source.addItem(f"{c.icon} {c.name} · {kinds.get(getattr(c, 'GENERATES', ''), 'ресурс')}")
         self.gen_prompt = QLineEdit()
         self.gen_prompt.setPlaceholderText("✨ Створити з тексту: «old wooden pirate chest», «creaking door» …")
         self.gen_prompt.returnPressed.connect(self.generate)
@@ -75,7 +77,13 @@ class LibraryDialog(QDialog):
         gen.addWidget(self.gen_source)
         gen.addWidget(self.gen_prompt, 1)
         gen.addWidget(self.btn_gen)
-        if self.generators:
+        blender = self.orc.connector("blender")
+        self.btn_blender = QPushButton("🟠 Підготувати моделі (Blender)")
+        self.btn_blender.setToolTip("FBX/OBJ → .glb для гри; надто важкі моделі — спростити")
+        self.btn_blender.clicked.connect(self.prepare_models)
+        self.btn_blender.setVisible(bool(blender and blender.enabled))
+        gen.addWidget(self.btn_blender)
+        if self.generators or self.btn_blender.isVisible():
             root.addLayout(gen)
         else:
             for w in (self.gen_source, self.gen_prompt, self.btn_gen):
@@ -207,8 +215,9 @@ class LibraryDialog(QDialog):
             return
         conn = self.generators[self.gen_source.currentIndex()]
         self.btn_gen.setEnabled(False)
+        slow = getattr(conn, "GENERATES", "") == "models"
         self.status.setText(f"✨ {conn.name} створює «{prompt}»… " +
-                            ("3D-модель — зазвичай 1–4 хвилини." if conn.id == "meshy" else "кілька секунд."))
+                            ("3D-модель — зазвичай 1–4 хвилини." if slow else "кілька секунд."))
         self._run(lambda: conn.generate(prompt, self.orc.project.root), self._generated)
 
     def _generated(self, files, err):
@@ -219,6 +228,27 @@ class LibraryDialog(QDialog):
         rel = files[0].relative_to(self.orc.project.root) if files else ""
         self.status.setText(f"✓ Створено й додано в гру: {rel}")
         self.log(f"✨ Згенеровано ресурс: {rel}")
+
+    def prepare_models(self):
+        conn = self.orc.connector("blender")
+        if not conn or not self.orc.project:
+            return
+        todo = conn.candidates(self.orc.project.root)
+        if not todo:
+            self.status.setText("🟠 Усі моделі гри вже в форматі .glb і не надто важкі — Blender не потрібен.")
+            return
+        self.btn_blender.setEnabled(False)
+        self.status.setText(f"🟠 Blender обробляє моделей: {len(todo)}…")
+        self._run(lambda: conn.process(self.orc.project.root), self._prepared)
+
+    def _prepared(self, files, err):
+        self.btn_blender.setEnabled(True)
+        if err:
+            self.status.setText(f"Blender: {err}")
+            return
+        self.status.setText(f"✓ Blender підготував моделей: {len(files)}" +
+                            (" — " + ", ".join(p.name for p in files[:4]) if files else ""))
+        self.log(f"🟠 Blender: підготовлено моделей {len(files)}")
 
     def wait(self, ms=60000):
         return self.pool.waitForDone(ms)

@@ -102,6 +102,8 @@ class GodotLink(QObject):
             self._set_state("помилка: рівня ще немає — запустіть агента (▶ Старт), він збудує рівень")
             return False
         args += ["--resolution", "960x540", self.scene_path, "--", f"--haviton-port={port}"]
+        if self.mode == "game" and getattr(self, "start_level", 0):
+            args.append(f"--haviton-level={int(self.start_level)}")
         hide = self.hidden_override
         if hide is None:
             hide = godot.value("hide_window").strip().lower() not in ("ні", "no", "0")
@@ -161,8 +163,16 @@ class GodotLink(QObject):
     def _on_connection(self):
         sock = self.server.nextPendingConnection()
         if self.socket is not None:
-            sock.close()
-            return
+            # Godot перезавантажив рівень і під'єднався знову, а старе з'єднання ще не встигло закритися:
+            # новому — перевага (Godot у нас один), старе тихо закриваємо, щоб його «відключення» нічого не зламало.
+            old = self.socket
+            for sig in (old.textMessageReceived, old.binaryMessageReceived, old.disconnected):
+                try:
+                    sig.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
+            old.close()
+            old.deleteLater()
         self.socket = sock
         sock.textMessageReceived.connect(self._on_text)
         sock.binaryMessageReceived.connect(self._on_binary)

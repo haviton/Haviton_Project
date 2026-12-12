@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from .workspace_views import SceneView
 
@@ -14,7 +14,7 @@ KEYS = {
     Qt.Key_Return: "accept", Qt.Key_Enter: "accept", Qt.Key_Escape: "pause", Qt.Key_P: "pause",
 }
 SCREENS = {"menu": "головне меню", "pause": "пауза", "settings": "налаштування", "credits": "титри",
-           "levels": "вибір рівня"}
+           "levels": "вибір рівня", "keys": "клавіші", "feedback": "відгук", "thanks": "відгук надіслано"}
 
 
 class GamePlayView(SceneView):
@@ -25,7 +25,8 @@ class GamePlayView(SceneView):
         self.link = link
         self._down: set[str] = set()
         self.setFocusPolicy(Qt.StrongFocus)
-        self.fit = "contain"      # гру показуємо цілком: меню й написи не обрізаються
+        self.fit = "contain"
+        self.text_mode = False    # гра просить текст (поле коментаря у відгуку)      # гру показуємо цілком: меню й написи не обрізаються
         link.message.connect(lambda m: m.get("type") == "hello" and self.send_size())
 
     def send_size(self):
@@ -48,6 +49,14 @@ class GamePlayView(SceneView):
         pass
 
     def keyPressEvent(self, e):
+        if self.text_mode:            # у грі відкрито поле коментаря — передаємо текст, а не клавіші керування
+            special = {Qt.Key_Backspace: "backspace", Qt.Key_Return: "enter", Qt.Key_Enter: "enter",
+                       Qt.Key_Escape: "escape"}.get(e.key())
+            if special:
+                self.link.send({"cmd": "text", "key": special})
+            elif e.text() and e.text().isprintable():
+                self.link.send({"cmd": "text", "text": e.text()})
+            return
         if e.isAutoRepeat():
             return
         if e.key() == Qt.Key_R:
@@ -102,11 +111,15 @@ class GameTab(QWidget):
         self.btn_stop.clicked.connect(self.link.stop)
         self.btn_build = QPushButton("📦  Зібрати гру")
         self.btn_build.setToolTip("Експорт .exe та інсталятор з номером версії (Ctrl+B)")
+        self.levels = QComboBox()
+        self.levels.setToolTip("З якого рівня почати; під час гри — перейти на рівень одразу")
+        self.levels.activated.connect(self._pick_level)
         self.btn_feedback = QPushButton("💬  Дати пограти й відгуки")
         self.btn_feedback.setToolTip("Як передати гру друзям, відгуки гравців і побажання для агента")
         self.state = QLabel("Гру не запущено")
         self.state.setObjectName("muted")
-        for w in (self.btn_here, self.btn_window, self.btn_restart, self.btn_stop, self.btn_build, self.btn_feedback):
+        for w in (self.btn_here, self.btn_window, self.levels, self.btn_restart, self.btn_stop, self.btn_build,
+                  self.btn_feedback):
             bl.addWidget(w)
         bl.addSpacing(10)
         bl.addWidget(self.state, 1)
@@ -121,9 +134,27 @@ class GameTab(QWidget):
         link.message.connect(self._on_message)
         self._on_state(link.state)
 
+    def refresh_levels(self):
+        from ..bridge.level_view import load_levels
+        cur = self.levels.currentIndex()
+        self.levels.clear()
+        levels = load_levels(self.orc.project.root / "godot") if self.orc.project else []
+        for i, lvl in enumerate(levels, 1):
+            self.levels.addItem(f"Рівень {i}" + (f" · {lvl.get('title')}" if lvl.get("title") else ""))
+        if levels:
+            self.levels.setCurrentIndex(cur if 0 <= cur < len(levels) else 0)
+        self.levels.setVisible(len(levels) > 1)
+
+    def _pick_level(self, index: int):
+        """Гра вже йде — одразу на вибраний рівень (без проходження попередніх)."""
+        if self.link.connected and index >= 0:
+            self.link.send({"cmd": "level", "index": index})
+            self.view.setFocus()
+
     def _play(self, hidden: bool):
         self.result = ""
         self.coins = ""
+        self.link.start_level = max(self.levels.currentIndex(), 0) + 1 if self.levels.count() > 1 else 0
         if self.link.start(hidden=hidden) and hidden:
             self.view.setFocus()
 
@@ -139,7 +170,10 @@ class GameTab(QWidget):
     def _on_message(self, m: dict):
         if m.get("type") == "game":
             ev = m.get("event")
-            if ev == "coin":
+            if ev == "text_input":
+                self.view.text_mode = bool(m.get("on"))
+                self.result = "⌨ пишіть коментар, Enter — готово" if self.view.text_mode else ""
+            elif ev == "coin":
                 self.coins = f"монети {m.get('coins')}/{m.get('total')}"
             elif ev == "win":
                 self.result = "★ перемога"
@@ -153,6 +187,7 @@ class GameTab(QWidget):
                     self.result = ""
             self._on_state(self.link.state)
         elif m.get("type") == "hello":
+            self.view.text_mode = False
             self.result = ""
             self.coins = ""
 

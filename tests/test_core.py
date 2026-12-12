@@ -201,4 +201,103 @@ with _tf.TemporaryDirectory() as _d:
     fb.mark_used(fb.new())
     ok(fb.new() == [] and len(fb.all()) == 3, "враховані відгуки не повторюються")
 
+# --- аудит 3: агент змінює лише потрібне, значок гри, нові роз'єми ---
+import base64 as _b64
+from haviton.core import fake_model as _fm, game_icon as _icon
+from haviton.connectors import makers as _mk
+
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    calls = []
+    old_ask = _agent_mod.ask
+
+    def _fake(p, m, k, system, msgs, **kw):
+        calls.append(msgs[0]["content"])
+        return type("R", (), {"ok": True, "truncated": False, "input_tokens": 1, "output_tokens": 1,
+                              "text": _fm.answer(system, msgs[0]["content"])})()
+    _agent_mod.ask = _fake
+    ag = _agent_mod.Agent.__new__(_agent_mod.Agent)
+    base = {"stage": "build", "attempt": 1, "lap": 1, "version_code": "v1", "version_title": "П", "version_goal": "",
+            "title": "Т", "passport_md": "", "sources_md": "", "design_text": _fm.answer("[[stage:design]]", ""),
+            "assets": [], "provider": "", "model": "", "api_key": "", "sounds": [], "textures": [], "root": str(root),
+            "feedback": "", "errors": [], "godot_connected": False, "game_info": {}}
+    r = ag._build(dict(base))
+    ok(r.then == "next" and len(calls) == 3, "перше будівництво — 3 рівні, 3 запити")
+    calls.clear()
+    r = ag._build(dict(base, attempt=2, errors=["scripts/coin_spin.gd: Parse Error: Expected ':'"]))
+    asked = sorted(c.split("[[level:")[1][0] for c in calls)
+    ok(asked == ["1", "2"] and "лишено рівні 3" in r.log[0][1], f"помилка скрипта — лише рівні зі скриптом: {asked}")
+    lv = __import__("haviton.bridge.level_view", fromlist=["x"])
+    levels = lv.load_levels(root / "godot")
+    rep = ("автотест рівня: рівнів: 3 · рівень 1 «Берег»: бот дійшов до цілі; "
+           "ПОМИЛКА: рівень 2: герой провалився крізь підлогу")
+    ok(_agent_mod.failed_levels([rep], levels) == {2}, "успішні рівні зі звіту автотесту не перебудовуються")
+    calls.clear()
+    r = ag._build(dict(base, lap=2, feedback="більше ящиків"))
+    ok(all("ПОТОЧНА ВЕРСІЯ ЦЬОГО РІВНЯ" in c for c in calls) and "лишено рівні 3" in r.log[0][1],
+       "нове коло бачить попередні рівні, незмінний лишається як є")
+    ok(len(lv.load_levels(root / "godot")) == 3, "рівнів після кола — 3")
+    cmds = lv.view_commands(levels[1], root / "godot")
+    terr = [c for c in cmds if c.get("role") == "terrain"]
+    ok(terr and terr[0]["anchors"] and terr[0]["paths"] and any(c.get("shape") == "pine" for c in cmds),
+       "сцена отримує пагорби з рівними місцями й справжні дерева")
+    _agent_mod.ask = old_ask
+
+    # значок гри
+    png = _icon.draw("Тест")
+    ok(png.startswith(b"\x89PNG") and len(png) > 500, "значок PNG")
+    gd = root / "g"
+    gd.mkdir()
+    _icon.ensure(gd, "Тест", gd / "game.ico")
+    ico = (gd / "game.ico").read_bytes()
+    ok(ico[:4] == b"\x00\x00\x01\x00" and ico[22:26] == b"\x89PNG", "значок ICO для Windows")
+    (gd / "icon.png").write_bytes(b"own")
+    (gd / _icon.AUTO_MARK).unlink()
+    _icon.ensure(gd, "Інша")
+    ok((gd / "icon.png").read_bytes() == b"own", "власний значок людини не перезаписується")
+    txt = _icon.project_settings("[application]\n\nconfig/name=\"X\"\n")
+    ok('config/icon="res://icon.png"' in txt and "boot_splash/show_image=false" in txt and
+       _icon.project_settings(txt) == txt, "значок і заставка в project.godot — один раз")
+
+    # нові роз'єми (мережу підмінено)
+    seen = []
+
+    def _http(url, data=None, headers=None, timeout=60, raw=False):
+        seen.append(url)
+        if raw:
+            return b"glTF-binary"
+        if url.endswith("/task"):
+            return {"code": 0, "data": {"task_id": "t1"}}
+        if "/task/t1" in url:
+            return {"data": {"status": "success", "output": {"pbr_model": "https://x/m.glb"}}}
+        if "images/generations" in url:
+            return {"data": [{"b64_json": _b64.b64encode(b"\x89PNG fake").decode()}]}
+        raise AssertionError(url)
+    _mk._http = _http
+    tr = _mk.TripoConnector()
+    tr.values["api_key"] = "k"
+    out = tr.generate("old wooden chest", root, poll=0)
+    ok(out[0].suffix == ".glb" and out[0].read_bytes() == b"glTF-binary", "Tripo: модель .glb")
+    oi = _mk.OpenAIImagesConnector()
+    oi.values["api_key"] = "k"
+    out = oi.generate("mossy stone wall", root)
+    ok(out[0].suffix == ".png" and out[0].read_bytes().startswith(b"\x89PNG"), "OpenAI Images: текстура")
+    _mk._post_form = lambda url, fields, headers, timeout=180: (seen.append(fields["prompt"]) or b"\x89PNG st")
+    st = _mk.StabilityConnector()
+    st.values["api_key"] = "k"
+    out = st.generate("sand", root)
+    ok(out[0].exists() and "seamless" in seen[-1], "Stability: безшовна текстура")
+    ok(_agent_mod.texture_files(root) and any("mossy_stone_wall" in t for t in _agent_mod.texture_files(root)),
+       "агент бачить текстури бібліотеки")
+    credits = _json.loads((root / "assets" / "credits.json").read_text(encoding="utf-8"))
+    ok(len(credits) == 3, "титри: автори згенерованих ресурсів")
+    bl = _mk.BlenderConnector()
+    (root / "assets" / "models" / "box").mkdir(parents=True)
+    (root / "assets" / "models" / "box" / "box.fbx").write_bytes(b"x")
+    ok([p.name for p in bl.candidates(root)] == ["box.fbx"], "Blender: FBX потрібно перевести")
+    for c in (tr, oi, st):
+        c.values.pop("api_key")
+        c.set_enabled(True)
+        ok(c.check().status.name == "NOT_CONFIGURED", f"{c.name}: без ключа — підказка")
+
 print(f"ЯДРО OK: перевірок {checks}")

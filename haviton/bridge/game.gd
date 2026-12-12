@@ -26,6 +26,9 @@ const EPILEPSY_TEXT := "У дуже невеликої кількості люд
 	"Грайте в добре освітленому приміщенні, не сидьте надто близько до екрана й робіть перерви щогодини."
 const SETTINGS_PATH := "user://settings.cfg"
 const FEEDBACK_PATH := "user://feedback.json"
+const BIND_ACTIONS := [["hv_forward", "Вперед"], ["hv_back", "Назад"], ["hv_left", "Ліворуч"],
+	["hv_right", "Праворуч"], ["hv_jump", "Стрибок"], ["hv_cam_left", "Камера ліворуч"], ["hv_cam_right", "Камера праворуч"]]
+const QUALITY := ["низька", "середня", "висока"]
 const FB_TAGS := ["Легко", "Важко", "Цікаво", "Нудно", "Є помилки"]
 const ACCENT := Color(0.91, 0.47, 0.17)
 const SPEED := 5.5
@@ -39,20 +42,7 @@ const MOODS := {
 	"mystery": {"tempo": 70, "roots": [0, 5, 0, 7], "minor": [true, true, true, true], "drums": false, "every": 2},
 	"epic": {"tempo": 96, "roots": [0, 8, 3, 10], "minor": [true, false, false, false], "drums": true, "every": 1},
 }
-const WATER_SHADER := """shader_type spatial;
-render_mode blend_mix, cull_disabled;
-uniform vec4 tint : source_color = vec4(0.15, 0.45, 0.75, 0.72);
-void vertex() {
-	VERTEX.y += sin(VERTEX.x * 1.4 + TIME * 1.6) * 0.04 + cos(VERTEX.z * 1.1 + TIME * 1.3) * 0.04;
-}
-void fragment() {
-	float ripple = sin(UV.x * 60.0 + TIME * 2.0) * sin(UV.y * 60.0 - TIME * 1.7) * 0.06;
-	ALBEDO = tint.rgb + vec3(ripple);
-	ALPHA = tint.a;
-	ROUGHNESS = 0.08;
-	SPECULAR = 0.9;
-}
-"""
+const Props = preload("res://haviton/props.gd")
 const JUMP := 5.0
 
 var ws := WebSocketPeer.new()
@@ -85,7 +75,11 @@ var menu_items := []              # [{button, action, kind}]
 var menu_index := 0
 var menu_back := ""               # куди веде Esc з поточного екрана
 var screen := ""
-var settings := {"sfx": 0.8, "music": 0.6}
+var settings := {"sfx": 0.8, "music": 0.6, "fullscreen": false, "quality": 2}
+var key_binds := {}               # дія → фізична клавіша, яку обрав гравець
+var _defaults := {}               # дія → клавіші за замовчуванням
+var _binding := ""                # дія, для якої чекаємо нову клавішу
+var _hidden := false              # гра у вкладці Haviton (вікно сховане)
 var _came_from := "menu"
 var info := {}                    # власник і права з паспорта гри (game_info.json)
 var menu_footer: Label
@@ -140,6 +134,7 @@ func _ready() -> void:
 			port = int(a.get_slice("=", 1))
 		elif a == "--haviton-hidden":
 			hidden = true
+			_hidden = true
 		elif a == "--haviton-autotest":
 			autotest = true
 	_setup_input()
@@ -147,6 +142,7 @@ func _ready() -> void:
 	_build_world()
 	level_index = _start_level()
 	var ok := _build_level()
+	_apply_display()
 	_setup_audio()
 	_build_hud()
 	_load_info()
@@ -186,6 +182,8 @@ func _ready() -> void:
 func _add_action(name: String, keys: Array) -> void:
 	if not InputMap.has_action(name):
 		InputMap.add_action(name)
+	InputMap.action_erase_events(name)      # після перезавантаження рівня клавіші не дублюються
+	_defaults[name] = keys
 	for k in keys:
 		var ev := InputEventKey.new()
 		ev.physical_keycode = k
@@ -288,8 +286,41 @@ func _mesh_for(o: Dictionary) -> Node3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color.from_string(str(o.get("color", "#9aa0aa")), Color(0.6, 0.62, 0.66))
 	mat.roughness = 0.85
+	var tex := _texture(str(o.get("texture", "")))
+	if tex:              # картинка поверх фігури, повторюється кожен метр (без розтягування)
+		mat.albedo_texture = tex
+		mat.albedo_color = Color.WHITE
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3(0.5, 0.5, 0.5)
 	mi.material_override = mat
 	return mi
+
+
+var _textures := {}
+
+
+func _texture(path: String) -> Texture2D:
+	if not path.begins_with("res://") or not FileAccess.file_exists(path):
+		return null
+	if _textures.has(path):
+		return _textures[path]
+	var img := Image.new()
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var err := ERR_FILE_UNRECOGNIZED
+	match path.get_extension().to_lower():
+		"png":
+			err = img.load_png_from_buffer(bytes)
+		"jpg", "jpeg":
+			err = img.load_jpg_from_buffer(bytes)
+		"webp":
+			err = img.load_webp_from_buffer(bytes)
+	if err != OK:
+		return null
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_textures[path] = tex
+	return tex
 
 
 func _size(o: Dictionary) -> Vector3:
@@ -468,9 +499,9 @@ func _build_level() -> bool:
 		if node and o.has("script"):
 			_attach_script(node, str(o["script"]))
 	if player == null:
-		_report("у рівні %d немає героя (role: player)" % (level_index + 1))
+		_report("немає героя (role: player)")
 	if goal_count == 0:
-		_report("у рівні %d немає цілі (role: goal)" % (level_index + 1))
+		_report("немає цілі (role: goal)")
 	cam = Camera3D.new()
 	cam.fov = 60
 	add_child(cam)
@@ -538,59 +569,30 @@ func _apply_sky(kind: String) -> void:
 
 
 # ------------------------------------------------------------------ живі персонажі
+
+
+
+
 func _part(mesh: Mesh, color: Color, pos: Vector3) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	var m := StandardMaterial3D.new()
-	m.albedo_color = color
-	m.roughness = 0.8
-	mi.material_override = m
-	mi.position = pos
-	return mi
-
-
-func _capsule(r: float, h: float) -> CapsuleMesh:
-	var c := CapsuleMesh.new()
-	c.radius = r
-	c.height = maxf(h, r * 2.0)
-	return c
-
-
-func _ball(r: float) -> SphereMesh:
-	var sm := SphereMesh.new()
-	sm.radius = r
-	sm.height = r * 2.0
-	return sm
+	return Props.part(mesh, color, pos)
 
 
 func _make_humanoid(h: float, color: Color) -> Node3D:
-	# людиноподібний персонаж з простих фігур: тулуб, голова з очима, руки й ноги на шарнірах
-	var sc := h / 1.6
-	var rig := Node3D.new()
-	rig.name = "Rig"
-	rig.set_meta("humanoid", true)
-	var torso := Node3D.new()
-	torso.name = "Torso"
-	rig.add_child(torso)
-	var skin := Color(0.96, 0.80, 0.66)
-	var dark := color.darkened(0.4)
-	torso.add_child(_part(_capsule(0.19 * sc, 0.58 * sc), color, Vector3(0, 0.15 * sc, 0)))
-	torso.add_child(_part(_ball(0.17 * sc), skin, Vector3(0, 0.6 * sc, 0)))
-	for side in [-1.0, 1.0]:
-		torso.add_child(_part(_ball(0.028 * sc), Color(0.08, 0.08, 0.1), Vector3(side * 0.06 * sc, 0.63 * sc, -0.15 * sc)))
-		var arm := Node3D.new()
-		arm.position = Vector3(side * 0.25 * sc, 0.38 * sc, 0)
-		arm.add_child(_part(_capsule(0.055 * sc, 0.5 * sc), color, Vector3(0, -0.22 * sc, 0)))
-		arm.add_child(_part(_ball(0.06 * sc), skin, Vector3(0, -0.47 * sc, 0)))
-		torso.add_child(arm)
-		rig.set_meta("arm_r" if side > 0 else "arm_l", arm)
-		var leg := Node3D.new()
-		leg.position = Vector3(side * 0.1 * sc, -0.1 * sc, 0)
-		leg.add_child(_part(_capsule(0.075 * sc, 0.68 * sc), dark, Vector3(0, -0.34 * sc, 0)))
-		rig.add_child(leg)
-		rig.set_meta("leg_r" if side > 0 else "leg_l", leg)
-	rig.set_meta("torso", torso)
-	return rig
+	return Props.make_humanoid(h, color)
+
+
+func _prop(shape: String, o: Dictionary) -> Node3D:
+	return Props.make_prop(shape, o)
+
+
+func _make_terrain(o: Dictionary, anchors: Array, paths: Array) -> Node3D:
+	var a2 := []
+	for a in anchors:
+		a2.append(Vector2(a.x, a.z))
+	var p2 := []
+	for seg in paths:
+		p2.append([Vector2(seg[0].x, seg[0].z), Vector2(seg[1].x, seg[1].z)])
+	return Props.make_terrain(o, a2, p2)
 
 
 func _character_visual(o: Dictionary, is_player: bool) -> Node3D:
@@ -685,131 +687,7 @@ func _play_clip(r: Dictionary, speed: float, air: bool) -> void:
 
 
 # ------------------------------------------------------------------ об'єкти й ландшафт
-func _prop(shape: String, o: Dictionary) -> Node3D:
-	var size := _size(o)
-	var col := Color.from_string(str(o.get("color", "")), Color(0, 0, 0, 0))
-	var root := Node3D.new()
-	var bark := Color(0.42, 0.29, 0.18)
-	match shape:
-		"tree":
-			var leaf := col if col.a > 0.0 else Color(0.27, 0.55, 0.25)
-			var th := size.y * 0.45
-			var trunk := CylinderMesh.new()
-			trunk.top_radius = size.x * 0.07
-			trunk.bottom_radius = size.x * 0.1
-			trunk.height = th
-			root.add_child(_part(trunk, bark, Vector3(0, -size.y * 0.5 + th * 0.5, 0)))
-			var cr := minf(size.x * 0.5, size.y * 0.32)
-			root.add_child(_part(_ball(cr), leaf, Vector3(0, size.y * 0.5 - cr, 0)))
-			root.add_child(_part(_ball(cr * 0.7), leaf.lightened(0.08), Vector3(cr * 0.5, size.y * 0.5 - cr * 1.5, cr * 0.3)))
-		"pine":
-			var needles := col if col.a > 0.0 else Color(0.16, 0.40, 0.24)
-			var trunk2 := CylinderMesh.new()
-			trunk2.top_radius = size.x * 0.06
-			trunk2.bottom_radius = size.x * 0.08
-			trunk2.height = size.y * 0.3
-			root.add_child(_part(trunk2, bark, Vector3(0, -size.y * 0.35, 0)))
-			for i in 3:
-				var cone := CylinderMesh.new()
-				cone.top_radius = 0.0
-				cone.bottom_radius = size.x * 0.5 * (1.0 - i * 0.25)
-				cone.height = size.y * 0.36
-				root.add_child(_part(cone, needles, Vector3(0, -size.y * 0.5 + size.y * (0.43 + i * 0.19), 0)))
-		"rock":
-			var sm := SphereMesh.new()
-			sm.radius = 0.5
-			sm.height = 1.0
-			sm.radial_segments = 7
-			sm.rings = 4
-			var stone := _part(sm, col if col.a > 0.0 else Color(0.5, 0.5, 0.52), Vector3.ZERO)
-			stone.scale = size
-			root.add_child(stone)
-		"bush":
-			var green := col if col.a > 0.0 else Color(0.25, 0.5, 0.22)
-			for b in [[-0.22, -0.1, 0.0, 0.34], [0.22, -0.05, 0.1, 0.3], [0.0, 0.08, -0.12, 0.32]]:
-				var r := float(b[3]) * size.x
-				root.add_child(_part(_ball(r), green, Vector3(float(b[0]) * size.x, float(b[1]) * size.y, float(b[2]) * size.z)))
-		"character":
-			root.free()
-			return _make_humanoid(clampf(size.y, 0.4, 6.0), col if col.a > 0.0 else Color(0.85, 0.3, 0.3))
-	return root
 
-
-func _flat_k(p: Vector2, anchors: Array, paths: Array) -> float:
-	# 0 — біля об'єктів гри й на шляху до цілі (там рівно), 1 — далеко (повна висота пагорбів)
-	var d := 1e9
-	for a in anchors:
-		d = minf(d, p.distance_to(Vector2(a.x, a.z)))
-	for seg in paths:
-		var a2 := Vector2(seg[0].x, seg[0].z)
-		var b2 := Vector2(seg[1].x, seg[1].z)
-		d = minf(d, p.distance_to(Geometry2D.get_closest_point_to_segment(p, a2, b2)))
-	var k := clampf((d - 1.6) / 3.0, 0.0, 1.0)
-	return k * k * (3.0 - 2.0 * k)
-
-
-func _make_terrain(o: Dictionary, anchors: Array, paths: Array) -> Node3D:
-	var size := _size(o)
-	var w := clampi(int(size.x), 8, 120)
-	var d := clampi(int(size.z), 8, 120)
-	w -= w % 2
-	d -= d % 2
-	var c := _pos(o)
-	var amp := clampf(float(o.get("height", 2.5)), 0.0, 10.0)
-	var noise := FastNoiseLite.new()
-	noise.seed = int(o.get("seed", 7))
-	noise.frequency = clampf(float(o.get("roughness", 0.06)), 0.01, 0.3)
-	var ground := Color.from_string(str(o.get("color", "")), Color(0.35, 0.54, 0.24))
-	var stone := Color(0.50, 0.47, 0.43)
-	var heights := PackedFloat32Array()
-	heights.resize((w + 1) * (d + 1))
-	for j in d + 1:
-		for i in w + 1:
-			var x := c.x - w * 0.5 + i
-			var z := c.z - d * 0.5 + j
-			var n := noise.get_noise_2d(x, z) * 0.5 + 0.5
-			heights[j * (w + 1) + i] = n * amp * _flat_k(Vector2(x, z), anchors, paths)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for j in d + 1:
-		for i in w + 1:
-			var hgt := heights[j * (w + 1) + i]
-			var hl := heights[j * (w + 1) + maxi(i - 1, 0)]
-			var hr := heights[j * (w + 1) + mini(i + 1, w)]
-			var hu := heights[maxi(j - 1, 0) * (w + 1) + i]
-			var hd := heights[mini(j + 1, d) * (w + 1) + i]
-			st.set_normal(Vector3(hl - hr, 2.0, hu - hd).normalized())
-			st.set_color(ground.lerp(stone, smoothstep(0.55, 0.95, hgt / maxf(amp, 0.01))))
-			st.add_vertex(Vector3(-w * 0.5 + i, hgt, -d * 0.5 + j))
-	for j in d:
-		for i in w:
-			var a := j * (w + 1) + i
-			var e := a + (w + 1)
-			st.add_index(a)
-			st.add_index(a + 1)
-			st.add_index(e)
-			st.add_index(a + 1)
-			st.add_index(e + 1)
-			st.add_index(e)
-	var body := StaticBody3D.new()
-	body.name = "Terrain"
-	body.position = Vector3(c.x, 0, c.z)
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.roughness = 1.0
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mi.material_override = m
-	body.add_child(mi)
-	var hm := HeightMapShape3D.new()
-	hm.map_width = w + 1
-	hm.map_depth = d + 1
-	hm.map_data = heights
-	var col := CollisionShape3D.new()
-	col.shape = hm
-	body.add_child(col)
-	return body
 
 
 func _make_water(o: Dictionary) -> Node3D:
@@ -817,20 +695,7 @@ func _make_water(o: Dictionary) -> Node3D:
 	var area := Area3D.new()
 	area.name = "Water"
 	area.position = _pos(o)
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(size.x, size.z)
-	pm.subdivide_width = clampi(int(size.x), 2, 60)
-	pm.subdivide_depth = clampi(int(size.z), 2, 60)
-	var mi := MeshInstance3D.new()
-	mi.mesh = pm
-	var sh := Shader.new()
-	sh.code = WATER_SHADER
-	var mat := ShaderMaterial.new()
-	mat.shader = sh
-	var tint := Color.from_string(str(o.get("color", "")), Color(0.18, 0.5, 0.75))
-	tint.a = 0.72
-	mat.set_shader_parameter("tint", tint)
-	mi.material_override = mat
+	var mi := Props.water_mesh(o)
 	area.add_child(mi)
 	var depth := clampf(size.y, 0.3, 20.0)
 	var col := CollisionShape3D.new()
@@ -1299,6 +1164,12 @@ func _load_settings() -> void:
 		settings["sfx"] = clamp(float(cfg.get_value("audio", "sfx", settings["sfx"])), 0.0, 1.0)
 		settings["music"] = clamp(float(cfg.get_value("audio", "music", settings["music"])), 0.0, 1.0)
 		unlocked = clampi(int(cfg.get_value("progress", "unlocked", 1)), 1, 99)
+		settings["fullscreen"] = bool(cfg.get_value("video", "fullscreen", false))
+		settings["quality"] = clampi(int(cfg.get_value("video", "quality", 2)), 0, 2)
+		for pair in BIND_ACTIONS:
+			var code := int(cfg.get_value("keys", str(pair[0]), 0))
+			if code > 0:
+				_rebind(str(pair[0]), code)
 	_apply_volume()
 
 
@@ -1307,6 +1178,10 @@ func _save_settings() -> void:
 	cfg.set_value("audio", "sfx", settings["sfx"])
 	cfg.set_value("audio", "music", settings["music"])
 	cfg.set_value("progress", "unlocked", unlocked)
+	cfg.set_value("video", "fullscreen", settings["fullscreen"])
+	cfg.set_value("video", "quality", settings["quality"])
+	for act in key_binds:
+		cfg.set_value("keys", act, key_binds[act])
 	cfg.save(SETTINGS_PATH)
 
 
@@ -1411,6 +1286,8 @@ func _clear_items() -> void:
 	for it in menu_items:
 		it["button"].queue_free()
 	menu_items.clear()
+	if fb_input and is_instance_valid(fb_input) and fb_input.has_focus():
+		_send({"type": "game", "event": "text_input", "on": false})
 	fb_input = null
 	for n in _extra_nodes:
 		if is_instance_valid(n):
@@ -1542,11 +1419,23 @@ func _show_screen(kind: String, text: String = "") -> void:
 			_came_from = state
 			state = "settings"
 			menu_title.text = "Налаштування"
-			menu_text.text = "◀ ▶ або A/D — змінити гучність"
+			menu_text.text = "◀ ▶ або A/D — змінити значення"
 			_add_item(_volume_text("sfx"), "sfx", "slider")
 			_add_item(_volume_text("music"), "music", "slider")
+			_add_item(_volume_text("fullscreen"), "fullscreen", "slider")
+			_add_item(_volume_text("quality"), "quality", "slider")
+			_add_item("Клавіші керування", "keys")
 			_add_item("Назад", "back_settings")
 			menu_back = "back_settings"
+		"keys":
+			menu_title.text = "Клавіші"
+			menu_text.text = "Enter — змінити клавішу, потім натисніть нову (Esc — скасувати)." + \
+				("\nУ вкладці «Гра» Haviton клавіші міняються лише у вікні гри." if _hidden else "")
+			for pair in BIND_ACTIONS:
+				_add_item(_bind_text(str(pair[0])), "bind:" + str(pair[0]), "bind")
+			_add_item("Скинути до стандартних", "reset_keys")
+			_add_item("Назад", "back_keys")
+			menu_back = "back_keys"
 		"feedback":
 			if state != "feedback":
 				_fb_from = state
@@ -1616,6 +1505,19 @@ func _next_after_intro() -> void:
 func _input(event: InputEvent) -> void:
 	if event.is_echo() or not event.is_pressed():
 		return
+	if _binding != "" and event is InputEventKey:
+		var code := (event as InputEventKey).physical_keycode
+		if code != KEY_ESCAPE and code != KEY_ENTER:
+			_rebind(_binding, code)
+			_save_settings()
+		var act := _binding
+		_binding = ""
+		for it in menu_items:
+			if it["action"] == "bind:" + act:
+				it["button"].text = _bind_text(act)
+		_screen_frame = Engine.get_process_frames()
+		get_viewport().set_input_as_handled()
+		return
 	for act in ["hv_forward", "hv_back", "hv_left", "hv_right", "hv_accept", "hv_jump", "hv_pause", "hv_restart"]:
 		if event.is_action_pressed(act):
 			_taps.append(act)
@@ -1636,8 +1538,55 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _volume_text(key: String) -> String:
+	if key == "fullscreen":
+		return "Повний екран:  ◀ %s ▶" % ("так" if settings["fullscreen"] else "ні")
+	if key == "quality":
+		return "Якість графіки:  ◀ %s ▶" % QUALITY[int(settings["quality"])]
 	var label := "Звуки" if key == "sfx" else "Музика"
 	return "%s:  ◀ %d%% ▶" % [label, int(round(settings[key] * 100))]
+
+
+func _apply_display() -> void:
+	# якість: тіні, згладжування, роздільність 3D; повний екран — лише у справжньому вікні гри
+	var q := int(settings["quality"])
+	if sun:
+		sun.shadow_enabled = q >= 1
+	var vp := get_viewport()
+	vp.msaa_3d = Viewport.MSAA_2X if q == 2 else Viewport.MSAA_DISABLED
+	vp.scaling_3d_scale = 0.75 if q == 0 else 1.0
+	if _hidden or autotest or DisplayServer.get_name() == "headless":
+		return
+	var want := DisplayServer.WINDOW_MODE_FULLSCREEN if settings["fullscreen"] else DisplayServer.WINDOW_MODE_WINDOWED
+	if DisplayServer.window_get_mode() != want:
+		DisplayServer.window_set_mode(want)
+
+
+func _bind_text(act: String) -> String:
+	var label := act
+	for pair in BIND_ACTIONS:
+		if pair[0] == act:
+			label = str(pair[1])
+	if _binding == act:
+		return label + ":  натисніть нову клавішу…"
+	var code := int(key_binds.get(act, 0))
+	if code == 0 and not (_defaults.get(act, []) as Array).is_empty():
+		code = int(_defaults[act][0])
+	return "%s:  %s" % [label, OS.get_keycode_string(code) if code else "—"]
+
+
+func _rebind(act: String, code: int) -> void:
+	if not InputMap.has_action(act):
+		return
+	InputMap.action_erase_events(act)
+	var keys := [code]
+	for k in _defaults.get(act, []).slice(1):      # запасні клавіші (стрілки) лишаються
+		if int(k) != code:
+			keys.append(k)
+	for k in keys:
+		var ev := InputEventKey.new()
+		ev.physical_keycode = int(k)
+		InputMap.action_add_event(act, ev)
+	key_binds[act] = code
 
 
 func _credits_text() -> String:
@@ -1670,6 +1619,14 @@ func _menu_input() -> void:
 		if _tap("hv_pause"):         # Esc — вийти з поля коментаря
 			fb_input.release_focus()
 		return                       # літери йдуть у коментар, а не в меню
+	if _binding != "":               # чекаємо справжню клавішу; Esc — скасувати
+		if _tap("hv_pause"):
+			var act := _binding
+			_binding = ""
+			for it in menu_items:
+				if it["action"] == "bind:" + act:
+					it["button"].text = _bind_text(act)
+		return
 	if menu_items.is_empty():
 		if screen in ["epilepsy", "splash"] and (_tap("hv_accept")
 				or _tap("hv_jump") or _tap("hv_pause")):
@@ -1707,6 +1664,8 @@ func _add_input() -> void:
 	le.text = str(fb.get("text", ""))
 	le.add_theme_font_size_override("font_size", 16 if _small else 18)
 	le.text_changed.connect(func(t): fb["text"] = t)
+	le.focus_entered.connect(func(): _send({"type": "game", "event": "text_input", "on": true}))
+	le.focus_exited.connect(func(): _send({"type": "game", "event": "text_input", "on": false}))
 	le.text_submitted.connect(func(_t):
 		le.release_focus()
 		_screen_frame = Engine.get_process_frames())
@@ -1737,6 +1696,15 @@ func _send_feedback() -> void:
 
 func _change_volume(it: Dictionary, step: float) -> void:
 	var key: String = it["action"]
+	if key == "fullscreen" or key == "quality":
+		if key == "fullscreen":
+			settings["fullscreen"] = not bool(settings["fullscreen"])
+		else:
+			settings["quality"] = clampi(int(settings["quality"]) + (1 if step > 0 else -1), 0, 2)
+		it["button"].text = _volume_text(key)
+		_apply_display()
+		_save_settings()
+		return
 	if key == "rating":
 		fb["rating"] = clampi(int(fb["rating"]) + (1 if step > 0 else -1), 1, 5)
 		it["button"].text = _rating_text()
@@ -1764,6 +1732,15 @@ func _activate(i: int) -> void:
 	if it["kind"] == "input":
 		it["button"].grab_focus()
 		return
+	if it["kind"] == "bind":          # чекаємо нову клавішу для цієї дії
+		_binding = str(it["action"]).substr(5)
+		it["button"].text = _bind_text(_binding)
+		return
+	if it["action"] in ["fullscreen", "quality"]:
+		if it["action"] == "quality" and int(settings["quality"]) >= 2:
+			settings["quality"] = -1
+		_change_volume(it, 1.0)
+		return
 	if it["action"] == "rating":     # клік по оцінці — по колу 1…5
 		fb["rating"] = 1 if int(fb["rating"]) >= 5 else int(fb["rating"]) + 1
 		it["button"].text = _rating_text()
@@ -1790,6 +1767,20 @@ func _do(action: String) -> void:
 			_show_screen("levels")
 		"back_levels":
 			_show_screen("menu")
+		"keys":
+			_show_screen("keys")
+		"back_keys":
+			_binding = ""
+			_show_screen("settings")
+		"reset_keys":
+			key_binds.clear()
+			_setup_input()
+			_save_settings()
+			var cfg := ConfigFile.new()
+			if cfg.load(SETTINGS_PATH) == OK and cfg.has_section("keys"):
+				cfg.erase_section("keys")
+				cfg.save(SETTINGS_PATH)
+			_show_screen("keys")
 		"feedback":
 			_show_screen("feedback")
 		"send_feedback":
@@ -1864,7 +1855,8 @@ func _next_test_level() -> void:
 
 
 func _report(text: String) -> void:
-	_test_report.append("ПОМИЛКА: " + text)
+	var where := ("рівень %d: " % (level_index + 1)) if levels.size() > 1 else ""
+	_test_report.append("ПОМИЛКА: " + where + text)
 	push_error("Haviton: " + text)
 
 
@@ -1932,6 +1924,19 @@ func _handle(cmd: Dictionary) -> void:
 				Input.parse_input_event(ev)
 		"restart":
 			_restart()
+		"text":             # текст із вкладки «Гра» Haviton у поле коментаря
+			if fb_input and is_instance_valid(fb_input) and fb_input.has_focus():
+				match str(cmd.get("key", "")):
+					"backspace":
+						var c := fb_input.caret_column
+						if c > 0:
+							fb_input.delete_text(c - 1, c)
+					"enter", "escape":
+						fb_input.release_focus()
+						_screen_frame = Engine.get_process_frames()
+					_:
+						fb_input.insert_text_at_caret(str(cmd.get("text", "")))
+						fb["text"] = fb_input.text
 		"level":            # Haviton відкриває рівень напряму (вкладка «Гра», перевірка)
 			_go_level(int(cmd.get("index", 0)), true)
 		"resize":

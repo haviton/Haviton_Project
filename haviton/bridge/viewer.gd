@@ -5,7 +5,8 @@ extends Node3D
 ## Godot з'єднується з Haviton через WebSocket (лише 127.0.0.1), надсилає кадри сцени
 ## й повідомлення, а від Haviton приймає команди: додати модель, обертати камеру тощо.
 
-const BRIDGE_VERSION := 1
+const BRIDGE_VERSION := 2
+const Props = preload("res://haviton/props.gd")
 
 var ws := WebSocketPeer.new()
 var connected := false
@@ -21,6 +22,7 @@ var pitch := -20.0
 var distance := 6.0
 var target := Vector3(0, 0.5, 0)
 var models := {}   # id -> Node3D
+var ground: MeshInstance3D
 
 const GRID_SHADER := """
 shader_type spatial;
@@ -96,7 +98,7 @@ func _build_world() -> void:
 	sun.shadow_enabled = true
 	add_child(sun)
 
-	var ground := MeshInstance3D.new()
+	ground = MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(60, 60)
 	ground.mesh = plane
@@ -184,6 +186,8 @@ func _handle(cmd: Dictionary) -> void:
 			for n in models.values():
 				n.free()
 			models.clear()
+			if ground:
+				ground.visible = true
 			_send({"type": "cleared"})
 		"orbit":
 			yaw -= float(cmd.get("dx", 0)) * 0.35
@@ -271,8 +275,47 @@ func _spawn(cmd: Dictionary) -> void:
 	print("[Haviton] модель у сцені: ", id)
 
 
+func _spawn_special(cmd: Dictionary) -> Node3D:
+	# пагорби, вода, дерева, каміння, кущі й персонажі — тими самими фігурами, що й у грі
+	var shape := str(cmd.get("shape", "box"))
+	match str(cmd.get("role", "")):
+		"terrain":
+			var a2 := []
+			for a in cmd.get("anchors", []):
+				a2.append(Vector2(float(a[0]), float(a[1])))
+			var p2 := []
+			for seg in cmd.get("paths", []):
+				p2.append([Vector2(float(seg[0][0]), float(seg[0][1])), Vector2(float(seg[1][0]), float(seg[1][1]))])
+			var t := Props.make_terrain(cmd, a2, p2)
+			if ground:
+				ground.visible = false        # пагорби замість сітки-підлоги
+			return t
+		"water":
+			var wn := Node3D.new()
+			wn.add_child(Props.water_mesh(cmd))
+			wn.position = Props.pos_of(cmd)
+			return wn
+	if shape in ["tree", "pine", "rock", "bush", "character"]:
+		var n := Props.make_prop(shape, cmd)
+		n.position = Props.pos_of(cmd)
+		return n
+	if str(cmd.get("role", "")) == "player" and shape in ["capsule", "character", "box"]:
+		var hero := Props.make_humanoid(1.6, Color.from_string(str(cmd.get("color", "")), Color(0.94, 0.54, 0.17)))
+		hero.position = Props.pos_of(cmd)
+		return hero
+	return null
+
+
 func _spawn_shape(cmd: Dictionary) -> void:
 	var id := str(cmd.get("id", "shape"))
+	var special := _spawn_special(cmd)
+	if special != null:
+		special.name = id
+		if models.has(id):
+			models[id].queue_free()
+		add_child(special)
+		models[id] = special
+		return
 	var sz = cmd.get("size", [1, 1, 1])
 	var size := Vector3(float(sz[0]), float(sz[1]), float(sz[2]))
 	var mesh: PrimitiveMesh

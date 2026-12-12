@@ -5,7 +5,7 @@ from .compiler import CompilerConnector
 from .generators import ElevenLabsConnector, MeshyConnector, OllamaConnector
 from .godot import GodotConnector
 from .library import FreesoundConnector, PolyHavenConnector
-from .planned import planned_connectors
+from .makers import maker_connectors
 from .storage import StorageConnector
 from .versions import GitConnector
 
@@ -22,5 +22,5 @@ def default_connectors():
         MeshyConnector(),
         ElevenLabsConnector(),
         OllamaConnector(),
-        *planned_connectors(),
+        *maker_connectors(),
     ]

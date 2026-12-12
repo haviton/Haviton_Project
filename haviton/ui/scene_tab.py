@@ -30,6 +30,10 @@ class SceneTab(QWidget):
         self.btn_run.clicked.connect(self._toggle)
         self.state = QLabel("Godot не запущено")
         self.state.setObjectName("muted")
+        self.levels = QComboBox()
+        self.levels.setMinimumWidth(190)
+        self.levels.setToolTip("Який рівень гри показати в сцені")
+        self.levels.activated.connect(self._show_level)
         self.models = QComboBox()
         self.models.setMinimumWidth(220)
         self.models.setPlaceholderText("Моделі гри…")
@@ -42,6 +46,8 @@ class SceneTab(QWidget):
         self.btn_clear.clicked.connect(self.link.clear_scene)
         for w in (self.btn_run, self.state):
             bl.addWidget(w)
+        bl.addSpacing(10)
+        bl.addWidget(self.levels)
         bl.addStretch()
         for w in (self.models, self.btn_add, self.btn_focus, self.btn_clear):
             bl.addWidget(w)
@@ -58,7 +64,26 @@ class SceneTab(QWidget):
         self._on_state(link.state)
 
     # ------------------------------------------------------------------
+    def refresh_levels(self):
+        """Рівні з level.json — у перемикач «Рівень»."""
+        from ..bridge.level_view import load_levels
+        cur = self.levels.currentIndex()
+        self.levels.clear()
+        levels = load_levels(self.orc.project.root / "godot") if self.orc.project else []
+        for i, lvl in enumerate(levels, 1):
+            self.levels.addItem(f"Рівень {i}" + (f" · {lvl.get('title')}" if lvl.get("title") else ""))
+        if levels:
+            self.levels.setCurrentIndex(cur if 0 <= cur < len(levels) else 0)
+        self.levels.setVisible(bool(levels))
+
+    def _show_level(self, index: int):
+        from ..bridge.level_view import load_levels, view_commands
+        levels = load_levels(self.orc.project.root / "godot") if self.orc.project else []
+        if 0 <= index < len(levels):
+            self.link.apply_level(view_commands(levels[index], self.orc.project.root / "godot"))
+
     def refresh_models(self):
+        self.refresh_levels()
         current = self.models.currentData()
         self.models.clear()
         if self.orc.project:

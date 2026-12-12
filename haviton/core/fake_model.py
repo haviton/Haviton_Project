@@ -115,6 +115,8 @@ def answer(system: str, prompt: str) -> str:
 
     if stage == "build" and _tag(text, "level", "1") == "2":
         return json.dumps(_level_path(), ensure_ascii=False)
+    if stage == "build" and _tag(text, "level", "1") == "3" and "ПОТОЧНА ВЕРСІЯ ЦЬОГО РІВНЯ" in text:
+        return json.dumps({"keep": True})          # нове коло: фінальний рівень лишаємо як є
     if stage == "build" and _tag(text, "level", "1") == "3":
         return json.dumps(_level_lighthouse(), ensure_ascii=False)
     if stage == "build":

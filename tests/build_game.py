@@ -28,6 +28,8 @@ say("exe:", res["exe"], f"{Path(res['exe']).stat().st_size / 1e6:.1f} МБ")
 say("інсталятор:", res.get("installer") or "—")
 
 game_dir = Path(res["exe"]).parent
+assert (game_dir / "game.ico").exists(), "значок гри не створено"
+say("значок гри:", (game_dir / "game.ico").stat().st_size, "байт")
 pck = Path(res["exe"]).with_suffix(".pck")
 code, out = proc.run([res["exe"], "--headless", "--main-pack", str(pck), "--", "--haviton-autotest"],
                      cwd=str(game_dir), timeout=180)

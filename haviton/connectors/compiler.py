@@ -175,6 +175,13 @@ class CompilerConnector(Connector):
             shutil.rmtree(out_dir, ignore_errors=True)
         game_dir.mkdir(parents=True, exist_ok=True)
 
+        # Значок гри: вікно гри, ярлики й інсталятор (власний godot/icon.png людини не чіпаємо)
+        from ..core import game_icon
+        ico = game_dir / "game.ico"
+        game_icon.ensure(godot_dir, title, ico)
+        proj = godot_dir / "project.godot"
+        proj.write_text(game_icon.project_settings(proj.read_text(encoding="utf-8")), encoding="utf-8")
+
         # Пакет гри складає сам Godot (клас PCKPacker) з файлів проєкту — без редактора й без шаблонів експорту.
         # <Гра>.exe — рушій Godot; поруч <Гра>.pck: Godot сам підхоплює пакет з такою ж назвою.
         files = []
@@ -256,7 +263,8 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={{app}}\\{name}.exe
+UninstallDisplayIcon={{app}}\\game.ico
+SetupIconFile={game_dir}\\game.ico
 PrivilegesRequiredOverridesAllowed=dialog
 
 [Languages]
@@ -270,8 +278,8 @@ Name: "desktopicon"; Description: "{{cm:CreateDesktopIcon}}"; GroupDescription: 
 Source: "{game_dir}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{{group}}\\{title}"; Filename: "{{app}}\\{name}.exe"; Parameters: "--main-pack {name}.pck"; WorkingDir: "{{app}}"
-Name: "{{autodesktop}}\\{title}"; Filename: "{{app}}\\{name}.exe"; Parameters: "--main-pack {name}.pck"; WorkingDir: "{{app}}"; Tasks: desktopicon
+Name: "{{group}}\\{title}"; Filename: "{{app}}\\{name}.exe"; Parameters: "--main-pack {name}.pck"; WorkingDir: "{{app}}"; IconFilename: "{{app}}\\game.ico"
+Name: "{{autodesktop}}\\{title}"; Filename: "{{app}}\\{name}.exe"; Parameters: "--main-pack {name}.pck"; WorkingDir: "{{app}}"; IconFilename: "{{app}}\\game.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{{app}}\\{name}.exe"; Parameters: "--main-pack {name}.pck"; WorkingDir: "{{app}}"; Description: "{{cm:LaunchProgram,{title}}}"; Flags: nowait postinstall skipifsilent
