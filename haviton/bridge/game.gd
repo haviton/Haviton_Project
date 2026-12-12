@@ -27,6 +27,30 @@ const EPILEPSY_TEXT := "У дуже невеликої кількості люд
 const SETTINGS_PATH := "user://settings.cfg"
 const ACCENT := Color(0.91, 0.47, 0.17)
 const SPEED := 5.5
+const SFX_NAMES := ["step", "jump", "coin", "win", "lose", "click", "hit", "splash"]
+const RATE := 22050
+const MUSIC_RATE := 11025
+const MOODS := {
+	"calm": {"tempo": 78, "roots": [0, 9, 5, 7], "minor": [false, true, false, false], "drums": false, "every": 2},
+	"happy": {"tempo": 112, "roots": [0, 7, 9, 5], "minor": [false, false, true, false], "drums": true, "every": 1},
+	"tense": {"tempo": 128, "roots": [0, 0, 8, 10], "minor": [true, true, false, false], "drums": true, "every": 1},
+	"mystery": {"tempo": 70, "roots": [0, 5, 0, 7], "minor": [true, true, true, true], "drums": false, "every": 2},
+	"epic": {"tempo": 96, "roots": [0, 8, 3, 10], "minor": [true, false, false, false], "drums": true, "every": 1},
+}
+const WATER_SHADER := """shader_type spatial;
+render_mode blend_mix, cull_disabled;
+uniform vec4 tint : source_color = vec4(0.15, 0.45, 0.75, 0.72);
+void vertex() {
+	VERTEX.y += sin(VERTEX.x * 1.4 + TIME * 1.6) * 0.04 + cos(VERTEX.z * 1.1 + TIME * 1.3) * 0.04;
+}
+void fragment() {
+	float ripple = sin(UV.x * 60.0 + TIME * 2.0) * sin(UV.y * 60.0 - TIME * 1.7) * 0.06;
+	ALBEDO = tint.rgb + vec3(ripple);
+	ALPHA = tint.a;
+	ROUGHNESS = 0.08;
+	SPECULAR = 0.9;
+}
+"""
 const JUMP := 5.0
 
 var ws := WebSocketPeer.new()
@@ -73,6 +97,29 @@ var _test_report := []
 
 var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 
+# рівні, світ, персонажі
+var level_doc := {}
+var levels := []                  # [{title, objects, sky, music}]
+var level_index := 0
+var level_title := ""
+var unlocked := 1                 # скільки рівнів відкрито (зберігається в settings.cfg)
+var env: Environment
+var sun: DirectionalLight3D
+var sky_mat: ProceduralSkyMaterial
+var floor_mesh: MeshInstance3D
+var rigs := []                    # живі персонажі: [{rig, body, prev, kind, anim, phase, cur}]
+var water_depth := 0              # у скількох водоймах зараз герой
+var _anim_time := 0.0
+var _banner_token := 0
+var _test_switching := false
+
+# звук
+var sfx := {}                     # назва → AudioStream
+var sfx_pool := []
+var music: AudioStreamPlayer
+var sound_stats := {"files": 0, "synth": 0, "played": 0}
+var _step_timer := 0.0
+
 
 func _ready() -> void:
 	var port := 0
@@ -87,11 +134,16 @@ func _ready() -> void:
 	_setup_input()
 	_load_settings()
 	_build_world()
+	level_index = _start_level()
 	var ok := _build_level()
+	_setup_audio()
 	_build_hud()
 	_load_info()
 	_build_menu()
 	if autotest:
+		if Engine.has_meta("hv_test_report"):        # звіт попередніх рівнів цього ж автотесту
+			_test_report = Engine.get_meta("hv_test_report")
+			sound_stats["played"] = int(Engine.get_meta("hv_test_played", 0))
 		state = "play"            # бот одразу грає, без меню
 		_hide_menu()
 		if not ok:
@@ -101,6 +153,7 @@ func _ready() -> void:
 		Engine.remove_meta("hv_skip_menu")
 		state = "play"
 		_hide_menu()
+		_show_level_banner()
 		_send({"type": "game", "event": "screen", "screen": "play"})
 	elif Engine.has_meta("hv_intro_done"):     # попередження й заставку показуємо раз за запуск гри
 		_show_screen("menu")
@@ -143,8 +196,8 @@ func _setup_input() -> void:
 
 # ------------------------------------------------------------------ світ
 func _build_world() -> void:
-	var env := Environment.new()
-	var sky_mat := ProceduralSkyMaterial.new()
+	env = Environment.new()
+	sky_mat = ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = Color(0.36, 0.54, 0.80)
 	sky_mat.sky_horizon_color = Color(0.78, 0.84, 0.92)
 	var sky := Sky.new()
@@ -159,7 +212,7 @@ func _build_world() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, -30, 0)
 	sun.shadow_enabled = true
 	add_child(sun)
@@ -171,15 +224,15 @@ func _build_world() -> void:
 	col.shape = shape
 	col.position = Vector3(0, -0.5, 0)
 	floor_body.add_child(col)
-	var mi := MeshInstance3D.new()
+	floor_mesh = MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(80, 80)
-	mi.mesh = pm
+	floor_mesh.mesh = pm
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(0.32, 0.36, 0.30)
 	m.roughness = 1.0
-	mi.material_override = m
-	floor_body.add_child(mi)
+	floor_mesh.material_override = m
+	floor_body.add_child(floor_mesh)
 	add_child(floor_body)
 
 
@@ -193,6 +246,9 @@ func _mesh_for(o: Dictionary) -> Node3D:
 			if n is Node3D:
 				return n
 		push_warning("Haviton: не вдалося завантажити модель " + path)
+	var prop_shape := str(o.get("shape", "box"))
+	if prop_shape in ["tree", "pine", "rock", "bush", "character"]:
+		return _prop(prop_shape, o)
 	var size := _size(o)
 	var mesh: PrimitiveMesh
 	match str(o.get("shape", "box")):
@@ -253,6 +309,20 @@ func _collision_for(o: Dictionary) -> CollisionShape3D:
 			k.radius = size.x * 0.5
 			k.height = max(size.y, size.x)
 			col.shape = k
+		"character":
+			var ch := CapsuleShape3D.new()
+			ch.radius = clampf(size.y * 0.19, 0.1, 1.0)
+			ch.height = maxf(size.y, ch.radius * 2.0)
+			col.shape = ch
+		"tree", "pine":
+			var tr := CylinderShape3D.new()
+			tr.radius = maxf(size.x * 0.12, 0.1)
+			tr.height = size.y
+			col.shape = tr
+		"rock", "bush":
+			var rb := BoxShape3D.new()
+			rb.size = size * 0.85
+			col.shape = rb
 		_:
 			var b := BoxShape3D.new()
 			b.size = size
@@ -268,16 +338,55 @@ func _build_level() -> bool:
 	if typeof(data) != TYPE_DICTIONARY:
 		_report("файл рівня пошкоджено")
 		return false
+	level_doc = data
 	title = str(data.get("title", ""))
-	for o in data.get("objects", []):
-		if typeof(o) != TYPE_DICTIONARY:
+	levels = []
+	var raw_levels = data.get("levels", [])
+	if typeof(raw_levels) == TYPE_ARRAY:
+		for l in raw_levels:
+			if typeof(l) == TYPE_DICTIONARY and typeof(l.get("objects", null)) == TYPE_ARRAY:
+				levels.append(l)
+	if levels.is_empty():
+		levels.append({"title": "", "objects": data.get("objects", [])})
+	level_index = clampi(level_index, 0, levels.size() - 1)
+	var lv: Dictionary = levels[level_index]
+	level_title = str(lv.get("title", ""))
+	_apply_sky(str(lv.get("sky", "day")))
+	var objects := []
+	for o in lv.get("objects", []):
+		if typeof(o) == TYPE_DICTIONARY:
+			objects.append(o)
+	# опорні точки гри: біля них і на шляху героя до цілі рельєф лишається рівним
+	var anchors := []
+	var start := Vector3(0, 0, 2)
+	var targets := []
+	for o in objects:
+		var r := str(o.get("role", "obstacle"))
+		if r in ["terrain", "water", "decor"]:
 			continue
+		anchors.append(_pos(o))
+		if r == "player":
+			start = _pos(o)
+		elif r == "goal":
+			targets.append(_pos(o))
+	var paths := []
+	for t in targets:
+		paths.append([start, t])
+	for o in objects:
 		var role := str(o.get("role", "obstacle"))
-		var visual := _mesh_for(o)
 		var pos := _pos(o)
 		var node: Node3D = null
 		match role:
+			"terrain":
+				node = _make_terrain(o, anchors, paths)
+				add_child(node)
+				if floor_mesh:
+					floor_mesh.visible = false
+			"water":
+				node = _make_water(o)
+				add_child(node)
 			"player":
+				var pvis := _character_visual(o, true)
 				player = CharacterBody3D.new()
 				player.name = "Player"
 				var pcol := CollisionShape3D.new()
@@ -285,16 +394,17 @@ func _build_level() -> bool:
 				cap.radius = 0.3
 				cap.height = 1.6
 				pcol.shape = cap
-				pcol.position = Vector3(0, 0, 0)
 				player.add_child(pcol)
-				player.add_child(visual)
+				player.add_child(pvis)
 				add_child(player)
 				player.position = pos
 				spawn_point = pos
 				node = player
+				_register_rig(pvis, player, "player")
 			"enemy":
+				var evis := _character_visual(o, false)
 				var area := Area3D.new()
-				area.add_child(visual)
+				area.add_child(evis)
 				area.add_child(_collision_for(o))
 				add_child(area)
 				area.position = pos
@@ -303,11 +413,11 @@ func _build_level() -> bool:
 				enemies.append({"node": area, "a": pos, "b": b, "t": randf(), "speed": float(o.get("speed", 0.35))})
 				area.body_entered.connect(_on_touch.bind("lose", "Вас помітив патрульний!"))
 				node = area
+				_register_rig(evis, area, "enemy")
 			"goal":
 				var g := Area3D.new()
-				g.add_child(visual)
-				var gcol := _collision_for(o)
-				g.add_child(gcol)
+				g.add_child(_mesh_for(o))
+				g.add_child(_collision_for(o))
 				add_child(g)
 				g.position = pos
 				goal_count += 1
@@ -316,7 +426,7 @@ func _build_level() -> bool:
 				node = g
 			"pickup":
 				var c := Area3D.new()
-				c.add_child(visual)
+				c.add_child(_mesh_for(o))
 				c.add_child(_collision_for(o))
 				add_child(c)
 				c.position = pos
@@ -325,19 +435,21 @@ func _build_level() -> bool:
 				node = c
 			"hazard":
 				var h := Area3D.new()
-				h.add_child(visual)
+				h.add_child(_mesh_for(o))
 				h.add_child(_collision_for(o))
 				add_child(h)
 				h.position = pos
 				h.body_entered.connect(_on_touch.bind("lose", "Небезпека!"))
 				node = h
 			"decor":
+				var visual := _mesh_for(o)
 				add_child(visual)
 				visual.position = pos
 				node = visual
+				_register_rig(visual, visual, "decor")
 			_:
 				var body := StaticBody3D.new()
-				body.add_child(visual)
+				body.add_child(_mesh_for(o))
 				body.add_child(_collision_for(o))
 				add_child(body)
 				body.position = pos
@@ -345,9 +457,9 @@ func _build_level() -> bool:
 		if node and o.has("script"):
 			_attach_script(node, str(o["script"]))
 	if player == null:
-		_report("у рівні немає героя (role: player)")
+		_report("у рівні %d немає героя (role: player)" % (level_index + 1))
 	if goal_count == 0:
-		_report("у рівні немає цілі (role: goal)")
+		_report("у рівні %d немає цілі (role: goal)" % (level_index + 1))
 	cam = Camera3D.new()
 	cam.fov = 60
 	add_child(cam)
@@ -355,6 +467,588 @@ func _build_level() -> bool:
 	if player:
 		_update_camera(1.0)
 	return player != null and goal_count > 0
+
+
+func _start_level() -> int:
+	if Engine.has_meta("hv_level"):
+		return int(Engine.get_meta("hv_level"))
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--haviton-level="):
+			return maxi(int(a.get_slice("=", 1)) - 1, 0)
+	if autotest:
+		return 0
+	return maxi(unlocked - 1, 0)          # гра продовжується з останнього відкритого рівня
+
+
+func _go_level(i: int, start_play: bool) -> void:
+	Engine.set_meta("hv_level", clampi(i, 0, maxi(levels.size() - 1, 0)))
+	if start_play:
+		Engine.set_meta("hv_skip_menu", true)
+	get_tree().reload_current_scene()
+
+
+func _show_level_banner() -> void:
+	if banner == null or (levels.size() <= 1 and level_title == ""):
+		return
+	var head := "Рівень %d" % (level_index + 1)
+	banner.text = head + (" · " + level_title if level_title != "" else "")
+	_banner_token += 1
+	var tok := _banner_token
+	get_tree().create_timer(2.5).timeout.connect(func():
+		if tok == _banner_token and banner:
+			banner.text = "")
+
+
+func _apply_sky(kind: String) -> void:
+	if env == null:
+		return
+	match kind:
+		"evening", "sunset":
+			sky_mat.sky_top_color = Color(0.32, 0.30, 0.55)
+			sky_mat.sky_horizon_color = Color(0.98, 0.62, 0.42)
+			sky_mat.ground_horizon_color = Color(0.62, 0.46, 0.40)
+			sun.light_color = Color(1.0, 0.72, 0.5)
+			sun.light_energy = 0.9
+			sun.rotation_degrees = Vector3(-20, -60, 0)
+			env.ambient_light_color = Color(0.72, 0.6, 0.58)
+		"night":
+			sky_mat.sky_top_color = Color(0.02, 0.03, 0.09)
+			sky_mat.sky_horizon_color = Color(0.10, 0.13, 0.25)
+			sky_mat.ground_horizon_color = Color(0.08, 0.09, 0.15)
+			sky_mat.ground_bottom_color = Color(0.02, 0.02, 0.04)
+			sun.light_color = Color(0.6, 0.7, 1.0)
+			sun.light_energy = 0.35
+			env.ambient_light_color = Color(0.35, 0.4, 0.6)
+			env.ambient_light_energy = 0.45
+		"fog":
+			env.fog_enabled = true
+			env.fog_light_color = Color(0.75, 0.78, 0.82)
+			env.fog_density = 0.035
+
+
+# ------------------------------------------------------------------ живі персонажі
+func _part(mesh: Mesh, color: Color, pos: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.roughness = 0.8
+	mi.material_override = m
+	mi.position = pos
+	return mi
+
+
+func _capsule(r: float, h: float) -> CapsuleMesh:
+	var c := CapsuleMesh.new()
+	c.radius = r
+	c.height = maxf(h, r * 2.0)
+	return c
+
+
+func _ball(r: float) -> SphereMesh:
+	var sm := SphereMesh.new()
+	sm.radius = r
+	sm.height = r * 2.0
+	return sm
+
+
+func _make_humanoid(h: float, color: Color) -> Node3D:
+	# людиноподібний персонаж з простих фігур: тулуб, голова з очима, руки й ноги на шарнірах
+	var sc := h / 1.6
+	var rig := Node3D.new()
+	rig.name = "Rig"
+	rig.set_meta("humanoid", true)
+	var torso := Node3D.new()
+	torso.name = "Torso"
+	rig.add_child(torso)
+	var skin := Color(0.96, 0.80, 0.66)
+	var dark := color.darkened(0.4)
+	torso.add_child(_part(_capsule(0.19 * sc, 0.58 * sc), color, Vector3(0, 0.15 * sc, 0)))
+	torso.add_child(_part(_ball(0.17 * sc), skin, Vector3(0, 0.6 * sc, 0)))
+	for side in [-1.0, 1.0]:
+		torso.add_child(_part(_ball(0.028 * sc), Color(0.08, 0.08, 0.1), Vector3(side * 0.06 * sc, 0.63 * sc, -0.15 * sc)))
+		var arm := Node3D.new()
+		arm.position = Vector3(side * 0.25 * sc, 0.38 * sc, 0)
+		arm.add_child(_part(_capsule(0.055 * sc, 0.5 * sc), color, Vector3(0, -0.22 * sc, 0)))
+		arm.add_child(_part(_ball(0.06 * sc), skin, Vector3(0, -0.47 * sc, 0)))
+		torso.add_child(arm)
+		rig.set_meta("arm_r" if side > 0 else "arm_l", arm)
+		var leg := Node3D.new()
+		leg.position = Vector3(side * 0.1 * sc, -0.1 * sc, 0)
+		leg.add_child(_part(_capsule(0.075 * sc, 0.68 * sc), dark, Vector3(0, -0.34 * sc, 0)))
+		rig.add_child(leg)
+		rig.set_meta("leg_r" if side > 0 else "leg_l", leg)
+	rig.set_meta("torso", torso)
+	return rig
+
+
+func _character_visual(o: Dictionary, is_player: bool) -> Node3D:
+	var shape := str(o.get("shape", "capsule"))
+	if o.has("asset") or not (is_player or shape in ["character", "capsule"]):
+		return _mesh_for(o)
+	var fallback := Color(0.94, 0.54, 0.17) if is_player else Color(0.9, 0.28, 0.3)
+	var col := Color.from_string(str(o.get("color", "")), fallback)
+	var h := 1.6 if is_player else clampf(_size(o).y, 0.6, 4.0)
+	return _make_humanoid(h, col)
+
+
+func _register_rig(visual: Node3D, body: Node3D, kind: String) -> void:
+	var ap: AnimationPlayer = null
+	var found := visual.find_children("*", "AnimationPlayer", true, false)
+	if not found.is_empty():
+		ap = found[0] as AnimationPlayer
+	if visual.has_meta("humanoid") or ap != null:
+		rigs.append({"rig": visual, "body": body, "prev": body.global_position, "kind": kind,
+			"anim": ap, "phase": 0.0, "cur": ""})
+
+
+func _animate_rigs(delta: float) -> void:
+	_anim_time += delta
+	for r in rigs:
+		var body: Node3D = r["body"]
+		var rig: Node3D = r["rig"]
+		if not is_instance_valid(body) or not is_instance_valid(rig):
+			continue
+		var now := body.global_position
+		var prev: Vector3 = r["prev"]
+		var move := now - prev
+		r["prev"] = now
+		move.y = 0.0
+		var speed := move.length() / maxf(delta, 0.0001)
+		var air := false
+		if body is CharacterBody3D:
+			air = not (body as CharacterBody3D).is_on_floor() and water_depth == 0
+		if r["kind"] == "enemy" and speed > 0.05:
+			rig.rotation.y = lerp_angle(rig.rotation.y, atan2(-move.x, -move.z), minf(8.0 * delta, 1.0))
+		if r["anim"] != null:
+			_play_clip(r, speed, air)
+			continue
+		if not rig.has_meta("humanoid"):
+			continue
+		var k := clampf(speed / 3.5, 0.0, 1.0)
+		var ph := float(r["phase"]) + delta * (3.0 + 9.0 * k)
+		r["phase"] = ph
+		var sw := sin(ph) * 0.8 * k
+		var arm_l: Node3D = rig.get_meta("arm_l")
+		var arm_r: Node3D = rig.get_meta("arm_r")
+		var leg_l: Node3D = rig.get_meta("leg_l")
+		var leg_r: Node3D = rig.get_meta("leg_r")
+		var torso: Node3D = rig.get_meta("torso")
+		var w := minf(12.0 * delta, 1.0)
+		if air:            # стрибок: ноги підібгані, руки вгору
+			leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.7, w)
+			leg_r.rotation.x = lerpf(leg_r.rotation.x, -0.3, w)
+			arm_l.rotation.z = lerpf(arm_l.rotation.z, -2.4, w)
+			arm_r.rotation.z = lerpf(arm_r.rotation.z, 2.4, w)
+		else:              # ходьба: ноги й руки навхрест; стоїть — легенько дихає
+			leg_l.rotation.x = lerpf(leg_l.rotation.x, sw, w)
+			leg_r.rotation.x = lerpf(leg_r.rotation.x, -sw, w)
+			arm_l.rotation.x = lerpf(arm_l.rotation.x, -sw * 0.9, w)
+			arm_r.rotation.x = lerpf(arm_r.rotation.x, sw * 0.9, w)
+			arm_l.rotation.z = lerpf(arm_l.rotation.z, -0.08, w)
+			arm_r.rotation.z = lerpf(arm_r.rotation.z, 0.08, w)
+		torso.position.y = absf(sin(ph)) * 0.05 * k + sin(_anim_time * 2.2) * 0.012 * (1.0 - k)
+
+
+func _play_clip(r: Dictionary, speed: float, air: bool) -> void:
+	# модель із бібліотеки зі своїми анімаціями: беремо jump / run / walk / idle за назвою
+	var ap: AnimationPlayer = r["anim"]
+	var names := ap.get_animation_list()
+	var keys := ["jump"] if air else (["run", "walk"] if speed > 0.3 else ["idle"])
+	var want := ""
+	for key in keys:
+		for n in names:
+			if str(key) in str(n).to_lower():
+				want = str(n)
+				break
+		if want != "":
+			break
+	if want == "" and not names.is_empty():
+		want = str(names[0])
+	if want != "" and want != str(r["cur"]):
+		var anim := ap.get_animation(want)
+		if anim and not air:
+			anim.loop_mode = Animation.LOOP_LINEAR
+		ap.play(want, 0.2)
+		r["cur"] = want
+
+
+# ------------------------------------------------------------------ об'єкти й ландшафт
+func _prop(shape: String, o: Dictionary) -> Node3D:
+	var size := _size(o)
+	var col := Color.from_string(str(o.get("color", "")), Color(0, 0, 0, 0))
+	var root := Node3D.new()
+	var bark := Color(0.42, 0.29, 0.18)
+	match shape:
+		"tree":
+			var leaf := col if col.a > 0.0 else Color(0.27, 0.55, 0.25)
+			var th := size.y * 0.45
+			var trunk := CylinderMesh.new()
+			trunk.top_radius = size.x * 0.07
+			trunk.bottom_radius = size.x * 0.1
+			trunk.height = th
+			root.add_child(_part(trunk, bark, Vector3(0, -size.y * 0.5 + th * 0.5, 0)))
+			var cr := minf(size.x * 0.5, size.y * 0.32)
+			root.add_child(_part(_ball(cr), leaf, Vector3(0, size.y * 0.5 - cr, 0)))
+			root.add_child(_part(_ball(cr * 0.7), leaf.lightened(0.08), Vector3(cr * 0.5, size.y * 0.5 - cr * 1.5, cr * 0.3)))
+		"pine":
+			var needles := col if col.a > 0.0 else Color(0.16, 0.40, 0.24)
+			var trunk2 := CylinderMesh.new()
+			trunk2.top_radius = size.x * 0.06
+			trunk2.bottom_radius = size.x * 0.08
+			trunk2.height = size.y * 0.3
+			root.add_child(_part(trunk2, bark, Vector3(0, -size.y * 0.35, 0)))
+			for i in 3:
+				var cone := CylinderMesh.new()
+				cone.top_radius = 0.0
+				cone.bottom_radius = size.x * 0.5 * (1.0 - i * 0.25)
+				cone.height = size.y * 0.36
+				root.add_child(_part(cone, needles, Vector3(0, -size.y * 0.5 + size.y * (0.43 + i * 0.19), 0)))
+		"rock":
+			var sm := SphereMesh.new()
+			sm.radius = 0.5
+			sm.height = 1.0
+			sm.radial_segments = 7
+			sm.rings = 4
+			var stone := _part(sm, col if col.a > 0.0 else Color(0.5, 0.5, 0.52), Vector3.ZERO)
+			stone.scale = size
+			root.add_child(stone)
+		"bush":
+			var green := col if col.a > 0.0 else Color(0.25, 0.5, 0.22)
+			for b in [[-0.22, -0.1, 0.0, 0.34], [0.22, -0.05, 0.1, 0.3], [0.0, 0.08, -0.12, 0.32]]:
+				var r := float(b[3]) * size.x
+				root.add_child(_part(_ball(r), green, Vector3(float(b[0]) * size.x, float(b[1]) * size.y, float(b[2]) * size.z)))
+		"character":
+			root.free()
+			return _make_humanoid(clampf(size.y, 0.4, 6.0), col if col.a > 0.0 else Color(0.85, 0.3, 0.3))
+	return root
+
+
+func _flat_k(p: Vector2, anchors: Array, paths: Array) -> float:
+	# 0 — біля об'єктів гри й на шляху до цілі (там рівно), 1 — далеко (повна висота пагорбів)
+	var d := 1e9
+	for a in anchors:
+		d = minf(d, p.distance_to(Vector2(a.x, a.z)))
+	for seg in paths:
+		var a2 := Vector2(seg[0].x, seg[0].z)
+		var b2 := Vector2(seg[1].x, seg[1].z)
+		d = minf(d, p.distance_to(Geometry2D.get_closest_point_to_segment(p, a2, b2)))
+	var k := clampf((d - 1.6) / 3.0, 0.0, 1.0)
+	return k * k * (3.0 - 2.0 * k)
+
+
+func _make_terrain(o: Dictionary, anchors: Array, paths: Array) -> Node3D:
+	var size := _size(o)
+	var w := clampi(int(size.x), 8, 120)
+	var d := clampi(int(size.z), 8, 120)
+	w -= w % 2
+	d -= d % 2
+	var c := _pos(o)
+	var amp := clampf(float(o.get("height", 2.5)), 0.0, 10.0)
+	var noise := FastNoiseLite.new()
+	noise.seed = int(o.get("seed", 7))
+	noise.frequency = clampf(float(o.get("roughness", 0.06)), 0.01, 0.3)
+	var ground := Color.from_string(str(o.get("color", "")), Color(0.35, 0.54, 0.24))
+	var stone := Color(0.50, 0.47, 0.43)
+	var heights := PackedFloat32Array()
+	heights.resize((w + 1) * (d + 1))
+	for j in d + 1:
+		for i in w + 1:
+			var x := c.x - w * 0.5 + i
+			var z := c.z - d * 0.5 + j
+			var n := noise.get_noise_2d(x, z) * 0.5 + 0.5
+			heights[j * (w + 1) + i] = n * amp * _flat_k(Vector2(x, z), anchors, paths)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for j in d + 1:
+		for i in w + 1:
+			var hgt := heights[j * (w + 1) + i]
+			var hl := heights[j * (w + 1) + maxi(i - 1, 0)]
+			var hr := heights[j * (w + 1) + mini(i + 1, w)]
+			var hu := heights[maxi(j - 1, 0) * (w + 1) + i]
+			var hd := heights[mini(j + 1, d) * (w + 1) + i]
+			st.set_normal(Vector3(hl - hr, 2.0, hu - hd).normalized())
+			st.set_color(ground.lerp(stone, smoothstep(0.55, 0.95, hgt / maxf(amp, 0.01))))
+			st.add_vertex(Vector3(-w * 0.5 + i, hgt, -d * 0.5 + j))
+	for j in d:
+		for i in w:
+			var a := j * (w + 1) + i
+			var e := a + (w + 1)
+			st.add_index(a)
+			st.add_index(a + 1)
+			st.add_index(e)
+			st.add_index(a + 1)
+			st.add_index(e + 1)
+			st.add_index(e)
+	var body := StaticBody3D.new()
+	body.name = "Terrain"
+	body.position = Vector3(c.x, 0, c.z)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 1.0
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	body.add_child(mi)
+	var hm := HeightMapShape3D.new()
+	hm.map_width = w + 1
+	hm.map_depth = d + 1
+	hm.map_data = heights
+	var col := CollisionShape3D.new()
+	col.shape = hm
+	body.add_child(col)
+	return body
+
+
+func _make_water(o: Dictionary) -> Node3D:
+	var size := _size(o)
+	var area := Area3D.new()
+	area.name = "Water"
+	area.position = _pos(o)
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(size.x, size.z)
+	pm.subdivide_width = clampi(int(size.x), 2, 60)
+	pm.subdivide_depth = clampi(int(size.z), 2, 60)
+	var mi := MeshInstance3D.new()
+	mi.mesh = pm
+	var sh := Shader.new()
+	sh.code = WATER_SHADER
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	var tint := Color.from_string(str(o.get("color", "")), Color(0.18, 0.5, 0.75))
+	tint.a = 0.72
+	mat.set_shader_parameter("tint", tint)
+	mi.material_override = mat
+	area.add_child(mi)
+	var depth := clampf(size.y, 0.3, 20.0)
+	var col := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(size.x, depth, size.z)
+	col.shape = bs
+	col.position = Vector3(0, -depth * 0.5, 0)
+	area.add_child(col)
+	var deep := bool(o.get("deep", false))
+	area.body_entered.connect(func(b): _water(b, 1, deep))
+	area.body_exited.connect(func(b): _water(b, -1, false))
+	return area
+
+
+func _water(body: Node, step: int, deep: bool) -> void:
+	if body != player:
+		return
+	if deep and step > 0:
+		_on_touch(body, "lose", "Герой не вміє плавати!")
+		return
+	water_depth = maxi(water_depth + step, 0)
+	if step > 0:
+		play_sound("splash")
+
+
+# ------------------------------------------------------------------ звук і музика
+# Звуки з бібліотеки гри (level.json → sounds / music); чого немає — гра синтезує сама.
+func _setup_audio() -> void:
+	_bus("SFX")
+	_bus("Music")
+	var paths = level_doc.get("sounds", {})
+	if typeof(paths) != TYPE_DICTIONARY:
+		paths = {}
+	for n in SFX_NAMES:
+		var stream: AudioStream = null
+		var path := str(paths.get(n, ""))
+		if path != "":
+			stream = _load_sound(path)
+		if stream != null:
+			sound_stats["files"] += 1
+		else:
+			stream = _synth(n)
+			sound_stats["synth"] += 1
+		sfx[n] = stream
+	for i in 6:
+		var pl := AudioStreamPlayer.new()
+		pl.bus = "SFX"
+		add_child(pl)
+		sfx_pool.append(pl)
+	music = AudioStreamPlayer.new()
+	music.bus = "Music"
+	add_child(music)
+	var lv: Dictionary = levels[level_index] if not levels.is_empty() else {}
+	var mus := str(lv.get("music", level_doc.get("music", "")))
+	var ms: AudioStream = null
+	if mus.begins_with("res://"):
+		ms = _load_sound(mus)
+		if ms != null:
+			sound_stats["files"] += 1
+	if ms == null:
+		ms = _synth_music(_mood(mus), level_index + 1)
+		sound_stats["synth"] += 1
+	music.stream = ms
+	music.finished.connect(func(): music.play())      # музика грає по колу
+	music.play()
+
+
+func play_sound(sound_name: String, pitch: float = 1.0) -> void:
+	# можуть викликати й скрипти ШІ: game.play_sound("coin")
+	if not sfx.has(sound_name) or sfx_pool.is_empty():
+		return
+	var pl: AudioStreamPlayer = sfx_pool[0]
+	for p in sfx_pool:
+		if not p.playing:
+			pl = p
+			break
+	pl.stream = sfx[sound_name]
+	pl.pitch_scale = clampf(pitch, 0.5, 2.0)
+	pl.play()
+	sound_stats["played"] += 1
+
+
+func _load_sound(path: String) -> AudioStream:
+	if not path.begins_with("res://") or not FileAccess.file_exists(path):
+		return null
+	match path.get_extension().to_lower():
+		"mp3":
+			var mp := AudioStreamMP3.new()
+			mp.data = FileAccess.get_file_as_bytes(path)
+			return mp
+		"ogg":
+			return AudioStreamOggVorbis.load_from_file(path)
+		"wav":
+			return AudioStreamWAV.load_from_file(path)
+	return null
+
+
+func _mood(text: String) -> String:
+	var t := text.to_lower()
+	if MOODS.has(t):
+		return t
+	for pair in [["спок", "calm"], ["весел", "happy"], ["радіс", "happy"], ["напруж", "tense"], ["погон", "tense"],
+			["трив", "tense"], ["таєм", "mystery"], ["загад", "mystery"], ["епіч", "epic"], ["геро", "epic"]]:
+		if str(pair[0]) in t:
+			return str(pair[1])
+	return ["calm", "happy", "tense", "mystery", "epic"][level_index % 5]
+
+
+func _tone(buf: PackedFloat32Array, rate: int, at: float, dur: float, f0: float, f1: float, vol: float,
+		wave: int = 0, attack: float = 0.005, decay: float = 1.5) -> PackedFloat32Array:
+	# хвилі: 0 синус, 1 квадрат, 2 трикутник, 3 пила, 4 шум
+	var start := int(at * rate)
+	var n := int(dur * rate)
+	var ph := 0.0
+	var att := maxf(attack * rate, 1.0)
+	for i in n:
+		var idx := start + i
+		if idx >= buf.size():
+			break
+		var t := float(i) / float(n)
+		ph += lerpf(f0, f1, t) / rate
+		var fr := ph - floorf(ph)
+		var v := 0.0
+		if wave == 0:
+			v = sin(ph * TAU)
+		elif wave == 1:
+			v = 1.0 if fr < 0.5 else -1.0
+		elif wave == 2:
+			v = 4.0 * absf(fr - 0.5) - 1.0
+		elif wave == 3:
+			v = 2.0 * fr - 1.0
+		else:
+			v = randf() * 2.0 - 1.0
+		buf[idx] += v * vol * minf(float(i) / att, 1.0) * pow(1.0 - t, decay)
+	return buf
+
+
+func _wav(buf: PackedFloat32Array, rate: int) -> AudioStreamWAV:
+	var bytes := PackedByteArray()
+	bytes.resize(buf.size() * 2)
+	for i in buf.size():
+		bytes.encode_s16(i * 2, int(clampf(buf[i], -1.0, 1.0) * 32000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.stereo = false
+	w.data = bytes
+	return w
+
+
+func _synth(sound_name: String) -> AudioStream:
+	var key := "hv_sfx_" + sound_name
+	if Engine.has_meta(key):
+		return Engine.get_meta(key)
+	var lengths := {"step": 0.08, "jump": 0.24, "coin": 0.36, "win": 1.1, "lose": 0.85, "click": 0.06,
+		"hit": 0.25, "splash": 0.5}
+	var buf := PackedFloat32Array()
+	buf.resize(int(float(lengths.get(sound_name, 0.2)) * RATE))
+	match sound_name:
+		"step":
+			buf = _tone(buf, RATE, 0.0, 0.07, 0.0, 0.0, 0.18, 4, 0.002, 3.0)
+			buf = _tone(buf, RATE, 0.0, 0.07, 140.0, 80.0, 0.22, 0, 0.002, 2.0)
+		"jump":
+			buf = _tone(buf, RATE, 0.0, 0.22, 320.0, 780.0, 0.28, 2, 0.004, 1.2)
+		"coin":
+			buf = _tone(buf, RATE, 0.0, 0.08, 988.0, 988.0, 0.16, 1, 0.002, 0.5)
+			buf = _tone(buf, RATE, 0.07, 0.28, 1319.0, 1319.0, 0.16, 1, 0.002, 1.5)
+		"win":
+			var notes := [523.25, 659.25, 783.99, 1046.5]
+			for i in notes.size():
+				buf = _tone(buf, RATE, i * 0.12, 0.6 if i == 3 else 0.3, notes[i], notes[i], 0.22, 2, 0.004, 1.2)
+		"lose":
+			buf = _tone(buf, RATE, 0.0, 0.8, 440.0, 110.0, 0.22, 3, 0.01, 1.0)
+		"click":
+			buf = _tone(buf, RATE, 0.0, 0.05, 880.0, 880.0, 0.12, 0, 0.001, 2.0)
+		"hit":
+			buf = _tone(buf, RATE, 0.0, 0.18, 0.0, 0.0, 0.25, 4, 0.001, 2.5)
+			buf = _tone(buf, RATE, 0.0, 0.22, 160.0, 60.0, 0.3, 0, 0.001, 1.5)
+		"splash":
+			buf = _tone(buf, RATE, 0.0, 0.48, 0.0, 0.0, 0.22, 4, 0.01, 1.6)
+			buf = _tone(buf, RATE, 0.0, 0.2, 300.0, 120.0, 0.12, 0, 0.005, 1.5)
+	var w := _wav(buf, RATE)
+	Engine.set_meta(key, w)
+	return w
+
+
+func _note(semi: float, base: float = 220.0) -> float:
+	return base * pow(2.0, semi / 12.0)
+
+
+func _synth_music(mood: String, music_seed: int) -> AudioStream:
+	# коротка мелодія по колу: акорди, бас, мелодія й (для бадьорих настроїв) барабани
+	var key := "hv_music_%s_%d" % [mood, music_seed]
+	if Engine.has_meta(key):
+		return Engine.get_meta(key)
+	var m: Dictionary = MOODS.get(mood, MOODS["calm"])
+	var beat := 60.0 / float(m["tempo"])
+	var bars := 4
+	var buf := PackedFloat32Array()
+	buf.resize(int(beat * 4.0 * bars * MUSIC_RATE))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = music_seed
+	var roots: Array = m["roots"]
+	var minors: Array = m["minor"]
+	var every := int(m["every"])
+	for bar in bars:
+		var root := int(roots[bar % roots.size()])
+		var third := 3 if bool(minors[bar % minors.size()]) else 4
+		var t0 := bar * 4.0 * beat
+		for semi in [root, root + third, root + 7]:
+			buf = _tone(buf, MUSIC_RATE, t0, beat * 4.0, _note(semi), _note(semi), 0.055, 2, 0.3, 0.35)
+		for b in 4:
+			var bf := _note(root - 12)
+			buf = _tone(buf, MUSIC_RATE, t0 + b * beat, beat * 0.9, bf, bf, 0.14, 0, 0.01, 1.2)
+			if bool(m["drums"]):
+				if b % 2 == 0:
+					buf = _tone(buf, MUSIC_RATE, t0 + b * beat, 0.16, 120.0, 45.0, 0.3, 0, 0.002, 2.0)
+				else:
+					buf = _tone(buf, MUSIC_RATE, t0 + b * beat, 0.1, 0.0, 0.0, 0.1, 4, 0.002, 2.5)
+		var tones := [root, root + third, root + 7, root + 12, root + 10 if third == 3 else root + 9]
+		var b2 := 0
+		while b2 < 4:
+			if rng.randf() > 0.2:
+				var mf := _note(float(tones[rng.randi() % tones.size()]) + 12.0)
+				buf = _tone(buf, MUSIC_RATE, t0 + b2 * beat, beat * every * 0.9, mf, mf, 0.09, 0, 0.01, 1.4)
+			b2 += every
+	var w := _wav(buf, MUSIC_RATE)
+	Engine.set_meta(key, w)
+	return w
 
 
 func _build_hud() -> void:
@@ -386,6 +1080,8 @@ func _update_hud() -> void:
 	if hud == null:
 		return
 	var t := "Монети: %d / %d" % [coins, coins_total] if coins_total > 0 else ""
+	if levels.size() > 1:
+		t = ("Рівень %d / %d" % [level_index + 1, levels.size()]) + ("" if t == "" else "  ·  " + t)
 	hud.text = t + ("" if t == "" else "     ") + "WASD/стрілки — рух · пробіл — стрибок · Q/E — камера · R — заново · Esc — меню"
 	hud.visible = state == "play"
 
@@ -427,6 +1123,7 @@ func add_coin() -> void:
 	if state != "play":
 		return
 	coins += 1
+	play_sound("coin")
 	_update_hud()
 	_send({"type": "game", "event": "coin", "coins": coins, "total": coins_total})
 
@@ -437,28 +1134,33 @@ func _on_touch(body: Node, result: String, text: String) -> void:
 	if autotest and result == "lose":
 		return       # під час автоперевірки бот не зважає на патрульних
 	state = result
-	_send({"type": "game", "event": result, "text": text, "coins": coins})
+	play_sound(result)
+	_send({"type": "game", "event": result, "text": text, "coins": coins, "level": level_index + 1})
 	if not autotest:
 		_show_screen(result, text)
 	if autotest and result == "win":
-		_test_report.append("бот дійшов до цілі")
+		_test_report.append("рівень %d%s: бот дійшов до цілі" % [level_index + 1,
+			(" «" + level_title + "»") if level_title != "" else ""])
 
 
 func _on_coin(body: Node, coin: Area3D) -> void:
 	if body != player or not is_instance_valid(coin):
 		return
 	coins += 1
+	play_sound("coin", randf_range(0.95, 1.08))
 	coin.queue_free()
 	_update_hud()
 	_send({"type": "game", "event": "coin", "coins": coins, "total": coins_total})
 
 
 func _restart() -> void:
+	Engine.set_meta("hv_level", level_index)      # «Грати знову» — той самий рівень
 	Engine.set_meta("hv_skip_menu", true)
 	get_tree().reload_current_scene()
 
 
 func _physics_process(delta: float) -> void:
+	_animate_rigs(delta)
 	if state != "play" and player != null:
 		player.velocity = Vector3.ZERO
 		_jump_tap = false
@@ -475,22 +1177,34 @@ func _physics_process(delta: float) -> void:
 	if state != "play":
 		player.velocity = Vector3.ZERO
 		return
+	var swim := water_depth > 0
 	if not player.is_on_floor():
-		player.velocity.y -= gravity * delta
+		player.velocity.y -= gravity * delta * (0.3 if swim else 1.0)
+		if swim:
+			player.velocity.y = maxf(player.velocity.y, -1.5)
 	var input := Vector2.ZERO
 	if autotest:
 		input = _bot_input()
 	else:
 		input = Input.get_vector("hv_left", "hv_right", "hv_forward", "hv_back")
-		if _jump_tap and player.is_on_floor():
-			player.velocity.y = JUMP
+		if _jump_tap and (player.is_on_floor() or swim):
+			player.velocity.y = JUMP * (0.6 if swim else 1.0)
+			play_sound("jump")
 		_jump_tap = false
 	var dir := (Basis(Vector3.UP, cam_yaw) * Vector3(input.x, 0, input.y)).normalized()
-	player.velocity.x = dir.x * SPEED
-	player.velocity.z = dir.z * SPEED
+	var spd := SPEED * (0.55 if swim else 1.0)       # у воді герой пливе повільніше
+	player.velocity.x = dir.x * spd
+	player.velocity.z = dir.z * spd
 	if dir.length() > 0.1:
 		player.rotation.y = lerp_angle(player.rotation.y, atan2(-dir.x, -dir.z), 10 * delta)
 	player.move_and_slide()
+	if player.is_on_floor() and dir.length() > 0.1 and not swim:
+		_step_timer -= delta
+		if _step_timer <= 0.0:
+			play_sound("step", randf_range(0.85, 1.15))
+			_step_timer = 0.32
+	else:
+		_step_timer = 0.05
 	if player.global_position.y < -10:
 		_on_touch(player, "lose", "Ви впали!")
 
@@ -550,6 +1264,7 @@ func _load_settings() -> void:
 	if cfg.load(SETTINGS_PATH) == OK:
 		settings["sfx"] = clamp(float(cfg.get_value("audio", "sfx", settings["sfx"])), 0.0, 1.0)
 		settings["music"] = clamp(float(cfg.get_value("audio", "music", settings["music"])), 0.0, 1.0)
+		unlocked = clampi(int(cfg.get_value("progress", "unlocked", 1)), 1, 99)
 	_apply_volume()
 
 
@@ -557,6 +1272,7 @@ func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("audio", "sfx", settings["sfx"])
 	cfg.set_value("audio", "music", settings["music"])
+	cfg.set_value("progress", "unlocked", unlocked)
 	cfg.save(SETTINGS_PATH)
 
 
@@ -728,7 +1444,12 @@ func _show_screen(kind: String, text: String = "") -> void:
 			menu_title.add_theme_font_size_override("font_size", 46)
 			menu_title.text = game_title
 			menu_text.text = "Зібрано в Haviton"
+			if levels.size() > 1:
+				menu_text.text = "Рівень %d з %d" % [level_index + 1, levels.size()] + \
+					(" · " + level_title if level_title != "" else "")
 			_add_item("Грати", "play")
+			if levels.size() > 1:
+				_add_item("Рівні", "levels")
 			_add_item("Налаштування", "settings")
 			_add_item("Титри", "credits")
 			_add_item("Вийти", "quit")
@@ -743,8 +1464,18 @@ func _show_screen(kind: String, text: String = "") -> void:
 			_add_item("Головне меню", "to_menu")
 			menu_back = "resume"
 		"win":
-			menu_title.text = text if text != "" else "Перемога!"
+			var last := level_index + 1 >= levels.size()
+			unlocked = maxi(unlocked, mini(level_index + 2, levels.size()))
+			_save_settings()
+			if not last:
+				menu_title.text = "Рівень %d пройдено!" % (level_index + 1)
+			elif levels.size() > 1:
+				menu_title.text = "Гру пройдено!"
+			else:
+				menu_title.text = text if text != "" else "Перемога!"
 			menu_text.text = ("Зібрано монет: %d з %d" % [coins, coins_total]) if coins_total > 0 else "Рівень пройдено"
+			if not last:
+				_add_item("Наступний рівень", "next")
 			_add_item("Грати знову", "restart")
 			_add_item("Головне меню", "to_menu")
 			menu_back = "to_menu"
@@ -763,6 +1494,17 @@ func _show_screen(kind: String, text: String = "") -> void:
 			_add_item(_volume_text("music"), "music", "slider")
 			_add_item("Назад", "back_settings")
 			menu_back = "back_settings"
+		"levels":
+			menu_title.text = "Рівні"
+			menu_text.text = "Пройдіть рівень, щоб відкрити наступний"
+			for i in levels.size():
+				var lt := str(levels[i].get("title", ""))
+				var label := "%d. %s" % [i + 1, lt if lt != "" else "Рівень %d" % (i + 1)]
+				if i >= unlocked:
+					label += "  · закрито"
+				_add_item(label, "level_%d" % i)
+			_add_item("Назад", "back_levels")
+			menu_back = "back_levels"
 		"credits":
 			menu_box.custom_minimum_size = Vector2(min(760, get_viewport().get_visible_rect().size.x - 80), 0)
 			_came_from = state
@@ -849,8 +1591,10 @@ func _menu_input() -> void:
 		return
 	if _tap("hv_forward"):
 		_select(menu_index - 1)
+		play_sound("click")
 	elif _tap("hv_back"):
 		_select(menu_index + 1)
+		play_sound("click")
 	elif _tap("hv_left") or _tap("hv_right"):
 		var it = menu_items[menu_index]
 		if it["kind"] == "slider":
@@ -874,6 +1618,7 @@ func _activate(i: int) -> void:
 	if i < 0 or i >= menu_items.size():
 		return
 	_select(i)
+	play_sound("click", 1.2)
 	var it = menu_items[i]
 	if it["kind"] == "slider":      # клік мишею по повзунку — по колу +10 %
 		var key: String = it["action"]
@@ -888,10 +1633,19 @@ func _do(action: String) -> void:
 		"play", "resume":
 			state = "play"
 			_hide_menu()
+			if action == "play":
+				_show_level_banner()
 			_send({"type": "game", "event": "screen", "screen": "play"})
+		"next":
+			_go_level(level_index + 1, true)
+		"levels":
+			_show_screen("levels")
+		"back_levels":
+			_show_screen("menu")
 		"restart":
 			_restart()
 		"to_menu":
+			Engine.set_meta("hv_level", level_index)
 			get_tree().reload_current_scene()      # новий запуск рівня починається з меню
 		"settings":
 			_show_screen("settings")
@@ -901,6 +1655,13 @@ func _do(action: String) -> void:
 			_show_screen("pause" if _came_from == "pause" else "menu")
 		"quit":
 			get_tree().quit()
+		_:
+			if action.begins_with("level_"):
+				var li := int(action.substr(6))
+				if li < unlocked:
+					_go_level(li, true)
+				else:
+					play_sound("hit")
 
 
 # ------------------------------------------------------------------ автоперевірка рівня
@@ -910,8 +1671,9 @@ func _bot_input() -> Vector2:
 		return Vector2.ZERO
 	var goal: Node3D = goals[0]
 	var d: Vector3 = Basis(Vector3.UP, -cam_yaw) * (goal.global_position - player.global_position)
-	if player.is_on_wall() and player.is_on_floor():
+	if player.is_on_wall() and (player.is_on_floor() or water_depth > 0):
 		player.velocity.y = JUMP
+		play_sound("jump")
 	return Vector2(d.x, d.z).normalized()
 
 
@@ -921,11 +1683,26 @@ func _autotest_step(delta: float) -> void:
 		_report("герой провалився крізь підлогу")
 		_finish_test(false)
 		return
+	if _test_switching:
+		return
 	if state == "win":
-		_finish_test(true)
+		_next_test_level()
 		return
 	if _test_time > 20.0:
-		_test_report.append("бот не дійшов до цілі за 20 с (можливо, шлях складний — перевірте самі)")
+		_test_report.append("рівень %d: бот не дійшов до цілі за 20 с (можливо, шлях складний — перевірте самі)"
+			% (level_index + 1))
+		_next_test_level()
+
+
+func _next_test_level() -> void:
+	# бот проходить усі рівні підряд в одному запуску
+	if level_index + 1 < levels.size():
+		_test_switching = true
+		Engine.set_meta("hv_test_report", _test_report)
+		Engine.set_meta("hv_test_played", sound_stats["played"])
+		Engine.set_meta("hv_level", level_index + 1)
+		get_tree().reload_current_scene()
+	else:
 		_finish_test(true)
 
 
@@ -935,8 +1712,10 @@ func _report(text: String) -> void:
 
 
 func _finish_test(ok: bool) -> void:
-	var summary := "гравець: %s, цілей: %d, патрульних: %d, монет: %d" % [
-		"є" if player else "немає", goal_count, enemies.size(), coins_total]
+	var summary := "рівнів: %d, гравець: %s, цілей: %d, патрульних: %d, монет: %d, живих персонажів: %d" % [
+		levels.size(), "є" if player else "немає", goal_count, enemies.size(), coins_total, rigs.size()]
+	summary += ", звуки: з файлів %d, синтезовано %d, відтворено %d" % [
+		sound_stats["files"], sound_stats["synth"], sound_stats["played"]]
 	if ok:
 		print("HAVITON_AUTOTEST_OK " + summary + " · " + "; ".join(_test_report))
 	else:
@@ -996,6 +1775,8 @@ func _handle(cmd: Dictionary) -> void:
 				Input.parse_input_event(ev)
 		"restart":
 			_restart()
+		"level":            # Haviton відкриває рівень напряму (вкладка «Гра», перевірка)
+			_go_level(int(cmd.get("index", 0)), true)
 		"resize":
 			var size := Vector2i(clampi(int(cmd.get("w", 1280)), 320, 3840), clampi(int(cmd.get("h", 720)), 240, 2160))
 			DisplayServer.window_set_size(size)

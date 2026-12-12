@@ -310,6 +310,12 @@ if godot_exe:
     assert story_md.exists(), "сюжет з книги не складено"
     lvl = json.loads((win.orc.project.root / "godot" / "haviton" / "level.json").read_text(encoding="utf-8"))
     with_script = [o["id"] for o in lvl["objects"] if o.get("script")]
+    print("рівні:", [(x["title"], x.get("sky"), x.get("music"), len(x["objects"])) for x in lvl.get("levels", [])])
+    assert len(lvl.get("levels", [])) == 3, "агент мав збудувати 3 рівні з дизайн-документа"
+    roles = {o["role"] for x in lvl["levels"] for o in x["objects"]}
+    shapes = {o.get("shape") for x in lvl["levels"] for o in x["objects"]}
+    assert {"terrain", "water"} <= roles and {"tree", "pine", "rock", "character"} <= shapes, \
+        f"бракує ландшафту чи живих персонажів: {roles} {shapes}"
     print("об'єкти з поведінкою ШІ:", with_script)
     assert with_script and (win.orc.project.root / "godot" / "scripts" / "coin_spin.gd").exists(), \
         "скрипт поведінки не підключено до рівня"
@@ -333,6 +339,7 @@ if godot_exe:
     auto = [e.text for e in win.orc.corridor.events if "Автотест" in e.text]
     print("автотест:", auto[-1:] )
     assert auto, "автотест рівня не запускався"
+    assert "рівень 3" in auto[-1] and "відтворено" in auto[-1], f"бот мав пройти 3 рівні зі звуком: {auto[-1]}"
     gm = []
     win.game_link.message.connect(lambda m: gm.append(m))
     win.orc.passport.values.update({"owner": "Haviton Games", "owner_site": "https://havit.in.ua"})
@@ -381,6 +388,13 @@ if godot_exe:
     assert {"epilepsy", "splash"} & set(screens()), "мали бути попередження або заставка"
     assert screens()[-1] == "menu", "гра мала дійти до головного меню"
     shot(win.game_tab, "20_menu_holovne.png")
+    press("back")                                 # Рівні
+    press("accept")
+    assert wait_screen("levels"), f"екран рівнів не відкрився: {screens()}"
+    shot(win.game_tab, "26_menu_rivni.png")
+    press("pause")
+    wait_screen("menu")
+    press("back")
     press("back")                                 # Налаштування
     press("accept")
     wait_screen("settings")
@@ -388,6 +402,7 @@ if godot_exe:
     shot(win.game_tab, "21_menu_nalashtuvannia.png")
     press("pause")                                # Esc — назад у меню
     wait_screen("menu")
+    press("back")
     press("back")
     press("back")                                 # Титри
     press("accept")
@@ -410,6 +425,20 @@ if godot_exe:
     assert wait_screen("pause"), f"Esc мав поставити паузу: {screens()}"
     shot(win.game_tab, "23_menu_pauza.png")
     press("accept", 800)                          # Продовжити
+    for idx, name in ((1, "27_riven2_landshaft.png"), (2, "28_riven3_nich.png")):
+        n_before = len(screens())
+        win.game_link.send({"cmd": "level", "index": idx})      # рівні з пагорбами, водою й лісом
+        for _ in range(60):
+            QTest.qWait(250)
+            if len(screens()) > n_before and screens()[-1] == "play":
+                break
+        assert screens()[-1] == "play", f"рівень {idx + 1} не відкрився: {screens()}"
+        QTest.qWait(3500)                         # назва рівня зникає, вода й персонажі рухаються
+        win.game_link.key("forward", True)
+        QTest.qWait(900)
+        win.game_link.key("forward", False)
+        QTest.qWait(1200)
+        shot(win.game_tab, name)
     print("події гри:", [m.get("event") or m.get("type") for m in gm][-8:], "· екрани:", screens())
     win.game_link.stop()
     QTest.qWait(500)

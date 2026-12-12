@@ -113,6 +113,10 @@ def answer(system: str, prompt: str) -> str:
 Стрілки — рух, пробіл — стрибок.
 {extra}"""
 
+    if stage == "build" and _tag(text, "level", "1") == "2":
+        return json.dumps(_level_path(), ensure_ascii=False)
+    if stage == "build" and _tag(text, "level", "1") == "3":
+        return json.dumps(_level_lighthouse(), ensure_ascii=False)
     if stage == "build":
         crates = [[-1.5, 0.4, -3], [1.6, 0.4, -6], [-1.2, 0.4, -9]]
         if lap > 1:
@@ -121,10 +125,13 @@ def answer(system: str, prompt: str) -> str:
             {"id": "path", "role": "ground", "shape": "box", "size": [4, 0.06, 18], "color": "#c9b38a", "position": [0, 0.03, -6]},
             {"id": "start", "role": "decor", "shape": "cylinder", "size": [1.2, 0.04, 1.2], "color": "#3ecf8e", "position": [0, 0.08, 2]},
             {"id": "player", "role": "player", "shape": "capsule", "size": [0.6, 1.6, 0.6], "color": "#f08a2c", "position": [0, 0.8, 2]},
-            {"id": "guard_1", "role": "enemy", "shape": "sphere", "size": [0.8, 0.8, 0.8], "color": "#e5484d",
-             "position": [1.4, 0.45, -4.5], "patrol": [-2.8, 0, 0], "speed": 0.3},
+            {"id": "guard_1", "role": "enemy", "shape": "character", "size": [0.6, 1.5, 0.6], "color": "#e5484d",
+             "position": [1.4, 0.76, -4.5], "patrol": [-2.8, 0, 0], "speed": 0.3},
             {"id": "guard_2", "role": "enemy", "shape": "sphere", "size": [0.8, 0.8, 0.8], "color": "#e5484d",
              "position": [-1.4, 0.45, -8], "patrol": [2.8, 0, 0], "speed": 0.25},
+            {"id": "palm_1", "role": "obstacle", "shape": "tree", "size": [1.6, 3.2, 1.6], "position": [-3.2, 1.62, -2]},
+            {"id": "palm_2", "role": "obstacle", "shape": "tree", "size": [1.4, 2.8, 1.4], "position": [3.3, 1.42, -7]},
+            {"id": "rock_1", "role": "obstacle", "shape": "rock", "size": [1.2, 0.7, 1.0], "position": [3.0, 0.36, -1]},
             {"id": "lighthouse", "role": "obstacle", "shape": "cylinder", "size": [1.6, 4.5, 1.6], "color": "#f2c14e", "position": [0, 2.25, -14]},
             {"id": "chest", "role": "goal", "shape": "box", "size": [0.9, 0.6, 0.6], "color": "#8b5a2b",
              "position": [1.4, 0.36, -12.2]},
@@ -139,9 +146,63 @@ def answer(system: str, prompt: str) -> str:
             objects.append({"id": "barrel", "role": "obstacle", "asset": "Barrel_01", "position": [-1.4, 0, 1]})
         broken = lap == 1 and attempt == 1 and version == "v1"
         return json.dumps({
+            "title": "Берег", "sky": "day", "music": "calm",
             "notes": "Прототип рівня: стежка, герой, патрульні, ящики-укриття, маяк і скриня.",
             "objects": objects,
             "scripts": [{"path": "scripts/coin_spin.gd", "code": SPIN_BROKEN if broken else SPIN_OK}],
         }, ensure_ascii=False)
 
     return "Тестовий режим: я готовий допомогти. (Це відповідь без справжньої ШІ-моделі.)"
+
+
+def _level_path() -> dict:
+    """Рівень 2: пагорби, ставок, ліс і живі пірати — увечері, під напружену музику."""
+    objects = [
+        {"id": "hills", "role": "terrain", "size": [48, 0, 48], "position": [0, 0, -8], "height": 3.5, "seed": 11,
+         "color": "#5e8f3e"},
+        {"id": "pond", "role": "water", "size": [7, 1.2, 5], "position": [-6, 0.35, -6], "color": "#2f7fbf"},
+        {"id": "player", "role": "player", "shape": "capsule", "size": [0.6, 1.6, 0.6], "color": "#f08a2c",
+         "position": [0, 0.8, 2]},
+        {"id": "pirate_1", "role": "enemy", "shape": "character", "size": [0.6, 1.7, 0.6], "color": "#b3343a",
+         "position": [2.2, 0.86, -5], "patrol": [-4.4, 0, 0], "speed": 0.22},
+        {"id": "pirate_2", "role": "enemy", "shape": "character", "size": [0.6, 1.7, 0.6], "color": "#7a2a8c",
+         "position": [-2.2, 0.86, -10], "patrol": [4.4, 0, 0], "speed": 0.18},
+        {"id": "gate", "role": "goal", "shape": "box", "size": [1.4, 1.8, 0.3], "color": "#f2c14e",
+         "position": [0, 0.92, -15]},
+    ]
+    for i, (x, z) in enumerate([(-4, -1), (4.5, -3), (-5, -12), (5, -11), (-3, -17), (3.5, -18), (7, -6)]):
+        objects.append({"id": f"pine_{i + 1}", "role": "obstacle", "shape": "pine", "size": [1.6, 3.6, 1.6],
+                        "position": [x, 1.82, z]})
+    for i, (x, z) in enumerate([(2.6, -8), (-2.8, -3.5)]):
+        objects.append({"id": f"bush_{i + 1}", "role": "decor", "shape": "bush", "size": [1.2, 0.8, 1.2],
+                        "position": [x, 0.4, z]})
+    objects.append({"id": "boulder", "role": "obstacle", "shape": "rock", "size": [1.6, 1.0, 1.3],
+                    "position": [-2.6, 0.5, -13.5], "color": "#8a857c"})
+    for i, z in enumerate((-2.5, -7.5, -12.5)):
+        objects.append({"id": f"coin2_{i + 1}", "role": "pickup", "shape": "cylinder", "size": [0.5, 0.08, 0.5],
+                        "color": "#ffd23f", "position": [0, 0.6, z], "script": "scripts/coin_spin.gd"})
+    return {"title": "Стежка до маяка", "sky": "evening", "music": "tense",
+            "notes": "Пагорби й ліс, ставок збоку, два пірати-патрульні, ворота маяка — ціль.", "objects": objects}
+
+
+def _level_lighthouse() -> dict:
+    """Рівень 3: ніч біля маяка, скриня зі скарбом на скелі."""
+    objects = [
+        {"id": "cliffs", "role": "terrain", "size": [40, 0, 40], "position": [0, 0, -8], "height": 5, "seed": 3,
+         "color": "#6b7d4a"},
+        {"id": "sea", "role": "water", "size": [40, 3, 12], "position": [0, 0.25, -26], "deep": True},
+        {"id": "player", "role": "player", "shape": "capsule", "size": [0.6, 1.6, 0.6], "position": [0, 0.8, 2]},
+        {"id": "silver", "role": "enemy", "shape": "character", "size": [0.7, 1.9, 0.7], "color": "#3b3f8f",
+         "position": [-2.5, 0.96, -7], "patrol": [5, 0, 0], "speed": 0.2},
+        {"id": "lighthouse", "role": "obstacle", "shape": "cylinder", "size": [2.2, 7, 2.2], "color": "#e9e4da",
+         "position": [3.5, 3.5, -14]},
+        {"id": "lamp", "role": "decor", "shape": "sphere", "size": [1.2, 1.2, 1.2], "color": "#ffe27a",
+         "position": [3.5, 7.4, -14]},
+        {"id": "chest", "role": "goal", "shape": "box", "size": [0.9, 0.6, 0.6], "color": "#8b5a2b",
+         "position": [0, 0.36, -13]},
+    ]
+    for i, (x, z) in enumerate([(-4, -3), (4, -4), (-5, -11)]):
+        objects.append({"id": f"rock3_{i + 1}", "role": "obstacle", "shape": "rock", "size": [1.4, 0.9, 1.2],
+                        "position": [x, 0.45, z], "color": "#6f6a63"})
+    return {"title": "Маяк", "sky": "night", "music": "mystery",
+            "notes": "Нічна скеля з маяком, Сільвер патрулює, скриня — ціль.", "objects": objects}
