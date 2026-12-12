@@ -40,8 +40,9 @@ def _clean(e: dict, source: str) -> dict | None:
         "time": str(e.get("time") or dt.datetime.now().isoformat(timespec="seconds"))[:25],
         "rating": rating, "tags": tags, "text": text,
         "level": level, "level_title": str(e.get("level_title", ""))[:60],
-        "version": str(e.get("version", ""))[:10], "lap": e.get("lap", ""),
-        "deaths": e.get("deaths", 0) if isinstance(e.get("deaths"), int) else 0,
+        "version": str(e.get("version", ""))[:10],
+        "lap": int(e["lap"]) if isinstance(e.get("lap"), (int, float)) else 0,
+        "deaths": int(e["deaths"]) if isinstance(e.get("deaths"), (int, float)) else 0,
         "player": str(e.get("player", ""))[:40], "source": source,
     }
 

@@ -53,7 +53,7 @@ class FeedbackDialog(QDialog):
         self.list.setWordWrap(True)
         lay.addWidget(self.list, 1)
         bottom = QHBoxLayout()
-        self.btn_wishes = QPushButton("➜  Нові відгуки — в побажання для нового кола")
+        self.btn_wishes = QPushButton("→  Нові відгуки — в побажання для нового кола")
         self.btn_wishes.clicked.connect(self._wishes)
         close = QPushButton("Закрити")
         close.clicked.connect(self.accept)
