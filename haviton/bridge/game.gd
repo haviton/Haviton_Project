@@ -309,10 +309,12 @@ func _mesh_for(o: Dictionary) -> Node3D:
 		if doc.append_from_file(path, st) == OK:
 			var n = doc.generate_scene(st)
 			if n is Node3D:
+				if o.get("fit", false):          # модель з бібліотеки — під розмір size, на землю
+					return Props.fit_model(n, _size(o), -_size(o).y * 0.5)
 				return n
 		push_warning("Haviton: не вдалося завантажити модель " + path)
 	var prop_shape := str(o.get("shape", "box"))
-	if prop_shape in ["tree", "pine", "rock", "bush", "character"]:
+	if prop_shape in ["tree", "pine", "rock", "bush", "character", "animal"]:
 		return _prop(prop_shape, o)
 	var size := _size(o)
 	var mesh: PrimitiveMesh
@@ -533,7 +535,8 @@ func _build_level() -> bool:
 				_register_rig(evis, area, "enemy")
 			"npc":
 				var no: Dictionary = o.duplicate()
-				no["shape"] = "character"
+				if not (o.has("asset") or str(o.get("shape", "")) == "animal"):
+					no["shape"] = "character"
 				no["color"] = str(o.get("color", "#3f7fd9"))
 				var nvis := _character_visual(no, false)
 				var nb := StaticBody3D.new()
@@ -798,6 +801,19 @@ func _make_terrain(o: Dictionary, anchors: Array, paths: Array) -> Node3D:
 
 func _character_visual(o: Dictionary, is_player: bool) -> Node3D:
 	var shape := str(o.get("shape", "capsule"))
+	if is_player and o.has("asset"):        # герой-модель: стоїть на дні капсули героя (0.8 м нижче центру)
+		var po: Dictionary = o.duplicate()
+		po["fit"] = false
+		var pm := _mesh_for(po)
+		if o.get("fit", false):
+			return Props.fit_model(pm, _size(o), -0.8)
+		return pm
+	if shape == "animal":                   # тварина: герой — на дні капсули, інші — на дні свого розміру
+		var acol := Color.from_string(str(o.get("color", "")), Color(0, 0, 0, 0))
+		var ah := clampf(_size(o).y, 0.15, 6.0)
+		if is_player:
+			ah = clampf(_size(o).y if o.has("size") else 0.7, 0.3, 1.6)
+		return Props.make_animal(str(o.get("kind", "rabbit")), ah, acol, -0.8 if is_player else -_size(o).y * 0.5)
 	if o.has("asset") or not (is_player or shape in ["character", "capsule"]):
 		return _mesh_for(o)
 	var fallback := Color(0.94, 0.54, 0.17) if is_player else Color(0.9, 0.28, 0.3)
@@ -849,6 +865,9 @@ func _animate_rigs(delta: float) -> void:
 		var leg_r: Node3D = rig.get_meta("leg_r")
 		var torso: Node3D = rig.get_meta("torso")
 		var w := minf(12.0 * delta, 1.0)
+		if rig.has_meta("animal"):
+			if _animate_animal(rig, ph, k, air, w):
+				continue
 		if air:            # стрибок: ноги підібгані, руки вгору
 			leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.7, w)
 			leg_r.rotation.x = lerpf(leg_r.rotation.x, -0.3, w)
@@ -862,6 +881,41 @@ func _animate_rigs(delta: float) -> void:
 			arm_l.rotation.z = lerpf(arm_l.rotation.z, -0.08, w)
 			arm_r.rotation.z = lerpf(arm_r.rotation.z, 0.08, w)
 		torso.position.y = absf(sin(ph)) * 0.05 * k + sin(_anim_time * 2.2) * 0.012 * (1.0 - k)
+
+
+func _animate_animal(rig: Node3D, ph: float, k: float, air: bool, w: float) -> bool:
+	## Хода тварин: чотирилапі — лапи навхрест, стрибуни (заєць, білка, жаба) — стрибками; птахи — як люди.
+	var kind := str(rig.get_meta("animal"))
+	if Props.ANIMALS.get(kind, {}).get("bird", false):
+		return false
+	var fl: Node3D = rig.get_meta("arm_l")
+	var fr: Node3D = rig.get_meta("arm_r")
+	var bl: Node3D = rig.get_meta("leg_l")
+	var br: Node3D = rig.get_meta("leg_r")
+	var torso: Node3D = rig.get_meta("torso")
+	var sw := sin(ph) * 0.7 * k
+	if air:
+		rig.position.y = 0.0
+		for leg in [fl, fr]:
+			leg.rotation.x = lerpf(leg.rotation.x, -0.7, w)
+		for leg in [bl, br]:
+			leg.rotation.x = lerpf(leg.rotation.x, 0.8, w)
+	elif str(rig.get_meta("gait")) == "hop":
+		var hop := maxf(sin(ph), 0.0) * k
+		for leg in [fl, fr]:
+			leg.rotation.x = lerpf(leg.rotation.x, -hop * 0.6, w)
+		for leg in [bl, br]:
+			leg.rotation.x = lerpf(leg.rotation.x, hop * 0.9, w)
+		rig.position.y = hop * 0.15            # стрибає вся тварина, а не лише тулуб
+		return true
+	else:
+		rig.position.y = 0.0
+		fl.rotation.x = lerpf(fl.rotation.x, sw, w)
+		br.rotation.x = lerpf(br.rotation.x, sw, w)
+		fr.rotation.x = lerpf(fr.rotation.x, -sw, w)
+		bl.rotation.x = lerpf(bl.rotation.x, -sw, w)
+	torso.position.y = absf(sin(ph)) * 0.03 * k + sin(_anim_time * 2.2) * 0.008 * (1.0 - k)
+	return true
 
 
 func _play_clip(r: Dictionary, speed: float, air: bool) -> void:

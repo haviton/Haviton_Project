@@ -1,6 +1,6 @@
 extends RefCounted
 ## Спільні фігури Haviton для гри (game.gd) і вікна сцени (viewer.gd):
-## живі персонажі, дерева, ялинки, каміння, кущі, пагорби й вода.
+## живі персонажі, тварини, дерева, ялинки, каміння, кущі, пагорби й вода.
 ## Цей файл створює й оновлює станція Haviton. Не змінюйте його вручну.
 
 const WATER_SHADER := """shader_type spatial;
@@ -84,6 +84,256 @@ static func make_humanoid(h: float, color: Color) -> Node3D:
 	return rig
 
 
+# ------------------------------------------------------------------ тварини
+# Пропорції: ноги (частка висоти спини), довжина тіла, голова, вуха, хвіст, типовий колір, хода
+const ANIMALS := {
+	"rabbit": {"leg": 0.32, "len": 1.0, "head": 0.36, "ears": "long", "tail": "puff", "color": Color(0.66, 0.58, 0.5), "gait": "hop"},
+	"fox": {"leg": 0.5, "len": 1.5, "head": 0.3, "ears": "pointy", "tail": "bushy", "color": Color(0.88, 0.45, 0.15), "snout": 0.6},
+	"wolf": {"leg": 0.55, "len": 1.5, "head": 0.3, "ears": "pointy", "tail": "bushy", "color": Color(0.5, 0.5, 0.52), "snout": 0.6},
+	"dog": {"leg": 0.55, "len": 1.4, "head": 0.32, "ears": "floppy", "tail": "thin", "color": Color(0.6, 0.42, 0.25), "snout": 0.45},
+	"cat": {"leg": 0.48, "len": 1.3, "head": 0.32, "ears": "pointy", "tail": "long", "color": Color(0.85, 0.55, 0.25)},
+	"bear": {"leg": 0.42, "len": 1.4, "head": 0.34, "ears": "round", "tail": "none", "color": Color(0.4, 0.27, 0.16), "snout": 0.35},
+	"deer": {"leg": 0.62, "len": 1.4, "head": 0.24, "ears": "antlers", "tail": "puff", "color": Color(0.7, 0.5, 0.3), "neck": 0.5},
+	"horse": {"leg": 0.6, "len": 1.6, "head": 0.24, "ears": "pointy", "tail": "long", "color": Color(0.48, 0.3, 0.18), "neck": 0.6, "snout": 0.8},
+	"cow": {"leg": 0.48, "len": 1.6, "head": 0.28, "ears": "horns", "tail": "long", "color": Color(0.95, 0.95, 0.93), "spots": true, "snout": 0.4},
+	"pig": {"leg": 0.3, "len": 1.3, "head": 0.34, "ears": "pointy", "tail": "curly", "color": Color(0.96, 0.68, 0.7), "snout": 0.3},
+	"sheep": {"leg": 0.42, "len": 1.2, "head": 0.28, "ears": "floppy", "tail": "puff", "color": Color(0.95, 0.95, 0.9), "wool": true},
+	"mouse": {"leg": 0.25, "len": 1.2, "head": 0.36, "ears": "round", "tail": "long", "color": Color(0.6, 0.6, 0.62)},
+	"squirrel": {"leg": 0.35, "len": 1.0, "head": 0.34, "ears": "pointy", "tail": "bushy", "color": Color(0.78, 0.38, 0.15), "gait": "hop"},
+	"hedgehog": {"leg": 0.18, "len": 1.1, "head": 0.3, "ears": "none", "tail": "none", "color": Color(0.42, 0.32, 0.22), "spikes": true},
+	"frog": {"leg": 0.22, "len": 0.9, "head": 0.46, "ears": "eyes_top", "tail": "none", "color": Color(0.3, 0.68, 0.28), "gait": "hop"},
+	"bird": {"bird": true, "color": Color(0.3, 0.5, 0.85), "beak": Color(0.95, 0.7, 0.2)},
+	"duck": {"bird": true, "color": Color(0.95, 0.95, 0.92), "beak": Color(0.98, 0.6, 0.15)},
+	"chicken": {"bird": true, "color": Color(0.97, 0.95, 0.9), "beak": Color(0.95, 0.7, 0.2), "comb": true},
+}
+const ANIMAL_ALIASES := {
+	"hare": "rabbit", "bunny": "rabbit", "заєць": "rabbit", "зайчик": "rabbit", "кролик": "rabbit",
+	"лисиця": "fox", "лис": "fox", "вовк": "wolf", "собака": "dog", "пес": "dog", "puppy": "dog", "кіт": "cat",
+	"кішка": "cat", "kitten": "cat", "ведмідь": "bear", "олень": "deer", "кінь": "horse", "корова": "cow",
+	"свиня": "pig", "вівця": "sheep", "миша": "mouse", "мишка": "mouse", "rat": "mouse", "білка": "squirrel",
+	"їжак": "hedgehog", "жаба": "frog", "птах": "bird", "пташка": "bird", "горобець": "bird", "качка": "duck",
+	"курка": "chicken", "півень": "chicken", "hen": "chicken", "rooster": "chicken", "goose": "duck", "гуска": "duck",
+}
+
+
+static func animal_kind(kind: String) -> String:
+	var k := kind.strip_edges().to_lower()
+	if ANIMALS.has(k):
+		return k
+	return str(ANIMAL_ALIASES.get(k, "rabbit"))
+
+
+static func _cone(r: float, h: float) -> CylinderMesh:
+	var c := CylinderMesh.new()
+	c.top_radius = 0.0
+	c.bottom_radius = r
+	c.height = h
+	return c
+
+
+static func make_animal(kind: String, h: float, color: Color, floor_y: float) -> Node3D:
+	## Тварина з простих фігур. h — висота спини, floor_y — де лапи торкаються землі (від центру об'єкта).
+	## Ноги — шарніри arm_l/arm_r (передні) і leg_l/leg_r (задні): ту саму ходу малює гра, що й для людей.
+	var k := animal_kind(kind)
+	var d: Dictionary = ANIMALS[k]
+	var col: Color = color if color.a > 0.0 else d["color"]
+	var dark := col.darkened(0.35)
+	var light := col.lightened(0.45)
+	var black := Color(0.06, 0.06, 0.07)
+	var rig := Node3D.new()
+	rig.name = "Rig"
+	rig.set_meta("humanoid", true)
+	rig.set_meta("animal", k)
+	rig.set_meta("gait", str(d.get("gait", "walk")))
+	var torso := Node3D.new()
+	torso.name = "Torso"
+	rig.add_child(torso)
+	rig.set_meta("torso", torso)
+	if d.get("bird", false):
+		# птах: тулуб, голова, дзьоб, крила-шарніри й тонкі ніжки
+		var br := h * 0.32
+		var by := floor_y + h * 0.42 + br
+		var body := part(ball(br), col, Vector3(0, by, 0))
+		body.scale = Vector3(0.9, 0.85, 1.2)
+		torso.add_child(body)
+		var hr := br * 0.6
+		var hy := by + br * 0.95
+		torso.add_child(part(ball(hr), col, Vector3(0, hy, -br * 0.75)))
+		var beak := part(_cone(hr * 0.35, hr * 0.9), d["beak"], Vector3(0, hy - hr * 0.1, -br * 0.75 - hr * 1.15))
+		beak.rotation.x = -PI * 0.5
+		torso.add_child(beak)
+		for side in [-1.0, 1.0]:
+			torso.add_child(part(ball(hr * 0.16), black, Vector3(side * hr * 0.55, hy + hr * 0.2, -br * 0.75 - hr * 0.7)))
+			var wing := Node3D.new()
+			wing.position = Vector3(side * br * 0.85, by + br * 0.2, 0)
+			var w := part(ball(br * 0.55), dark, Vector3(side * br * 0.15, -br * 0.25, 0.05))
+			w.scale = Vector3(0.3, 0.8, 1.3)
+			wing.add_child(w)
+			torso.add_child(wing)
+			rig.set_meta("arm_r" if side > 0 else "arm_l", wing)
+			var leg := Node3D.new()
+			leg.position = Vector3(side * br * 0.35, by - br * 0.7, 0)
+			var lh := absf(leg.position.y - floor_y)
+			leg.add_child(part(capsule(0.025 + h * 0.02, lh), d["beak"], Vector3(0, -lh * 0.5, 0)))
+			rig.add_child(leg)
+			rig.set_meta("leg_r" if side > 0 else "leg_l", leg)
+		if d.get("comb", false):
+			torso.add_child(part(ball(hr * 0.35), Color(0.9, 0.15, 0.15), Vector3(0, hy + hr * 0.95, -br * 0.75)))
+		var tail := part(ball(br * 0.4), dark, Vector3(0, by + br * 0.3, br * 1.05))
+		tail.scale = Vector3(0.8, 0.5, 1.2)
+		torso.add_child(tail)
+		return rig
+	var leg_h := h * float(d["leg"])
+	var r := (h - leg_h) * 0.5
+	var bl := r * 2.0 * float(d["len"])
+	var by := floor_y + leg_h + r
+	# тулуб — капсула вздовж осі z (голова дивиться в бік -z, як у людей)
+	var body_m := part(capsule(r, bl), col, Vector3(0, by, 0))
+	body_m.rotation.x = PI * 0.5
+	torso.add_child(body_m)
+	if d.get("wool", false):
+		for i in 6:
+			var a := float(i) / 6.0 * TAU
+			torso.add_child(part(ball(r * 0.55), col.lightened(0.05),
+				Vector3(cos(a) * r * 0.55, by + sin(a) * r * 0.5 + r * 0.25, (float(i % 3) - 1.0) * bl * 0.3)))
+	if d.get("spots", false):
+		for spot in [[0.6, 0.3, -0.2], [-0.7, 0.4, 0.25], [0.2, 0.8, 0.35]]:
+			var sp := part(ball(r * 0.35), black, Vector3(float(spot[0]) * r, by + float(spot[1]) * r * 0.6, float(spot[2]) * bl))
+			sp.scale = Vector3(1.0, 0.4, 1.0)
+			torso.add_child(sp)
+	if d.get("spikes", false):
+		for i in 10:
+			var a2 := float(i) / 10.0 * PI
+			var spike := part(_cone(r * 0.18, r * 0.55), dark.darkened(0.3),
+				Vector3(cos(a2) * r * 0.9, by + sin(a2) * r * 0.9, (float(i % 3) - 1.0) * bl * 0.25))
+			spike.rotation.z = a2 - PI * 0.5
+			torso.add_child(spike)
+	# голова з мордочкою й очима
+	var hr := h * float(d["head"])
+	var neck := float(d.get("neck", 0.0)) * h
+	var hz := -(bl * 0.5 + hr * 0.55)
+	var hy := by + r * 0.55 + neck
+	if neck > 0.0:
+		var nk := part(capsule(r * 0.45, neck + r), col, Vector3(0, by + r * 0.3 + neck * 0.5, -(bl * 0.5)))
+		nk.rotation.x = -0.35
+		torso.add_child(nk)
+	torso.add_child(part(ball(hr), col, Vector3(0, hy, hz)))
+	var sn := float(d.get("snout", 0.0))
+	var face_z := hz - hr * 0.9
+	if sn > 0.0:
+		var snout := part(ball(hr * 0.55), col.lightened(0.1), Vector3(0, hy - hr * 0.25, hz - hr * (0.7 + sn * 0.5)))
+		snout.scale = Vector3(0.8, 0.7, 1.0 + sn)
+		torso.add_child(snout)
+		face_z = hz - hr * (0.75 + sn * 1.05)
+	var nose_col := Color(0.95, 0.5, 0.55) if k in ["rabbit", "pig", "mouse"] else black
+	torso.add_child(part(ball(hr * 0.13), nose_col, Vector3(0, hy - hr * 0.15, face_z - hr * 0.05)))
+	var eye_y := hy + hr * 0.2
+	for side in [-1.0, 1.0]:
+		if str(d["ears"]) == "eyes_top":
+			torso.add_child(part(ball(hr * 0.28), col, Vector3(side * hr * 0.45, hy + hr * 0.75, hz - hr * 0.2)))
+			torso.add_child(part(ball(hr * 0.15), black, Vector3(side * hr * 0.45, hy + hr * 0.85, hz - hr * 0.42)))
+		else:
+			torso.add_child(part(ball(hr * 0.13), black, Vector3(side * hr * 0.42, eye_y, hz - hr * 0.82)))
+		match str(d["ears"]):
+			"long":
+				var ear := part(capsule(hr * 0.2, hr * 1.9), col, Vector3(side * hr * 0.35, hy + hr * 1.55, hz + hr * 0.1))
+				ear.rotation.z = -side * 0.18
+				torso.add_child(ear)
+				var inner := part(capsule(hr * 0.1, hr * 1.5), Color(0.95, 0.72, 0.75), Vector3(side * hr * 0.35, hy + hr * 1.55, hz - hr * 0.07))
+				inner.rotation.z = -side * 0.18
+				torso.add_child(inner)
+			"pointy":
+				var pe := part(_cone(hr * 0.32, hr * 0.7), col, Vector3(side * hr * 0.5, hy + hr * 0.95, hz))
+				pe.rotation.z = -side * 0.25
+				torso.add_child(pe)
+			"round":
+				var re := part(ball(hr * 0.32), col, Vector3(side * hr * 0.65, hy + hr * 0.75, hz + hr * 0.1))
+				re.scale = Vector3(1.0, 1.0, 0.45)
+				torso.add_child(re)
+			"floppy":
+				var fe := part(capsule(hr * 0.22, hr * 0.9), dark, Vector3(side * hr * 0.95, hy - hr * 0.05, hz))
+				fe.rotation.z = side * 0.3
+				torso.add_child(fe)
+			"antlers":
+				var ant := Color(0.55, 0.42, 0.28)
+				var stem := part(capsule(hr * 0.07, hr * 1.3), ant, Vector3(side * hr * 0.45, hy + hr * 1.2, hz))
+				stem.rotation.z = -side * 0.4
+				torso.add_child(stem)
+				var tine := part(capsule(hr * 0.06, hr * 0.7), ant, Vector3(side * hr * 0.75, hy + hr * 1.55, hz - hr * 0.15))
+				tine.rotation.z = -side * 1.0
+				torso.add_child(tine)
+			"horns":
+				var horn := part(_cone(hr * 0.13, hr * 0.55), Color(0.92, 0.88, 0.78), Vector3(side * hr * 0.75, hy + hr * 0.7, hz))
+				horn.rotation.z = -side * 0.9
+				torso.add_child(horn)
+	# хвіст
+	var tz := bl * 0.5 + r * 0.6
+	match str(d["tail"]):
+		"puff":
+			torso.add_child(part(ball(r * 0.4), Color(0.97, 0.97, 0.95) if k == "rabbit" else col.lightened(0.2), Vector3(0, by + r * 0.3, tz)))
+		"bushy":
+			var bt := part(capsule(r * 0.42, r * 2.4), col, Vector3(0, by + r * 0.9, tz + r * 0.5))
+			bt.rotation.x = 0.9 if k == "squirrel" else 0.4
+			torso.add_child(bt)
+			torso.add_child(part(ball(r * 0.4), light, Vector3(0, by + r * 1.7, tz + r * 1.1)))
+		"thin", "long":
+			var lt := part(capsule(r * 0.1, r * (2.6 if str(d["tail"]) == "long" else 1.4)), dark, Vector3(0, by + r * 0.6, tz + r * 0.3))
+			lt.rotation.x = 0.7
+			torso.add_child(lt)
+		"curly":
+			torso.add_child(part(ball(r * 0.18), col.darkened(0.1), Vector3(0, by + r * 0.5, tz - r * 0.2)))
+	# лапи: передні — «руки», задні — «ноги»
+	var paw_col := dark if k in ["fox", "deer", "horse"] else col.darkened(0.12)
+	var leg_r := maxf(r * 0.26, 0.02)
+	for front in [true, false]:
+		for side in [-1.0, 1.0]:
+			var leg := Node3D.new()
+			leg.position = Vector3(side * r * 0.55, by - r * 0.5, (-bl * 0.38) if front else (bl * 0.38))
+			var lh := absf(leg.position.y - floor_y)
+			var thick := leg_r * (1.35 if (k == "rabbit" and not front) else 1.0)
+			leg.add_child(part(capsule(thick, lh + thick), paw_col, Vector3(0, -lh * 0.5, 0)))
+			rig.add_child(leg)
+			var key := ("arm_" if front else "leg_") + ("r" if side > 0 else "l")
+			rig.set_meta(key, leg)
+	return rig
+
+
+static func fit_model(n: Node3D, size: Vector3, floor_y: float) -> Node3D:
+	## Модель із бібліотеки буває будь-якого масштабу: підганяємо під висоту size.y, ставимо на землю (floor_y)
+	## і по центру. Повертає обгортку, в якій лежить модель.
+	var box := _aabb_of(n, Transform3D.IDENTITY)
+	var holder := Node3D.new()
+	holder.name = "Fit"
+	holder.add_child(n)
+	if box.size.y <= 0.0001:
+		return holder
+	var target := clampf(size.y, 0.1, 60.0)
+	var k := target / box.size.y
+	if box.size.x * k > maxf(size.x, target) * 3.0:      # дуже широка модель — обмежуємо й за шириною
+		k = maxf(size.x, target) * 3.0 / box.size.x
+	n.scale = n.scale * k
+	var c := box.get_center() * k
+	n.position = Vector3(-c.x, floor_y - box.position.y * k, -c.z)
+	return holder
+
+
+static func _aabb_of(n: Node, t: Transform3D) -> AABB:
+	var out := AABB()
+	var has := false
+	var here := t
+	if n is Node3D:
+		here = t * (n as Node3D).transform
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh:
+		out = here * (n as MeshInstance3D).mesh.get_aabb()
+		has = true
+	for ch in n.get_children():
+		var sub := _aabb_of(ch, here)
+		if sub.size != Vector3.ZERO:
+			out = sub if not has else out.merge(sub)
+			has = true
+	return out
+
+
 static func make_prop(shape: String, o: Dictionary) -> Node3D:
 	var size := size_of(o)
 	var col := Color.from_string(str(o.get("color", "")), Color(0, 0, 0, 0))
@@ -131,6 +381,9 @@ static func make_prop(shape: String, o: Dictionary) -> Node3D:
 		"character":
 			root.free()
 			return make_humanoid(clampf(size.y, 0.4, 6.0), col if col.a > 0.0 else Color(0.85, 0.3, 0.3))
+		"animal":
+			root.free()
+			return make_animal(str(o.get("kind", "rabbit")), clampf(size.y, 0.1, 6.0), col, -size.y * 0.5)
 	return root
 
 

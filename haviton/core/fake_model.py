@@ -113,6 +113,10 @@ def answer(system: str, prompt: str) -> str:
 
 ## Керування
 Стрілки — рух, пробіл — стрибок.
+
+## Моделі
+- rabbit | кролик на березі — декор
+- treasure chest | скриня — ціль
 {extra}"""
 
     level = _tag(text, "level", "1")
@@ -155,6 +159,9 @@ def answer(system: str, prompt: str) -> str:
              "dialog": ["Джиме, скриня біля маяка замкнена.", "Ключ загубили на стежці — знайди його!"]},
             {"id": "key", "role": "item", "item": "Ключ", "shape": "box", "size": [0.35, 0.2, 0.15], "color": "#ffcc33",
              "position": [0, 0.5, -4.5]},
+            {"id": "bunny", "role": "decor", "shape": "заєць", "size": [0.5, 0.45, 0.7], "position": [1.8, 0.23, 0.8]},
+            {"id": "gull", "role": "decor", "shape": "animal", "kind": "bird", "size": [0.4, 0.4, 0.5],
+             "position": [-2.6, 0.2, -2.0]},
             {"id": "camp", "role": "checkpoint", "shape": "box", "size": [0.4, 1.8, 0.4], "position": [0, 0.9, -7.5]},
             {"id": "gate", "role": "obstacle", "shape": "box", "size": [3.6, 1.6, 0.3], "color": "#6b4a2b",
              "position": [0, 0.8, -11], "requires": "Ключ"},

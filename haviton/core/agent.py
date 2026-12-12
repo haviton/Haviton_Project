@@ -6,6 +6,7 @@ apply(result)  — застосування результату (стан ко�
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import shutil
@@ -28,7 +29,30 @@ class BudgetStop(Exception):
 MAX_TOKENS = 6000          # перший запит
 MAX_TOKENS_CAP = 16000     # якщо відповідь обрізано — повторюємо з більшим лімітом, але не вище цього
 
-SHAPES = {"box", "sphere", "cylinder", "capsule", "plane", "tree", "pine", "rock", "bush", "character"}
+SHAPES = {"box", "sphere", "cylinder", "capsule", "plane", "tree", "pine", "rock", "bush", "character", "animal"}
+# Тварини, яких гра малює сама (props.gd); українські й англійські назви → вид
+ANIMALS = {"rabbit", "fox", "wolf", "dog", "cat", "bear", "deer", "horse", "cow", "pig", "sheep", "mouse", "squirrel",
+           "hedgehog", "frog", "bird", "duck", "chicken"}
+ANIMAL_ALIASES = {
+    "hare": "rabbit", "bunny": "rabbit", "заєць": "rabbit", "зайчик": "rabbit", "зайчиха": "rabbit", "кролик": "rabbit",
+    "лисиця": "fox", "лис": "fox", "лисичка": "fox", "вовк": "wolf", "собака": "dog", "пес": "dog", "puppy": "dog",
+    "кіт": "cat", "кішка": "cat", "котик": "cat", "kitten": "cat", "ведмідь": "bear", "ведмедик": "bear",
+    "олень": "deer", "кінь": "horse", "корова": "cow", "свиня": "pig", "порося": "pig", "вівця": "sheep",
+    "баран": "sheep", "миша": "mouse", "мишка": "mouse", "rat": "mouse", "щур": "mouse", "білка": "squirrel",
+    "їжак": "hedgehog", "жаба": "frog", "жабка": "frog", "птах": "bird", "пташка": "bird", "горобець": "bird",
+    "сова": "bird", "owl": "bird", "ворона": "bird", "crow": "bird", "качка": "duck", "гуска": "duck", "goose": "duck",
+    "курка": "chicken", "півень": "chicken", "hen": "chicken", "rooster": "chicken",
+}
+
+
+def animal_kind(name: str) -> str:
+    """«заєць», «Hare», «rabbit» → «rabbit»; невідома тварина → ""."""
+    k = str(name or "").strip().lower()
+    return k if k in ANIMALS else ANIMAL_ALIASES.get(k, "")
+
+
+MAX_FETCH = 6        # скільки моделей Haviton сам шукає й завантажує за одне будівництво
+MODEL_LIBS = ("polypizza", "sketchfab", "polyhaven")   # у такому порядку: спершу низькополігональні
 ROLES = {"player", "enemy", "goal", "pickup", "hazard", "ground", "obstacle", "decor", "terrain", "water", "npc",
          "item", "checkpoint"}
 SKIES = {"day", "evening", "night", "fog"}
@@ -53,9 +77,35 @@ def texture_files(root: Path) -> list[str]:
     return out
 MAX_LEVELS = 5
 # у вікні попереднього перегляду (viewer.gd) лише прості фігури — нові показуємо найближчими
-PROPS = {"tree", "pine", "rock", "bush", "character"}
-PROP_COLOR = {"tree": "#4a8c3f", "pine": "#2e6b3e", "rock": "#7f7f84", "bush": "#3f7f38", "character": "#d9534f"}
-VIEW_SHAPE = {"tree": "cylinder", "pine": "cylinder", "rock": "sphere", "bush": "sphere", "character": "capsule"}
+PROPS = {"tree", "pine", "rock", "bush", "character", "animal"}
+PROP_COLOR = {"tree": "#4a8c3f", "pine": "#2e6b3e", "rock": "#7f7f84", "bush": "#3f7f38", "character": "#d9534f",
+              "animal": "#a8927a"}
+VIEW_SHAPE = {"tree": "cylinder", "pine": "cylinder", "rock": "sphere", "bush": "sphere", "character": "capsule",
+              "animal": "sphere"}
+ROLE_HEIGHT = {"player": 1.2, "enemy": 1.2, "npc": 1.6, "item": 0.5, "pickup": 0.5, "goal": 1.5}
+
+
+def wanted_models(design_text: str) -> list[tuple[str, str]]:
+    """Розділ «## Моделі» дизайн-документа: рядки «- rabbit | заєць — герой» → [("rabbit", "заєць — герой")]."""
+    m = re.search(r"^#{2,3}\s*Моделі[^\n]*\n(.*?)(?=^#{1,3}\s|\Z)", design_text or "", re.M | re.S)
+    out: list[tuple[str, str]] = []
+    for line in (m.group(1) if m else "").splitlines():
+        mm = re.match(r"\s*[-*•]\s*`?([A-Za-z][A-Za-z0-9 \-]{1,40}?)`?\s*[|—:-]\s*(.+)$", line)
+        if mm:
+            q = mm.group(1).strip().lower()
+            if q not in {x[0] for x in out}:
+                out.append((q, mm.group(2).strip()[:80]))
+    return out[:12]
+
+
+def have_model(assets: list[str], query: str) -> str:
+    """Чи є вже в бібліотеці гри модель для запиту: збіг слова з назвою теки чи файлу."""
+    words = [w for w in re.split(r"[\s_\-]+", query.lower()) if len(w) > 2]
+    for a in assets:
+        hay = (Path(a).parent.name + " " + Path(a).stem).lower().replace("_", " ").replace("-", " ")
+        if words and all(w in hay for w in words):
+            return a
+    return ""
 
 
 def level_plan(design: str, story_md: str = "") -> list[str]:
@@ -153,6 +203,24 @@ class Agent:
         return self.orc.corridor
 
     # ================================================================ підготовка даних (головний потік)
+    def _model_libs(self) -> list:
+        """Підключені бібліотеки 3D-моделей, з яких Haviton може сам брати моделі (копії роз'ємів для потоку агента)."""
+        out = []
+        for cid in MODEL_LIBS:
+            try:
+                c = self.orc.connector(cid)
+            except StopIteration:
+                continue
+            if not c.enabled or not hasattr(c, "search"):
+                continue
+            try:
+                ok = c.check().status.name == "READY"
+            except Exception:  # noqa: BLE001
+                ok = False
+            if ok:
+                out.append(copy.deepcopy(c))
+        return out
+
     def snapshot(self) -> dict:
         orc = self.orc
         if hasattr(orc, "refresh_chapters"):
@@ -189,6 +257,7 @@ class Agent:
             "passport_approved": bool(orc.passport and orc.passport.approved),
             "sources_md": orc.sources.to_markdown() if orc.sources else "",
             "design_text": design_text, "assets": assets, "sounds": sounds,
+            "model_libs": self._model_libs(),
             "textures": texture_files(root),
             "skies": sorted(p.relative_to(root).as_posix() for p in (root / "assets" / "textures" / "sky").rglob("*")
                             if p.suffix.lower() in (".hdr", ".exr")) if (root / "assets" / "textures" / "sky").exists()
@@ -353,7 +422,11 @@ class Agent:
                   "Обов'язкові розділи (заголовки другого рівня): " + ", ".join(f"## {x}" for x in DESIGN_SECTIONS) +
                   ". У «## Рівні» — нумерований список рівнів цього розділу: "
                   + ("1–2 рівні (перший розділ — вступний, коротший)" if n == 1 else "1–3 рівні") +
-                  ". Коротко й конкретно, щоб за ним можна було збудувати сцену.")
+                  ". Коротко й конкретно, щоб за ним можна було збудувати сцену.\n"
+                  "Додай ще розділ «## Моделі»: хто й що з'являється в рівнях — герой, вороги, персонажі, важливі "
+                  "предмети — по одному рядку «- англійська назва для пошуку | хто це», напр. «- rabbit | заєць — "
+                  "герой», «- fox | лисиця — ворог», «- carrot | морква — предмет». Haviton сам знайде ці 3D-моделі в "
+                  "безкоштовних бібліотеках; героя й ворогів-тварин гра вміє намалювати й без моделей.")
         if n > 1:
             prompt += ("\nМеню, налаштування, власник, попередження й загальні правила гри вже зроблені в розділі 1 — "
                        "не проєктуй їх. Продовжуй історію з того місця, де скінчився попередній розділ; герой, керування "
@@ -428,9 +501,64 @@ class Agent:
             f"хочеш звук із бібліотеки гри:\n{sounds_txt}\n"
             "ТЕКСТУРИ: поле \"texture\": \"назва\" у простої фігури (box, sphere, cylinder, plane) накладає картинку "
             f"(земля, стіни, ящики) — з бібліотеки гри:\n{textures_txt}\n"
-            f"Для версії v1 — лише прості фігури; для v2 і далі можна моделі з бібліотеки гри:\n{assets_txt}\n\n"
+            "ТВАРИНИ: shape \"animal\" + \"kind\": \"" + "|".join(sorted(ANIMALS)) + "\" — гра сама малює живу "
+            "тварину, що бігає чи стрибає (герой-заєць: role player, shape animal, kind rabbit; лисиця-ворог: role enemy, "
+            "shape animal, kind fox). size — габарити тварини в метрах. Людей малюй shape character.\n"
+            "МОДЕЛІ з бібліотеки гри (поле \"asset\": назва теки моделі) — бери їх замість фігур для героя, ворогів і "
+            "предметів, якщо назва підходить; size — бажані габарити в метрах, гра підгонить модель під них:\n"
+            f"{assets_txt}\n\n"
             f"Дизайн-документ:\n{s['design_text'][:8000]}"
         )
+
+    def _fetch_models(self, s: dict) -> list[tuple[str, str]]:
+        """Шукає й завантажує моделі, яких бракує, у підключених бібліотеках. Оновлює s["assets"]."""
+        libs = s.get("model_libs") or []
+        want = wanted_models(s.get("design_text", ""))
+        log: list[tuple[str, str]] = []
+        if not want:
+            return log
+        root = Path(s["root"])
+        got = 0
+        for query, why in want:
+            if have_model(s["assets"], query):
+                continue
+            if got >= MAX_FETCH:
+                break
+            if not libs:
+                if animal_kind(query):
+                    log.append(("info", f"Модель «{query}» ({why}): бібліотеки моделей не підключено — гра намалює тварину сама"))
+                continue
+            done = False
+            for lib in libs:
+                self._say(f"Будівництво · шукаю модель «{query}» у {lib.name}")
+                try:
+                    found = lib.search(query, "models", 6)
+                except Exception as exc:  # noqa: BLE001
+                    log.append(("warn", f"{lib.name}: пошук «{query}» не вдався ({exc})"))
+                    continue
+                for asset in found[:2]:
+                    try:
+                        files = lib.download(asset, root)
+                    except Exception as exc:  # noqa: BLE001
+                        log.append(("warn", f"{lib.name}: «{asset.name}» не завантажилась ({exc})"))
+                        continue
+                    main = next((f for f in files if Path(f).suffix.lower() in (".glb", ".gltf")), None)
+                    if main:
+                        rel = Path(main).resolve().relative_to(root.resolve()).as_posix()
+                        if rel not in s["assets"]:
+                            s["assets"].append(rel)
+                        log.append(("ok", f"Модель «{query}» ({why}) — «{asset.name}» з {lib.name}, автор "
+                                          f"{asset.author or 'невідомий'}, {asset.license or 'ліцензія у титрах'}"))
+                        got += 1
+                        done = True
+                        break
+                if done:
+                    break
+            if not done:
+                log.append(("info", f"Модель «{query}» не знайдено в бібліотеках"
+                                    + (" — гра намалює тварину сама" if animal_kind(query) else " — будуть прості фігури")))
+        s["assets"].sort()
+        return log
 
     def _build(self, s: dict) -> StepResult:
         root = Path(s["root"])
@@ -453,6 +581,7 @@ class Agent:
             bad = {k - offset for k in failed_levels(s["errors"], before + prev) if offset < k <= offset + len(prev)}
             if bad:
                 rebuild = bad & rebuild or rebuild
+        fetch_log = self._fetch_models(s)          # моделі з «## Моделі» — самі з бібліотек, до запиту до ШІ
         base = self._build_prompt(s)
         if s["feedback"]:
             base += f"\n\nПобажання людини: {s['feedback']}"
@@ -574,7 +703,7 @@ class Agent:
                f"{len(scripts)}, звуків з бібліотеки "
                f"{len(sounds) + sum(1 for x in levels if str(x.get('music', '')).startswith('res://'))}.{how}"
                f" {' '.join(notes)}").strip()
-        log = [("ok", msg[:1500])]
+        log = [("ok", msg[:1500])] + fetch_log
         big = scope.on_build(count, len(set(existing) | set(scripts)), len(levels))
         if big:
             log.append(("scope", big))
@@ -719,11 +848,19 @@ class Agent:
                         shutil.copytree(src_dir, dst_dir)
                     inner = dst_dir / Path(match).name
                     view.append({"cmd": "spawn_model", "id": oid, "path": str(inner), "position": pos})
+                    asz = [max(0.05, float(v)) for v in (o.get("size") or [])[:3]]
+                    if len(asz) < 3:
+                        hh = ROLE_HEIGHT.get(role, 1.0)
+                        asz = [hh * 0.6, hh, hh * 0.6]
                     level.append({"id": oid, "asset": f"res://assets/{src_dir.name}/{Path(match).name}",
-                                  "position": pos, "size": [1, 1, 1], **extra})
+                                  "position": pos, "size": asz, "fit": True, **extra})
                     roles_found[role] = roles_found.get(role, 0) + 1
                 continue
             shape = str(o.get("shape", "box")).lower()
+            kind = animal_kind(shape) or animal_kind(str(o.get("kind", "")))
+            if kind or shape == "animal":      # «shape: rabbit» чи «shape: animal, kind: заєць»
+                shape = "animal"
+                extra["kind"] = kind or "rabbit"
             shape = shape if shape in SHAPES else "box"
             size = [max(0.02, float(v)) for v in (o.get("size") or [1, 1, 1])[:3]]
             while len(size) < 3:

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-EXTRA = ("role", "height", "seed", "roughness", "deep", "name")
+EXTRA = ("role", "height", "seed", "roughness", "deep", "name", "kind")
 
 
 def load_levels(godot_dir: Path) -> list[dict]:

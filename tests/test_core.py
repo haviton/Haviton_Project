@@ -590,4 +590,38 @@ _old_find = _cc.find_claude; _cc.find_claude = lambda: None
 ok(_m.check().status.name == "NOT_CONFIGURED", "без Claude Code — підказка, як встановити")
 _cc.find_claude = _old_find
 
+# --- тварини й моделі, які Haviton сам шукає в бібліотеках ---
+from haviton.core import agent as _ag
+ok(_ag.animal_kind("Заєць") == "rabbit" and _ag.animal_kind("fox") == "fox" and _ag.animal_kind("стілець") == "",
+   "назви тварин розпізнано (укр/англ)")
+_wm = _ag.wanted_models("## Рівні\n1. Ліс\n\n## Моделі\n- rabbit | заєць — герой\n- fox | лисиця — ворог\n"
+                        "- carrot: морква — предмет\n\n## Керування\nWASD")
+ok([w[0] for w in _wm] == ["rabbit", "fox", "carrot"], "список моделей із дизайн-документа")
+ok(_ag.have_model(["assets/models/Rabbit_low/Rabbit_low.glb"], "rabbit") and not _ag.have_model([], "fox"),
+   "уже завантажену модель не шукаємо вдруге")
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    class _FakeLib:
+        name = "Тестова бібліотека"
+        def __init__(self): self.calls = []
+        def search(self, q, kind="models", limit=6):
+            self.calls.append(q)
+            from haviton.connectors.library import Asset
+            return [] if q == "carrot" else [Asset(q + "1", q.title() + " Low Poly", "models", "Автор", "CC0")]
+        def download(self, asset, project_root):
+            f = _P(project_root) / "assets" / "models" / asset.name.replace(" ", "_") / "m.glb"
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"glTF")
+            return [f]
+    lib = _FakeLib()
+    ag = _ag.Agent.__new__(_ag.Agent)
+    st = {"root": str(root), "assets": [], "model_libs": [lib],
+          "design_text": "## Моделі\n- rabbit | заєць — герой\n- fox | лисиця — ворог\n- carrot | морква\n"}
+    lg = ag._fetch_models(st)
+    ok(len(st["assets"]) == 2 and lib.calls == ["rabbit", "fox", "carrot"], "моделі знайдено й завантажено самі")
+    ok(any("carrot" in m and "не знайдено" in m for _, m in lg), "якщо моделі немає — сказано, що буде замість неї")
+    lib.calls.clear(); ag._fetch_models(st)
+    ok(lib.calls == ["carrot"], "повторне будівництво не качає моделі вдруге")
+    st2 = {"root": str(root), "assets": [], "model_libs": [], "design_text": "## Моделі\n- hare | заєць\n"}
+    ok(any("намалює тварину" in m for _, m in ag._fetch_models(st2)), "без бібліотек — тварину намалює гра")
+
 print(f"ЯДРО OK: перевірок {checks}")
