@@ -373,24 +373,26 @@ if godot_exe:
             QTest.qWait(250)
         return False
 
+    def selected():
+        sel = [m.get("index") for m in gm if m.get("event") == "select"]
+        return len(sel), (sel[-1] if sel else 0)
+
     def goto(n):
-        # стрілками до пункту n (гра повідомляє вибраний пункт)
+        # стрілками до пункту n; після кожного натискання чекаємо, доки гра повідомить новий пункт
         for _ in range(20):
-            sel = [m.get("index") for m in gm if m.get("event") == "select"]
-            cur = sel[-1] if sel else 0
+            count, cur = selected()
             if cur == n:
                 return True
-            press("back" if cur < n else "forward", 500)
+            press("back" if cur < n else "forward", 150)
+            for _ in range(16):
+                if selected()[0] > count:
+                    break
+                QTest.qWait(200)
         return False
 
     def choose(n, screen_name):
         # стрілками до пункту n, потім Enter — і чекаємо потрібний екран
-        for _ in range(16):
-            sel = [m.get("index") for m in gm if m.get("event") == "select"]
-            cur = sel[-1] if sel else 0
-            if cur == n:
-                break
-            press("back" if cur < n else "forward", 500)
+        goto(n)
         for _ in range(3):
             press("accept", 300)
             if wait_screen(screen_name, 4000):
