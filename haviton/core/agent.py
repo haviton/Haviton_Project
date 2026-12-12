@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import proc, rules, safe_io, scope, script_guard, story
 from .ai_client import ask
-from .corridor import BUDGET, MAX_ATTEMPTS, STUCK, VERSIONS, WAITING, Corridor
+from .corridor import BUDGET, MAX_ATTEMPTS, STUCK, WAITING, Corridor
 from .passport import AUTO, FILE, SOURCE, all_fields, quick_fields
 
 DESIGN_SECTIONS = ["Рівні", "Механіки", "Перемога", "Поразка", "Керування"]
@@ -66,6 +66,19 @@ def level_plan(design: str, story_md: str = "") -> list[str]:
             if items:
                 return items[:MAX_LEVELS]
     return [""]
+
+
+def _chapters_context(s: dict) -> str:
+    """Список розділів гри — щоб ШІ бачив, де ми в історії."""
+    ch = s.get("chapters") or []
+    if len(ch) < 2:
+        return ""
+    cur = int(s.get("chapter", 1))
+    lines = []
+    for i, c in enumerate(ch, 1):
+        mark = "✓ готовий" if i < cur else ("◀ ЗАРАЗ" if i == cur else "попереду")
+        lines.append(f"{i}. {c.get('title', '')} — {mark}")
+    return "Розділи гри:\n" + "\n".join(lines)
 
 
 def failed_levels(errors: list[str], levels: list[dict]) -> set[int]:
@@ -139,6 +152,8 @@ class Agent:
     # ================================================================ підготовка даних (головний потік)
     def snapshot(self) -> dict:
         orc = self.orc
+        if hasattr(orc, "refresh_chapters"):
+            orc.refresh_chapters()             # розділи з сюжету (він міг щойно з'явитися чи змінитися)
         run = self.run
         ai = orc.connector("ai_model")
         godot = orc.connector("godot")
@@ -160,7 +175,9 @@ class Agent:
             "price_out": pout,
             "stage": run.current().id if run.current() else "",
             "version": run.version, "version_code": run.version_code, "version_title": run.version_title,
-            "version_goal": VERSIONS[min(run.version, len(VERSIONS) - 1)][2],
+            "version_goal": run.version_goal,
+            "chapter": run.version + 1, "chapter_count": run.chapter_count,
+            "chapters": [dict(c) for c in run.chapters],
             "lap": run.lap, "attempt": run.attempts + 1, "feedback": run.feedback, "errors": list(run.last_errors),
             "provider": ai.value("provider"), "model": ai.value("model"), "api_key": ai.value("api_key"),
             "passport_md": orc.passport.to_markdown() if orc.passport else "",
@@ -202,8 +219,11 @@ class Agent:
             "Ти — агент станції Haviton: крок за кроком будуєш 3D-гру на Godot 4 разом з людиною, яка не знає коду. "
             "Пиши українською. Суворо дотримуйся формату відповіді, який просять.\n"
             f"[[stage:{s['stage']}]] [[attempt:{s['attempt']}]] [[lap:{s['lap']}]] [[version:{s['version_code']}]] "
+            f"[[chapter:{s.get('chapter', 1)}]] "
             f"[[title:{s['title']}]]\n\n"
-            f"Гра: «{s['title']}». Версія {s['version_code']} «{s['version_title']}»: {s['version_goal']}\n\n"
+            f"Гра: «{s['title']}». Гра будується РОЗДІЛАМИ, як книжка: кожен розділ сюжету проходить усі етапи окремо. "
+            f"Зараз — розділ {s.get('chapter', 1)} з {s.get('chapter_count', 1)} «{s['version_title']}»: "
+            f"{s['version_goal']}\n" + _chapters_context(s) + "\n"
             f"{s['passport_md']}\n\n{s['sources_md'][:4000]}"
         )
         if s.get("story_md"):
@@ -268,6 +288,9 @@ class Agent:
         return [("ok", msg)], (tin, tout)
 
     def _idea(self, s: dict) -> StepResult:
+        if s["passport_approved"] and int(s.get("chapter", 1)) > 1:
+            return StepResult("next", [("ok", f"Розділ {s['chapter']} «{s['version_title']}»: загальне (паспорт, меню, "
+                                              f"налаштування, власник) уже є — беру сюжет розділу: {s['version_goal']}")])
         if s["passport_approved"]:
             return StepResult("next", [("ok", "Паспорт гри затверджено — переходжу до дизайну")])
         values = s["passport_values"]
@@ -290,9 +313,17 @@ class Agent:
 
     # ---------------------------------------------------------------- Дизайн
     def _design(self, s: dict) -> StepResult:
-        prompt = (f"Напиши дизайн-документ для версії {s['version_code']} «{s['version_title']}» у форматі Markdown. "
+        n = int(s.get("chapter", 1))
+        prompt = (f"Напиши дизайн-документ РОЗДІЛУ {n} «{s['version_title']}» у форматі Markdown — лише цього розділу "
+                  f"сюжету: {s['version_goal']}\n"
                   "Обов'язкові розділи (заголовки другого рівня): " + ", ".join(f"## {x}" for x in DESIGN_SECTIONS) +
+                  ". У «## Рівні» — нумерований список рівнів цього розділу: "
+                  + ("1–2 рівні (перший розділ — вступний, коротший)" if n == 1 else "1–3 рівні") +
                   ". Коротко й конкретно, щоб за ним можна було збудувати сцену.")
+        if n > 1:
+            prompt += ("\nМеню, налаштування, власник, попередження й загальні правила гри вже зроблені в розділі 1 — "
+                       "не проєктуй їх. Продовжуй історію з того місця, де скінчився попередній розділ; герой, керування "
+                       "й стиль — ті самі.")
         if s["lap"] > 1 and s["design_text"]:
             prompt += f"\n\nПопередня версія документа:\n{s['design_text'][:6000]}"
         if s["feedback"]:
@@ -305,7 +336,7 @@ class Agent:
         if not ok:
             return StepResult("stuck", [("fail", f"ШІ-модель недоступна: {text}")], tokens=tokens)
         missing = [x for x in DESIGN_SECTIONS if not re.search(r"^#+\s*" + x, text, re.MULTILINE | re.IGNORECASE)]
-        rel = f"design/design_{s['version_code']}_kolo{s['lap']}.md"
+        rel = f"design/rozdil{s.get('chapter', 1)}_kolo{s['lap']}.md"
         path = Path(s["root"]) / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -363,14 +394,19 @@ class Agent:
         from ..bridge.godot_files import ensure_viewer
         from ..bridge.level_view import load_levels, view_commands
         ensure_viewer(godot_dir, s["title"])
-        plan = level_plan(s["design_text"], s.get("story_md", ""))
-        prev = load_levels(godot_dir)                  # рівні, збудовані раніше (попереднє коло чи спроба)
+        plan = level_plan(s["design_text"], "" if int(s.get("chapter", 1)) > 1 else s.get("story_md", ""))
+        chapter = int(s.get("chapter", 1))
+        everything = load_levels(godot_dir)            # уся гра: рівні всіх розділів
+        before = [x for x in everything if int(x.get("chapter", 1)) < chapter]   # готові розділи — не чіпаємо
+        after = [x for x in everything if int(x.get("chapter", 1)) > chapter]
+        prev = [x for x in everything if int(x.get("chapter", 1)) == chapter]   # цей розділ: попереднє коло чи спроба
+        offset = len(before)                            # номер рівня в грі = offset + номер у розділі
         if len(prev) != len(plan):
             prev = prev[:len(plan)] if prev and len(plan) > 1 else prev[:1]
         # Повторна спроба після помилок: перебудовуємо лише рівні, яких стосуються помилки.
         rebuild = set(range(1, len(plan) + 1))
         if s["errors"] and int(s.get("attempt", 1)) > 1 and len(prev) == len(plan):
-            bad = failed_levels(s["errors"], prev)
+            bad = {k - offset for k in failed_levels(s["errors"], before + prev) if offset < k <= offset + len(prev)}
             if bad:
                 rebuild = bad & rebuild or rebuild
         base = self._build_prompt(s)
@@ -422,15 +458,15 @@ class Agent:
             new_scripts, blocked = self._write_scripts(godot_dir, data)
             if blocked:
                 # рівні, збудовані досі, зберігаємо: наступна спроба переробить лише цей
-                self._save_partial(godot_dir, s, levels + prev[li - 1:], len(plan), sounds)
-                return StepResult("retry", [("fail", f"Рівень {li}: скрипти відхилено:\n" + "\n".join(blocked[:6]))],
-                                  errors=[f"рівень {li}: {x}" for x in blocked[:8]], tokens=(tin, tout))
+                self._save_partial(godot_dir, s, before + levels + prev[li - 1:] + after, len(plan), sounds)
+                return StepResult("retry", [("fail", f"Рівень {offset + li}: скрипти відхилено:\n" + "\n".join(blocked[:6]))],
+                                  errors=[f"рівень {offset + li}: {x}" for x in blocked[:8]], tokens=(tin, tout))
             scripts += [x for x in new_scripts if x not in scripts]
             objects, roles, _view = self._objects(s, data, godot_dir, sorted(set(existing) | set(scripts)))
             for k, v in roles.items():
                 roles_total[k] = roles_total.get(k, 0) + v
             lvl = {"title": str(data.get("title") or (old or {}).get("title") or level_name(desc, li))[:60],
-                   "objects": objects}
+                   "chapter": chapter, "chapter_title": s.get("version_title", ""), "objects": objects}
             sky = str(data.get("sky", "") or (old or {}).get("sky", "")).lower()
             if sky in SKIES:
                 lvl["sky"] = sky
@@ -453,7 +489,11 @@ class Agent:
                 sounds = json.loads((godot_dir / "haviton" / "level.json").read_text(encoding="utf-8")).get("sounds") or {}
             except (OSError, ValueError, AttributeError):
                 sounds = {}
-        self._save_partial(godot_dir, s, levels, len(plan), sounds, " ".join(notes))
+        for lvl in levels:                  # рівні, лишені як є, теж знають свій розділ
+            lvl.setdefault("chapter", chapter)
+            lvl["chapter_title"] = s.get("version_title", lvl.get("chapter_title", ""))
+        self._save_partial(godot_dir, s, before + levels + after, len(before) + len(plan) + len(after), sounds,
+                           " ".join(notes))
         if s.get("game_info"):                               # власник і права — для заставки й титрів
             safe_io.write_json(godot_dir / "haviton" / "game_info.json", s["game_info"])
         credits_src = root / "assets" / "credits.json"      # титри гри: автори моделей і звуків
@@ -466,7 +506,7 @@ class Agent:
         how = ""
         if kept:
             how = (f" Без змін лишено рівні {', '.join(map(str, kept))}; запитів до ШІ: {len(asked)} з {len(plan)}.")
-        msg = (f"Збудовано рівнів: {len(levels)} ({names}) · об'єктів {count} ({roles_txt}), нових скриптів "
+        msg = (f"Розділ {chapter}: збудовано рівнів {len(levels)} ({names}); усього в грі {len(before) + len(levels) + len(after)} · об'єктів {count} ({roles_txt}), нових скриптів "
                f"{len(scripts)}, звуків з бібліотеки "
                f"{len(sounds) + sum(1 for x in levels if str(x.get('music', '')).startswith('res://'))}.{how}"
                f" {' '.join(notes)}").strip()
@@ -489,8 +529,9 @@ class Agent:
     def _save_partial(godot_dir: Path, s: dict, levels: list[dict], planned: int, sounds: dict, notes: str = ""):
         if not levels:
             return
-        doc = {"title": s["title"], "version": s["version_code"], "lap": s["lap"], "levels": levels,
-               "objects": levels[0].get("objects", []), "sounds": sounds, "notes": notes}
+        chapters = [{"title": str(c.get("title", "")), "intro": str(c.get("goal", ""))} for c in s.get("chapters") or []]
+        doc = {"title": s["title"], "version": s["version_code"], "lap": s["lap"], "chapters": chapters,
+               "levels": levels, "objects": levels[0].get("objects", []), "sounds": sounds, "notes": notes}
         text = json.dumps(doc, ensure_ascii=False, indent=2)
         (godot_dir / "haviton").mkdir(parents=True, exist_ok=True)
         safe_io.write_text(godot_dir / "haviton" / "level.json", text)
@@ -647,8 +688,13 @@ class Agent:
                                       .get("levels") or [1]))
             except (OSError, ValueError, AttributeError):
                 pass
-            limit = 60 + 30 * n_levels          # бот проходить усі рівні підряд, до 20 с на кожен
-            rc, out = proc.run([exe, "--headless", "--path", str(godot_dir), GAME_SCENE, "--", "--haviton-autotest"],
+            from ..bridge.level_view import load_levels
+            allv = load_levels(godot_dir)
+            mine = [i for i, x in enumerate(allv, 1) if int(x.get("chapter", 1)) == int(s.get("chapter", 1))]
+            rng = [f"--haviton-test-from={mine[0]}", f"--haviton-test-to={mine[-1]}"] if mine else []
+            n_levels = len(mine) or n_levels
+            limit = 60 + 30 * n_levels          # бот проходить рівні цього розділу підряд, до 20 с на кожен
+            rc, out = proc.run([exe, "--headless", "--path", str(godot_dir), GAME_SCENE, "--", "--haviton-autotest", *rng],
                                timeout=limit)
             if rc == 124 and "HAVITON_AUTOTEST_" not in out:
                 out += f"\nHAVITON_AUTOTEST_FAIL · Godot не завершив автотест за {limit} с"
@@ -673,8 +719,10 @@ class Agent:
 
     # ---------------------------------------------------------------- Оцінка
     def _review(self, s: dict) -> StepResult:
-        return StepResult("wait", [("human", f"Версія {s['version_code']} · коло {s['lap']} готова. Подивіться сцену "
-                                              "й вирішіть: прийняти версію чи повернути з побажаннями.")])
+        n, total = int(s.get("chapter", 1)), int(s.get("chapter_count", 1))
+        after = (f"прийняти розділ (агент почне розділ {n + 1})" if n < total else "прийняти розділ (це останній — гру завершено)")
+        return StepResult("wait", [("human", f"Розділ {n} «{s['version_title']}» · коло {s['lap']} готовий. Пограйте й "
+                                              f"подивіться сцену, тоді вирішіть: {after} чи повернути з побажаннями.")])
 
     # ================================================================ застосування (головний потік)
     def apply(self, r: StepResult) -> None:

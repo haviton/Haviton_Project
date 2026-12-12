@@ -312,7 +312,10 @@ if godot_exe:
     lvl = json.loads((win.orc.project.root / "godot" / "haviton" / "level.json").read_text(encoding="utf-8"))
     with_script = [o["id"] for o in lvl["objects"] if o.get("script")]
     print("рівні:", [(x["title"], x.get("sky"), x.get("music"), len(x["objects"])) for x in lvl.get("levels", [])])
-    assert len(lvl.get("levels", [])) == 3, "агент мав збудувати 3 рівні з дизайн-документа"
+    assert len(lvl.get("levels", [])) == 2, "розділ 1 мав дати 2 рівні з дизайн-документа"
+    assert all(x.get("chapter") == 1 for x in lvl["levels"]), "рівні мали належати розділу 1"
+    print("розділи гри:", [c["title"] for c in win.orc.corridor.chapters], "·", win.orc.corridor.label())
+    assert len(win.orc.corridor.chapters) == 3, "сюжет мав поділитися на 3 розділи"
     roles = {o["role"] for x in lvl["levels"] for o in x["objects"]}
     shapes = {o.get("shape") for x in lvl["levels"] for o in x["objects"]}
     assert {"terrain", "water"} <= roles and {"tree", "pine", "rock", "character"} <= shapes, \
@@ -335,7 +338,7 @@ if godot_exe:
     win.tabs.setCurrentWidget(win.scene_tab)
     shot(win.scene_tab, "11_scena_prototyp.png")
     win.scene_tab.refresh_levels()
-    assert win.scene_tab.levels.count() == 3, "у сцені мав бути перемикач із 3 рівнями"
+    assert win.scene_tab.levels.count() == 2, "у сцені мав бути перемикач із 2 рівнями розділу 1"
     win.scene_tab.levels.setCurrentIndex(1)
     vm = []
     win.godot.message.connect(lambda m: vm.append(m))
@@ -358,7 +361,7 @@ if godot_exe:
     auto = [e.text for e in win.orc.corridor.events if "Автотест" in e.text]
     print("автотест:", auto[-1:] )
     assert auto, "автотест рівня не запускався"
-    assert "рівень 3" in auto[-1] and "відтворено" in auto[-1], f"бот мав пройти 3 рівні зі звуком: {auto[-1]}"
+    assert "рівень 2" in auto[-1] and "відтворено" in auto[-1], f"бот мав пройти рівні розділу зі звуком: {auto[-1]}"
     gm = []
     win.game_link.message.connect(lambda m: gm.append(m))
     win.orc.passport.values.update({"owner": "Haviton Games", "owner_site": "https://havit.in.ua"})
@@ -504,7 +507,7 @@ if godot_exe:
     press("pause")                                # назад у паузу
     assert wait_screen("pause"), f"мала повернутися пауза: {screens()}"
     assert choose(0, "play"), f"«Продовжити» не повернуло в гру: {screens()}"
-    for idx, name in ((1, "27_riven2_landshaft.png"), (2, "28_riven3_nich.png")):
+    for idx, name in ((1, "27_riven2_landshaft.png"),):
         n_before = len(screens())
         win.game_tab.refresh_levels()
         win.game_tab.levels.setCurrentIndex(idx)
@@ -555,9 +558,15 @@ if godot_exe:
     win.tabs.setCurrentWidget(win.scene_tab)
     shot(win.scene_tab, "12_scena_kolo2.png")
 
-    win.overview.decision._b1()          # «Прийняти версію» → v2
-    run = run_agent("v2")
-    assert run.version == 1, "мала початися версія v2"
+    win.overview.decision._b1()          # «Прийняти розділ» → розділ 2 проходить усі п'ять етапів
+    run = run_agent("розділ 2")
+    lvl2 = json.loads((win.orc.project.root / "godot" / "haviton" / "level.json").read_text(encoding="utf-8"))
+    print("після розділу 2:", run.label(), "·", [(x.get("chapter"), x.get("title")) for x in lvl2["levels"]])
+    assert run.version == 1 and run.status == R_WAITING and run.current().id == "review", \
+        f"розділ 2 мав дійти до оцінки: {run.label()} · {run.status}"
+    assert [x.get("chapter") for x in lvl2["levels"]] == [1, 1, 2], "розділ 2 мав додати свій рівень після розділу 1"
+    assert [x["title"] for x in lvl2["levels"][:2]] == [x["title"] for x in lvl["levels"]], "розділ 1 мав лишитися"
+    assert any("Розділ 2" in e.text and e.stage == "Задум" for e in run.events), "розділ 2 мав пройти «Задум»"
     for _ in range(24):
         QTest.qWait(250)
     win.tabs.setCurrentWidget(win.scene_tab)

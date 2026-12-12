@@ -222,11 +222,11 @@ with _tf.TemporaryDirectory() as _d:
             "assets": [], "provider": "", "model": "", "api_key": "", "sounds": [], "textures": [], "root": str(root),
             "feedback": "", "errors": [], "godot_connected": False, "game_info": {}}
     r = ag._build(dict(base))
-    ok(r.then == "next" and len(calls) == 3, "перше будівництво — 3 рівні, 3 запити")
+    ok(r.then == "next" and len(calls) == 2, "розділ 1 — 2 рівні, 2 запити")
     calls.clear()
-    r = ag._build(dict(base, attempt=2, errors=["scripts/coin_spin.gd: Parse Error: Expected ':'"]))
+    r = ag._build(dict(base, attempt=2, errors=["автотест рівня: ПОМИЛКА: рівень 2: герой провалився крізь підлогу"]))
     asked = sorted(c.split("[[level:")[1][0] for c in calls)
-    ok(asked == ["1", "2"] and "лишено рівні 3" in r.log[0][1], f"помилка скрипта — лише рівні зі скриптом: {asked}")
+    ok(asked == ["2"] and "лишено рівні 1" in r.log[0][1], f"помилка рівня 2 — перебудовано лише його: {asked}")
     lv = __import__("haviton.bridge.level_view", fromlist=["x"])
     levels = lv.load_levels(root / "godot")
     rep = ("автотест рівня: рівнів: 3 · рівень 1 «Берег»: бот дійшов до цілі; "
@@ -234,9 +234,41 @@ with _tf.TemporaryDirectory() as _d:
     ok(_agent_mod.failed_levels([rep], levels) == {2}, "успішні рівні зі звіту автотесту не перебудовуються")
     calls.clear()
     r = ag._build(dict(base, lap=2, feedback="більше ящиків"))
-    ok(all("ПОТОЧНА ВЕРСІЯ ЦЬОГО РІВНЯ" in c for c in calls) and "лишено рівні 3" in r.log[0][1],
+    ok(all("ПОТОЧНА ВЕРСІЯ ЦЬОГО РІВНЯ" in c for c in calls) and "лишено рівні 2" in r.log[0][1],
        "нове коло бачить попередні рівні, незмінний лишається як є")
-    ok(len(lv.load_levels(root / "godot")) == 3, "рівнів після кола — 3")
+    ok(len(lv.load_levels(root / "godot")) == 2, "рівнів після кола — 2")
+    ch1 = _json.dumps(lv.load_levels(root / "godot"), sort_keys=True)
+    # --- розділ 2: будується лише він, розділ 1 лишається як був ---
+    chapters = [{"title": "Берег острова", "goal": "вступ"}, {"title": "Маяк", "goal": "ніч біля маяка"},
+                {"title": "Печера", "goal": "скарб"}]
+    calls.clear()
+    s2 = dict(base, chapter=2, chapter_count=3, chapters=chapters, version_code="ch2", version_title="Маяк",
+              design_text=_fm.answer("[[stage:design]] [[chapter:2]]", ""))
+    r = ag._build(s2)
+    allv = lv.load_levels(root / "godot")
+    ok(len(calls) == 1, "розділ 2 — один запит")
+    ok(len(allv) == 3 and [x.get("chapter") for x in allv] == [1, 1, 2] and allv[2]["title"] == "Маяк",
+       f"рівні гри: розділ 1 (2) + розділ 2 (1): {[x.get('chapter') for x in allv]}")
+    ok(_json.dumps(allv[:2], sort_keys=True) == ch1, "розділ 1 не змінився")
+    doc = _json.loads((root / "godot" / "haviton" / "level.json").read_text(encoding="utf-8"))
+    ok([c["title"] for c in doc.get("chapters", [])] == ["Берег острова", "Маяк", "Печера"], "гра знає розділи")
+    calls.clear()
+    r = ag._build(dict(s2, attempt=2, errors=["автотест рівня: ПОМИЛКА: рівень 3: немає цілі"]))
+    ok(len(calls) == 1 and len(lv.load_levels(root / "godot")) == 3, "помилка рівня 3 гри = рівень 1 розділу 2")
+    from haviton.core.corridor import Corridor as _C2
+    run2 = _C2(root=root)
+    run2.set_chapters(chapters)
+    run2.goto("review")
+    ok(run2.label().startswith("Розділ 1/3 «Берег острова»"), run2.label())
+    ok(run2.accept_version() and run2.version == 1 and run2.current().id == "idea",
+       "прийнятий розділ → наступний розділ починається з «Задуму»")
+    run2.set_chapters([{"title": "Інше", "goal": ""}] + chapters[1:])
+    ok(run2.chapters[0]["title"] == "Берег острова", "пройдений розділ не переписується зміненим сюжетом")
+    run2.version = 2
+    ok(not run2.accept_version() and run2.status == "гру завершено", "останній розділ → гру завершено")
+    from haviton.core import story as _story
+    ok([c["title"] for c in _story.chapters(_fm.answer("[[stage:story_reduce]]", ""))] ==
+       ["Берег острова", "Маяк", "Печера"], "розділи з сюжету книги")
     cmds = lv.view_commands(levels[1], root / "godot")
     terr = [c for c in cmds if c.get("role") == "terrain"]
     ok(terr and terr[0]["anchors"] and terr[0]["paths"] and any(c.get("shape") == "pine" for c in cmds),

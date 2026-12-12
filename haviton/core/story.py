@@ -2,16 +2,19 @@
 
 Велику книгу не можна віддати моделі цілком, тому працюємо в два кроки:
 1) «карта» — кожну частину тексту модель стискає в нотатки (герої, місця, події, предмети);
-2) «зведення» — з усіх нотаток модель складає один сюжет гри з розбивкою на рівні.
+2) «зведення» — з усіх нотаток модель складає один сюжет гри з розбивкою на розділи (як у книжці).
+Гра будується розділ за розділом: кожен розділ проходить усі п'ять етапів коридору.
 Довгі книги проріджуємо рівномірно, щоб не перевищити ліміт частин (і бюджет).
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 STORY_FILE = "design/story.md"
-STORY_SECTIONS = ["Коротко", "Персонажі", "Місця", "Ключові події", "Рівні гри", "Предмети"]
+STORY_SECTIONS = ["Коротко", "Персонажі", "Місця", "Ключові події", "Розділи", "Предмети"]
+MAX_CHAPTERS = 12
 CHUNK_CHARS = 12000
 MAX_CHUNKS = 10
 MIN_CHARS = 400          # коротші джерела (нотатки) йдуть у паспорт як є, сюжет не потрібен
@@ -59,5 +62,31 @@ def reduce_prompt(notes: list[str]) -> str:
     joined = "\n\n".join(f"### Частина {i + 1}\n{n}" for i, n in enumerate(notes))
     return ("З нотаток до частин книги склади сюжет 3D-гри у форматі Markdown. Перший рядок — «# Сюжет гри». "
             "Обов'язкові розділи другого рівня: " + ", ".join(f"## {s}" for s in STORY_SECTIONS) +
-            ". У «Рівні гри» — 3–6 рівнів, кожен: назва, місце з книги, мета гравця, перешкоди. "
+            ". У «Розділи» — 3–8 розділів гри, як розділи книги, нумерованим списком у форматі "
+            "«1. **Назва** — що відбувається, де, мета гравця, перешкоди». Перший розділ — коротший, вступний. "
+            "Гру будуватимуть розділ за розділом, тож кожен розділ має бути завершеною частиною історії. "
             "Пиши стисло й конкретно — за цим документом будуватимуть сцени.\n\n" + joined)
+
+
+def _items(text: str, head: str) -> list[str]:
+    m = re.search(r"^#{2,3}\s*" + head + r"[^\n]*\n(.*?)(?=^#{1,3}\s|\Z)", text or "", re.M | re.S)
+    if not m:
+        return []
+    return [re.sub(r"^\s*\d+[.)]\s*", "", ln).strip() for ln in m.group(1).splitlines()
+            if re.match(r"^\s*\d+[.)]\s+\S", ln)]
+
+
+def _split(item: str, i: int) -> dict:
+    m = re.match(r"\*\*(.+?)\*\*\s*[—\-:]*\s*(.*)", item)
+    if m:
+        return {"title": m.group(1).strip()[:60], "goal": m.group(2).strip()[:600]}
+    head, _, rest = item.partition("—")
+    return {"title": (head.strip() or f"Розділ {i}")[:60], "goal": rest.strip()[:600]}
+
+
+def chapters(story_md: str, passport_levels: str = "") -> list[dict]:
+    """Розділи гри: «## Розділи» сюжету, або старі «## Рівні гри», або рядки поля паспорта «Рівні»."""
+    items = _items(story_md, "Розділи") or _items(story_md, "Рівні гри")
+    if not items and passport_levels:
+        items = [re.sub(r"^\s*\d+[.)]\s*", "", ln).strip() for ln in passport_levels.splitlines() if ln.strip()]
+    return [_split(x, i) for i, x in enumerate(items[:MAX_CHAPTERS], 1)]

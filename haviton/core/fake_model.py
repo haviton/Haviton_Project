@@ -42,6 +42,7 @@ def answer(system: str, prompt: str) -> str:
     lap = int(_tag(text, "lap", "1") or 1)
     version = _tag(text, "version", "v1")
     title = _tag(text, "title", "Гра")
+    chapter = int(_tag(text, "chapter", "1") or 1)
 
     if stage == "story_map":
         return ("- **Джим Гокінс** — юнга, головний герой\n- **Джон Сільвер** — одноногий кок, ватажок піратів\n"
@@ -68,11 +69,10 @@ def answer(system: str, prompt: str) -> str:
 3. На острові герої тримають оборону в частоколі.
 4. Джим знаходить скарб.
 
-## Рівні гри
-1. **Трактир** — навчання; мета: забрати карту; перешкоди: сліпий П'ю.
-2. **Шхуна** — тихо пройти палубою; перешкоди: пірати-вартові.
-3. **Джунглі** — дійти до частоколу; перешкоди: патрулі, ями.
-4. **Печера** — знайти скриню; перешкоди: Сільвер.
+## Розділи
+1. **Берег острова** — вступ: Джим висаджується на острів і пробирається до маяка повз піратів.
+2. **Маяк** — уночі біля маяка Джим шукає скриню, а Сільвер патрулює скелю.
+3. **Печера** — у печері зі скарбом треба випередити піратів.
 
 ## Предмети
 - Карта острова, монети, ключ від скрині.
@@ -92,12 +92,14 @@ def answer(system: str, prompt: str) -> str:
     if stage == "design":
         extra = "\n## Що змінено в цьому колі\n- Додано більше ящиків-укриттів на шляху до маяка за вашим побажанням.\n" \
             if lap > 1 else ""
-        return f"""# Дизайн-документ · {version} · коло {lap}
+        levels = {1: "1. **Берег** — герой вчиться ходити й стрибати між ящиками.\n"
+                     "2. **Стежка до маяка** — треба оминути патрульних.",
+                  2: "1. **Маяк** — нічна скеля, Сільвер патрулює, скриня біля маяка.",
+                  3: "1. **Печера** — пройти печерою до скарбу."}.get(chapter, "1. **Рівень** — дійти до цілі.")
+        return f"""# Дизайн-документ · розділ {chapter} · коло {lap}
 
 ## Рівні
-1. **Берег** — герой вчиться ходити й стрибати між ящиками.
-2. **Стежка до маяка** — треба оминути патрульних.
-3. **Маяк** — фінальна точка, де лежить скарб.
+{levels}
 
 ## Механіки
 - Біг і стрибок; ящики — укриття від патрульних.
@@ -113,12 +115,15 @@ def answer(system: str, prompt: str) -> str:
 Стрілки — рух, пробіл — стрибок.
 {extra}"""
 
-    if stage == "build" and _tag(text, "level", "1") == "2":
+    level = _tag(text, "level", "1")
+    if stage == "build" and chapter == 1 and level == "2" and "ПОТОЧНА ВЕРСІЯ ЦЬОГО РІВНЯ" in text:
+        return json.dumps({"keep": True})          # нове коло: другий рівень лишаємо як є
+    if stage == "build" and chapter == 1 and level == "2":
         return json.dumps(_level_path(), ensure_ascii=False)
-    if stage == "build" and _tag(text, "level", "1") == "3" and "ПОТОЧНА ВЕРСІЯ ЦЬОГО РІВНЯ" in text:
-        return json.dumps({"keep": True})          # нове коло: фінальний рівень лишаємо як є
-    if stage == "build" and _tag(text, "level", "1") == "3":
+    if stage == "build" and chapter == 2:
         return json.dumps(_level_lighthouse(), ensure_ascii=False)
+    if stage == "build" and chapter >= 3:
+        return json.dumps(dict(_level_path(), title="Печера", sky="fog", music="mystery"), ensure_ascii=False)
     if stage == "build":
         crates = [[-1.5, 0.4, -3], [1.6, 0.4, -6], [-1.2, 0.4, -9]]
         if lap > 1:
@@ -144,9 +149,9 @@ def answer(system: str, prompt: str) -> str:
         for i, z in enumerate((-1.5, -6.5, -10.5)):
             objects.append({"id": f"coin_{i + 1}", "role": "pickup", "shape": "cylinder", "size": [0.5, 0.08, 0.5],
                             "color": "#ffd23f", "position": [0, 0.6, z], "script": "scripts/coin_spin.gd"})
-        if version != "v1":
+        if version not in ("v1", "ch1"):
             objects.append({"id": "barrel", "role": "obstacle", "asset": "Barrel_01", "position": [-1.4, 0, 1]})
-        broken = lap == 1 and attempt == 1 and version == "v1"
+        broken = lap == 1 and attempt == 1 and version in ("v1", "ch1")
         return json.dumps({
             "title": "Берег", "sky": "day", "music": "calm",
             "notes": "Прототип рівня: стежка, герой, патрульні, ящики-укриття, маяк і скриня.",

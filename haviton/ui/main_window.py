@@ -696,9 +696,10 @@ class MainWindow(QMainWindow):
                                      rows, [("Відкрити вкладку «Сцена»", lambda: self.tabs.setCurrentWidget(self.scene_tab), True)])
         elif kind == "corridor":
             run = orc.corridor
-            self.inspector.show_item("🔄 Коридор-спіраль", "Гра росте версіями й колами: Задум → Дизайн → "
-                                     "Будівництво → Перевірка → Оцінка, з поверненнями назад.",
-                                     [("Версія", f"{run.version_code} {run.version_title}"), ("Коло", str(run.lap)),
+            self.inspector.show_item("🔄 Коридор-спіраль", "Гра будується розділами, як книжка: кожен розділ проходить "
+                                     "Задум → Дизайн → Будівництво → Перевірка → Оцінка, з поверненнями назад.",
+                                     [("Розділ", f"{run.version + 1} з {run.chapter_count} «{run.version_title}»"),
+                                      ("Коло", str(run.lap)),
                                       ("Усього кіл", str(run.laps_total)), ("Агент", run.status),
                                       ("Спроби в малому циклі", f"{run.attempts} з 3"),
                                       ("Токени", f"{run.tokens_in + run.tokens_out:,}".replace(",", " "))],
@@ -918,7 +919,7 @@ class MainWindow(QMainWindow):
             col = cols.get(e.kind, theme.C["muted"])
             text = e.text.replace("<", "&lt;").split("\n")[0]
             lines.append(f"<span style='color:{col}'>{icons.get(e.kind, '·')}</span> "
-                         f"<span style='color:{theme.C['muted']}'>v{e.version + 1}·к{e.lap}·{e.stage}</span> {text}")
+                         f"<span style='color:{theme.C['muted']}'>р{e.version + 1}·к{e.lap}·{e.stage}</span> {text}")
         ov.events.setText("<br>".join(lines) or "<span style='color:gray'>Натисніть «▶ Старт» — агент почне з «Задуму».</span>")
         ov.decision.show_for(run, len(self.orc.feedback.new()) if self.orc.project else 0)
 
@@ -941,14 +942,14 @@ class MainWindow(QMainWindow):
         run = self.orc.corridor
         if self.orc.connector("git").enabled:
             try:
-                report = self.orc.save_version(f"Прийнято {run.version_code} «{run.version_title}» · коло {run.lap}")
+                report = self.orc.save_version(f"Прийнято розділ {run.version + 1} «{run.version_title}» · коло {run.lap}")
             except Exception as exc:  # noqa: BLE001 — збереження в Git не повинно зупиняти роботу
                 report = f"Не вдалося зберегти версію в Git: {exc}"
             self.agent_log.appendPlainText(f"💾 {report}")
         if self.orc.connector("git").enabled:
             self._push_in_background(report)
         has_next = run.accept_version()
-        self.agent_log.appendPlainText(f"👤 Версію прийнято{' — починаємо ' + run.version_code if has_next else ' — гру завершено!'}")
+        self.agent_log.appendPlainText(f"👤 Розділ прийнято{f' — починаємо розділ {run.version + 1} «{run.version_title}»' if has_next else ' — гру завершено!'}")
         if has_next:
             self.agent.start()
         self.refresh_all()
@@ -999,7 +1000,7 @@ class MainWindow(QMainWindow):
         self._pending_feedback = entries
         self.tabs.setCurrentWidget(self.overview)
         if self.overview.decision.mode != "review":
-            self._append_log("💬 Побажання з відгуків готові — вони підуть агенту, коли версія чекатиме оцінки")
+            self._append_log("💬 Побажання з відгуків готові — вони підуть агенту, коли розділ чекатиме оцінки")
 
     def _game_message(self, m: dict):
         if m.get("type") == "game" and m.get("event") == "feedback" and self.orc.project:

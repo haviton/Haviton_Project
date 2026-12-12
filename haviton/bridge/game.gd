@@ -110,6 +110,8 @@ var water_depth := 0              # у скількох водоймах зар�
 var _anim_time := 0.0
 var _banner_token := 0
 var _test_switching := false
+var _test_from := 0               # автотест лише рівнів поточного розділу (номери рівнів у грі, з 1)
+var _test_to := 0
 
 # звук
 var sfx := {}                     # назва → AudioStream
@@ -135,6 +137,10 @@ func _ready() -> void:
 		elif a == "--haviton-hidden":
 			hidden = true
 			_hidden = true
+		elif a.begins_with("--haviton-test-from="):
+			_test_from = int(a.get_slice("=", 1))
+		elif a.begins_with("--haviton-test-to="):
+			_test_to = int(a.get_slice("=", 1))
 		elif a == "--haviton-autotest":
 			autotest = true
 	_setup_input()
@@ -156,7 +162,10 @@ func _ready() -> void:
 		if not ok:
 			_finish_test(false)
 		return
-	if Engine.has_meta("hv_skip_menu"):     # «Почати знову» — одразу в гру, без меню
+	if Engine.has_meta("hv_skip_menu") and _needs_chapter_screen():
+		Engine.remove_meta("hv_skip_menu")
+		_show_screen("chapter")                # новий розділ — спершу його сюжет
+	elif Engine.has_meta("hv_skip_menu"):     # «Почати знову» — одразу в гру, без меню
 		Engine.remove_meta("hv_skip_menu")
 		state = "play"
 		_hide_menu()
@@ -518,8 +527,48 @@ func _start_level() -> int:
 		if a.begins_with("--haviton-level="):
 			return maxi(int(a.get_slice("=", 1)) - 1, 0)
 	if autotest:
-		return 0
+		return maxi(_test_from - 1, 0)
 	return maxi(unlocked - 1, 0)          # гра продовжується з останнього відкритого рівня
+
+
+# ------------------------------------------------------------------ розділи (гра будується розділами, як книжка)
+func _chapter_of(i: int) -> int:
+	if i < 0 or i >= levels.size():
+		return 1
+	return int(levels[i].get("chapter", 1))
+
+
+func _chapter_count() -> int:
+	var seen := {}
+	for l in levels:
+		seen[int(l.get("chapter", 1))] = true
+	return seen.size()
+
+
+func _chapter_title(n: int) -> String:
+	var ch = level_doc.get("chapters", [])
+	if typeof(ch) == TYPE_ARRAY and n - 1 < ch.size() and typeof(ch[n - 1]) == TYPE_DICTIONARY:
+		return str(ch[n - 1].get("title", ""))
+	for l in levels:
+		if int(l.get("chapter", 1)) == n:
+			return str(l.get("chapter_title", ""))
+	return ""
+
+
+func _chapter_intro(n: int) -> String:
+	var ch = level_doc.get("chapters", [])
+	if typeof(ch) == TYPE_ARRAY and n - 1 < ch.size() and typeof(ch[n - 1]) == TYPE_DICTIONARY:
+		return str(ch[n - 1].get("intro", ""))
+	return ""
+
+
+func _needs_chapter_screen() -> bool:
+	# перший рівень розділу, який гравець ще не бачив у цьому запуску — спершу екран розділу з сюжетом
+	if autotest or _chapter_count() < 2:
+		return false
+	var n := _chapter_of(level_index)
+	var first := level_index == 0 or _chapter_of(level_index - 1) != n
+	return first and not Engine.has_meta("hv_ch_seen_%d" % n)
 
 
 func _go_level(i: int, start_play: bool) -> void:
@@ -533,6 +582,8 @@ func _show_level_banner() -> void:
 	if banner == null or (levels.size() <= 1 and level_title == ""):
 		return
 	var head := "Рівень %d" % (level_index + 1)
+	if _chapter_count() > 1:
+		head = "Розділ %d · %s" % [_chapter_of(level_index), head]
 	banner.text = head + (" · " + level_title if level_title != "" else "")
 	_banner_token += 1
 	var tok := _banner_token
@@ -971,6 +1022,8 @@ func _update_hud() -> void:
 	if hud == null:
 		return
 	var parts := []
+	if _chapter_count() > 1:
+		parts.append("Розділ %d" % _chapter_of(level_index))
 	if levels.size() > 1:
 		parts.append("Рівень %d / %d" % [level_index + 1, levels.size()])
 	if coins_total > 0:
@@ -1471,12 +1524,26 @@ func _show_screen(kind: String, text: String = "") -> void:
 				_add_item("Відкрити папку з відгуками", "open_feedback_dir")
 			_add_item("Назад", "back_feedback")
 			menu_back = "back_feedback"
+		"chapter":
+			state = "menu"
+			var n := _chapter_of(level_index)
+			menu_title.text = "Розділ %d" % n
+			menu_title.add_theme_font_size_override("font_size", 40 if small else 52)
+			var ct := _chapter_title(n)
+			var intro := _chapter_intro(n)
+			menu_text.text = ct + ("\n\n" + intro if intro != "" else "")
+			menu_box.custom_minimum_size = Vector2(min(760, get_viewport().get_visible_rect().size.x - 80), 0)
+			_add_item("Почати", "begin")
+			_add_item("Головне меню", "to_menu")
+			menu_back = "to_menu"
 		"levels":
 			menu_title.text = "Рівні"
 			menu_text.text = "Пройдіть рівень, щоб відкрити наступний"
 			for i in levels.size():
 				var lt := str(levels[i].get("title", ""))
 				var label := "%d. %s" % [i + 1, lt if lt != "" else "Рівень %d" % (i + 1)]
+				if _chapter_count() > 1:
+					label = ("Розділ %d · " % _chapter_of(i)) + label
 				if i >= unlocked:
 					label += "  · закрито"
 				_add_item(label, "level_%d" % i)
@@ -1761,7 +1828,13 @@ func _activate(i: int) -> void:
 
 func _do(action: String) -> void:
 	match action:
-		"play", "resume":
+		"play", "begin", "resume":
+			if action == "play" and _needs_chapter_screen():
+				_show_screen("chapter")
+				return
+			if action == "begin":
+				Engine.set_meta("hv_ch_seen_%d" % _chapter_of(level_index), true)
+				action = "play"
 			state = "play"
 			_hide_menu()
 			if action == "play":
@@ -1850,7 +1923,8 @@ func _autotest_step(delta: float) -> void:
 
 func _next_test_level() -> void:
 	# бот проходить усі рівні підряд в одному запуску
-	if level_index + 1 < levels.size():
+	var last := mini(_test_to, levels.size()) if _test_to > 0 else levels.size()
+	if level_index + 1 < last:
 		_test_switching = true
 		Engine.set_meta("hv_test_report", _test_report)
 		Engine.set_meta("hv_test_played", sound_stats["played"])

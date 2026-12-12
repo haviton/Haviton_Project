@@ -178,7 +178,7 @@ class CycleView(QWidget):
 
     def paintEvent(self, _event):
         import math
-        from ..core.corridor import STUCK, VERSIONS
+        from ..core.corridor import STUCK
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         c = theme.C
@@ -242,16 +242,23 @@ class CycleView(QWidget):
         if run:
             p.setPen(QColor(c["text"]))
             p.setFont(QFont("Segoe UI", 20, QFont.Bold))
-            p.drawText(QRectF(cx - 70, cy - 40, 140, 34), Qt.AlignCenter, run.version_code)
+            p.drawText(QRectF(cx - 70, cy - 40, 140, 34), Qt.AlignCenter, f"Розділ {run.version + 1}")
             p.setFont(QFont("Segoe UI", 10, QFont.DemiBold))
-            p.drawText(QRectF(cx - 70, cy - 6, 140, 20), Qt.AlignCenter, run.version_title)
+            title = run.version_title if len(run.version_title) <= 18 else run.version_title[:17] + "…"
+            p.drawText(QRectF(cx - 70, cy - 6, 140, 20), Qt.AlignCenter, title)
             p.setPen(QColor(c["muted"]))
             p.setFont(QFont("Segoe UI", 9))
             p.drawText(QRectF(cx - 70, cy + 14, 140, 20), Qt.AlignCenter, f"коло {run.lap}")
-        # версії внизу
-        x = cx - 3 * 52
-        for i, (code, title, _d) in enumerate(VERSIONS):
-            rect = QRectF(x + i * 104, h - 30, 96, 24)
+        # розділи гри внизу (як у книжці): готові, поточний, попереду
+        total = run.chapter_count if run else 1
+        shown = min(total, 7)
+        start = 0 if not run or total <= shown else min(max(run.version - 3, 0), total - shown)
+        pill = 44
+        x = cx - shown * (pill + 6) / 2
+        for k in range(shown):
+            i = start + k
+            code, title = f"Р{i + 1}", ""
+            rect = QRectF(x + k * (pill + 6), h - 30, pill, 24)
             done_v = run and (i < run.version or run.status == "гру завершено")
             cur_v = run and i == run.version and run.status != "гру завершено"
             p.setPen(QPen(QColor(c["accent"] if (done_v or cur_v) else c["border"]), 1.5))
@@ -259,7 +266,7 @@ class CycleView(QWidget):
             p.drawRoundedRect(rect, 12, 12)
             p.setPen(QColor(c["accent_text"]) if done_v else QColor(c["text"] if cur_v else c["muted"]))
             p.setFont(QFont("Segoe UI", 8, QFont.DemiBold if cur_v else QFont.Normal))
-            p.drawText(rect, Qt.AlignCenter, f"{'✓ ' if done_v else ''}{code} {title}")
+            p.drawText(rect, Qt.AlignCenter, f"{'✓' if done_v else ''}{code}{title}")
         p.end()
 
 
@@ -346,13 +353,15 @@ class DecisionCard(QFrame):
             self.b1.setText("Відкрити паспорт")
             self.b2.setText("✓ Затвердити як є")
         elif mode == "review":
-            self.title.setText(f"👤  Оцінка: {run.version_code} «{run.version_title}» · коло {run.lap}")
-            self.text.setText("Подивіться сцену у вкладці «Сцена». Прийміть версію — агент перейде до наступної, "
-                              "або напишіть, що змінити — і почнеться нове коло.")
+            self.title.setText(f"👤  Оцінка: розділ {run.version + 1} з {run.chapter_count} «{run.version_title}» · коло {run.lap}")
+            last = run.version + 1 >= run.chapter_count
+            self.text.setText("Пограйте розділ у вкладці «Гра» й подивіться сцену. Прийміть розділ — агент "
+                              + ("завершить гру" if last else f"почне розділ {run.version + 2} з «Задуму»")
+                              + ", або напишіть, що змінити, — і почнеться нове коло цього розділу.")
             self.feedback.show()
             self.feedback.setPlaceholderText("Що змінити? Наприклад: «Додай більше ящиків-укриттів», «Маяк задалеко»…")
             self.from_idea.show()
-            self.b1.setText("✓ Прийняти версію")
+            self.b1.setText("✓ Прийняти розділ")
             self.b2.setText("↺ Повернути на доопрацювання")
         elif mode == "budget":
             self.title.setText("💰  Бюджет на цю гру вичерпано")

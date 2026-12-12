@@ -100,9 +100,22 @@ class Orchestrator:
             self.passport.values["title"] = name
         self.corridor = Corridor.load(self.project.root)
         rules.ensure(self.project.root)          # правила проєкту для агента — людина може правити
+        self.refresh_chapters()
         self.external_issues = []
         self.log(f"Відкрито проєкт гри «{self.project.name}» у {self.project.root}")
         return self.project
+
+    def refresh_chapters(self) -> list[dict]:
+        """Розділи гри з сюжету (design/story.md) або з поля паспорта «Рівні»."""
+        if not self.project:
+            return []
+        from . import story as story_mod
+        path = self.project.root / story_mod.STORY_FILE
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        levels = self.passport.values.get("levels", "") if self.passport else ""
+        ch = story_mod.chapters(text, levels)
+        self.corridor.set_chapters(ch)
+        return ch
 
     @property
     def feedback(self) -> Feedback:
@@ -298,7 +311,7 @@ class Orchestrator:
         from . import rules as rules_mod, story as story_mod
         run = self.corridor
         stage = run.current()
-        out = [f"Агент: версія {run.version_code} «{run.version_title}», коло {run.lap}, етап "
+        out = [f"Агент: {run.chapter_label.lower()} з {run.chapter_count} «{run.version_title}», коло {run.lap}, етап "
                f"«{stage.title if stage else '—'}», стан: {run.status}."]
         if run.last_errors:
             out.append("Останні помилки агента: " + "; ".join(run.last_errors[:3])[:600])

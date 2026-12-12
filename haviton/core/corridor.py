@@ -92,7 +92,8 @@ class Corridor:
     tokens_out: int = 0
     events: list[RunEvent] = field(default_factory=list)
     laps_total: int = 1
-    scope_hint: str = ""       # «зменш обсяг» — додається до запитів агента, поки версію не прийнято
+    scope_hint: str = ""       # «зменш обсяг» — додається до запитів агента, поки розділ не прийнято
+    chapters: list[dict] = field(default_factory=list)   # розділи сюжету [{title, goal}]; version — номер розділу
     root: Path | None = field(default=None, repr=False)
 
     # ---------------------------------------------------------------- збереження
@@ -109,12 +110,14 @@ class Corridor:
         if not isinstance(data, dict):
             return c
         for k in ("version", "lap", "stage", "attempts", "status", "feedback", "last_errors", "design_file",
-                  "tokens_in", "tokens_out", "laps_total", "scope_hint"):
+                  "tokens_in", "tokens_out", "laps_total", "scope_hint", "chapters"):
             if k in data:
                 setattr(c, k, data[k])
         try:     # пошкоджені чи старі значення не повинні валити програму
             c.stage = min(max(int(c.stage), 0), len(c.stages) - 1)
-            c.version = min(max(int(c.version), 0), len(VERSIONS) - 1)
+            if not isinstance(c.chapters, list):
+                c.chapters = []
+            c.version = min(max(int(c.version), 0), max(len(c.chapters), 1) - 1)
             c.lap, c.attempts = max(int(c.lap), 1), max(int(c.attempts), 0)
             c.tokens_in, c.tokens_out = max(int(c.tokens_in), 0), max(int(c.tokens_out), 0)
         except (TypeError, ValueError):
@@ -134,7 +137,7 @@ class Corridor:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         data = {k: getattr(self, k) for k in ("version", "lap", "stage", "attempts", "status", "feedback",
                                                "last_errors", "design_file", "tokens_in", "tokens_out", "laps_total",
-                                               "scope_hint")}
+                                               "scope_hint", "chapters")}
         data["events"] = [asdict(e) for e in self.events[-500:]]
         safe_io.write_json(self.file, data, backup=True)
 
@@ -154,18 +157,43 @@ class Corridor:
     def progress(self) -> tuple[int, int]:
         return sum(1 for s in self.stages if s.state == StageState.DONE), len(self.stages)
 
+    # Гра будується розділами: кожен розділ сюжету проходить усі п'ять етапів (version — номер розділу).
+    @property
+    def chapter_count(self) -> int:
+        return max(len(self.chapters), 1)
+
+    def _chapter(self) -> dict:
+        if self.chapters:
+            return self.chapters[min(self.version, len(self.chapters) - 1)]
+        return {"title": "Уся гра", "goal": "Гра цілком (сюжет ще не поділено на розділи)"}
+
     @property
     def version_code(self) -> str:
-        return VERSIONS[min(self.version, len(VERSIONS) - 1)][0]
+        return f"ch{self.version + 1}"
 
     @property
     def version_title(self) -> str:
-        return VERSIONS[min(self.version, len(VERSIONS) - 1)][1]
+        return str(self._chapter().get("title", ""))
+
+    @property
+    def version_goal(self) -> str:
+        return str(self._chapter().get("goal", ""))
+
+    @property
+    def chapter_label(self) -> str:
+        return f"Розділ {self.version + 1}"
+
+    def set_chapters(self, chapters: list[dict]) -> None:
+        """Розділи з сюжету. Уже пройдені розділи не губляться, навіть якщо сюжет скоротили."""
+        if chapters and chapters != self.chapters:
+            keep = self.chapters[:self.version]          # пройдені розділи лишаються як були
+            self.chapters = keep + chapters[len(keep):]
+            self.save()
 
     def label(self) -> str:
         if self.status == DONE:
-            return "Гру завершено · усі версії прийнято"
-        return f"{self.version_code} {self.version_title} · коло {self.lap}"
+            return f"Гру завершено · розділів: {self.chapter_count}"
+        return f"Розділ {self.version + 1}/{self.chapter_count} «{self.version_title}» · коло {self.lap}"
 
     # ---------------------------------------------------------------- переходи
     def log(self, kind: str, text: str) -> RunEvent:
@@ -209,13 +237,13 @@ class Corridor:
             self.log("scope", msg)
 
     def accept_version(self) -> bool:
-        """Версію прийнято. Повертає True, якщо є наступна версія."""
-        self.log("ok", f"Версію {self.version_code} «{self.version_title}» прийнято")
+        """Розділ прийнято. Повертає True, якщо є наступний розділ (він почнеться з «Задуму»)."""
+        self.log("ok", f"{self.chapter_label} «{self.version_title}» прийнято")
         self.feedback = ""
         self.scope_hint = ""
         self.attempts = 0
         self.last_errors = []
-        if self.version + 1 >= len(VERSIONS):
+        if self.version + 1 >= self.chapter_count:
             self.status = DONE
             self._update_states()
             self.save()
@@ -224,8 +252,8 @@ class Corridor:
         self.lap = 1
         self.laps_total += 1
         self.status = PAUSED
-        self.goto("design")
-        self.log("info", f"Починаємо версію {self.version_code} «{self.version_title}»: {VERSIONS[self.version][2]}")
+        self.goto("idea")
+        self.log("info", f"Починаємо {self.chapter_label.lower()} «{self.version_title}»: {self.version_goal}")
         return True
 
     def unstick(self, hint: str) -> None:
