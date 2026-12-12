@@ -92,14 +92,6 @@ application/product_name="{title}"
 
 
 @dataclass
-def _rel(p: Path, root: Path) -> str:
-    """Шлях відносно теки гри, а якщо файл поза нею (своя тека для готових ігор) — повний."""
-    try:
-        return str(Path(p).resolve().relative_to(Path(root).resolve()))
-    except ValueError:
-        return str(p)
-
-
 class CompilerConnector(Connector):
     id: str = "compiler"
     name: str = "Компілятор гри"
@@ -299,3 +291,11 @@ Name: "{{autodesktop}}\\{title}"; Filename: "{{app}}\\{name}.exe"; Parameters: "
 [Run]
 Filename: "{{app}}\\{name}.exe"; Parameters: "--main-pack {name}.pck"; WorkingDir: "{{app}}"; Description: "{{cm:LaunchProgram,{title}}}"; Flags: nowait postinstall skipifsilent
 """
+
+
+def _rel(p: Path, root: Path) -> str:
+    """Шлях відносно теки гри, а якщо файл поза нею (своя тека для готових ігор) — повний."""
+    try:
+        return str(Path(p).resolve().relative_to(Path(root).resolve()))
+    except ValueError:
+        return str(p)
