@@ -468,6 +468,16 @@ with _tf.TemporaryDirectory() as _d:
     except RuntimeError as exc:
         ok("контрольна сума" in str(exc) and not any(_P(_d).rglob("*.exe")), "оновлення: підмінений файл відкинуто")
 
+    seen_req = []
+    _up.urlopen = lambda req, timeout=60: (seen_req.append(req) or _FakeResp(b"12345"))
+    _up.TOKEN = "tok"
+    rels[0]["assets"][0]["url"] = "https://api.github.com/repos/x/releases/assets/7"
+    u2 = _up.latest(rels)
+    _up.download(u2, folder=_P(_d) / "priv")
+    r0 = seen_req[-1]
+    ok(r0.full_url.endswith("/assets/7") and r0.get_header("Authorization") == "Bearer tok" and
+       r0.get_header("Accept") == "application/octet-stream", "приватне сховище: інсталятор через API з ключем")
+    _up.TOKEN = ""
     root = _P(_d) / "game"
     root.mkdir()
     book = root / "book.txt"

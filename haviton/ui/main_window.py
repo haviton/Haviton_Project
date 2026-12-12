@@ -383,6 +383,7 @@ class MainWindow(QMainWindow):
                                    lambda on: self._set_auto("auto_update", on))
         self.act_auto_update.setCheckable(True)
         self.act_auto_update.setChecked(self._auto_on("auto_update"))
+        act(help_menu, "Ключ доступу до оновлень (приватне сховище)…", self._set_update_token)
         help_menu.addSeparator()
         act(help_menu, "Папка налаштувань і журналу збоїв", self._open_crash_folder)
         act(help_menu, "Про Haviton", lambda: QMessageBox.about(
@@ -875,9 +876,26 @@ class MainWindow(QMainWindow):
             self.refresh_all()
         run_bg(self.orc.refresh_sources, done)
 
+    def _set_update_token(self):
+        from PySide6.QtWidgets import QInputDialog, QLineEdit
+        from ..core import config
+        data = config.load()
+        text, ok = QInputDialog.getText(
+            self, APP_NAME, "Ключ GitHub лише для читання (fine-grained token: доступ до сховища Haviton_Project, "
+            "дозвіл Contents — Read-only).\nПотрібен, поки сховище приватне. Порожньо — прибрати ключ.",
+            QLineEdit.Password, "")
+        if not ok:
+            return
+        data["update_token"] = text.strip()
+        config.save(data)
+        self._append_log("🔑 Ключ доступу до оновлень " + ("збережено" if text.strip() else "прибрано"))
+        if text.strip():
+            self._check_update(manual=True)
+
     def _check_update(self, manual: bool = False):
         from .. import BUILD
-        from ..core import updater
+        from ..core import config, updater
+        updater.TOKEN = str(config.load().get("update_token", "") or "")
         if not BUILD:
             if manual:
                 QMessageBox.information(self, APP_NAME, "Це запуск із вихідного коду — оновлення приходять лише "

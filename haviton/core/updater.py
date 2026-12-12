@@ -33,10 +33,19 @@ class Update:
     size: int = 0
     sha256: str = ""
     notes: str = ""
+    api_url: str = ""          # адреса файлу через API — для приватного сховища (з ключем)
+
+
+TOKEN = ""                     # ключ GitHub лише для читання (потрібен, якщо сховище приватне)
+
+
+def _auth() -> dict:
+    return {"Authorization": f"Bearer {TOKEN}"} if TOKEN else {}
 
 
 def _get(url: str, timeout: int = 20, raw: bool = False):
-    req = Request(url, headers={"User-Agent": f"{APP_NAME}/{VERSION}", "Accept": "application/vnd.github+json"})
+    req = Request(url, headers={"User-Agent": f"{APP_NAME}/{VERSION}", "Accept": "application/vnd.github+json",
+                                **_auth()})
     with urlopen(req, timeout=timeout) as resp:  # noqa: S310 — фіксована адреса GitHub
         data = resp.read()
     return data if raw else json.loads(data.decode("utf-8"))
@@ -53,8 +62,9 @@ def latest(releases: list | None = None) -> Update | None:
         try:
             releases = _get(f"https://api.github.com/repos/{REPO}/releases?per_page=10")
         except HTTPError as exc:
-            if exc.code == 404:
-                raise RuntimeError("сховище оновлень недоступне (можливо, воно приватне)") from exc
+            if exc.code in (401, 403, 404):
+                raise RuntimeError("сховище оновлень приватне — додайте ключ доступу (Довідка → «Ключ доступу до "
+                                   "оновлень…») або зробіть сховище публічним") from exc
             raise RuntimeError(f"GitHub відповів помилкою {exc.code}") from exc
         except URLError as exc:
             raise RuntimeError("немає зв'язку з GitHub") from exc
@@ -69,7 +79,7 @@ def latest(releases: list | None = None) -> Update | None:
             best = Update(n, str(r.get("tag_name")), str(r.get("name") or r.get("tag_name")),
                           str(asset.get("browser_download_url")), int(asset.get("size") or 0),
                           digest.split(":", 1)[1] if digest.startswith("sha256:") else "",
-                          str(r.get("body") or "")[:600])
+                          str(r.get("body") or "")[:600], str(asset.get("url") or ""))
     return best
 
 
@@ -84,7 +94,11 @@ def download(update: Update, progress=lambda done, total: None, folder: Path | N
     if dest.exists() and update.size and dest.stat().st_size == update.size and _sha_ok(dest, update.sha256):
         return dest                       # уже завантажено раніше
     part = dest.with_suffix(".part")
-    req = Request(update.url, headers={"User-Agent": f"{APP_NAME}/{VERSION}"})
+    if TOKEN and update.api_url:     # приватне сховище: файл — через API з ключем
+        req = Request(update.api_url, headers={"User-Agent": f"{APP_NAME}/{VERSION}",
+                                               "Accept": "application/octet-stream", **_auth()})
+    else:
+        req = Request(update.url, headers={"User-Agent": f"{APP_NAME}/{VERSION}"})
     with urlopen(req, timeout=60) as resp, open(part, "wb") as f:  # noqa: S310
         total = int(resp.headers.get("Content-Length") or update.size or 0)
         done = 0
