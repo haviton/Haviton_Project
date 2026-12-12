@@ -265,14 +265,14 @@ def safe(fn, *a):
 
 def walk_tree(win, label):
     say(f"\n=== Дерево проєкту й інспектор ({label}) ===")
-    items = list(win._iter_items())
-    for it in items:
-        name = it.text(0).strip()
-        run_action(f"дерево: {name}", lambda it=it: win.tree.setCurrentItem(it))
+    from PySide6.QtCore import Qt
+    keys = [(it.data(0, Qt.UserRole), it.text(0).strip()) for it in win._iter_items()]
+    for data, name in keys:
+        run_action(f"дерево: {name}", lambda data=data: win.select_in_tree(data))
         for t in live_texts(win.inspector):
             if any(s in t for s in SKIP_ACTIONS + ("Скласти заново",)):
                 continue
-            win.tree.setCurrentItem(it)          # інспектор міг перебудуватися — повертаємо цей пункт
+            win.select_in_tree(data)             # дерево могло перебудуватися — знову вибираємо цей пункт
             app.processEvents()
             b = find_button(win.inspector, t)
             if b is not None:
