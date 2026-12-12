@@ -1889,8 +1889,8 @@ func _show_screen(kind: String, text: String = "") -> void:
 			menu_text.text = _credits_text()
 			_add_item("Назад", "back_credits")
 			menu_back = "back_credits"
-	_select(0)
 	_send({"type": "game", "event": "screen", "screen": kind})
+	_select(0)                 # після «екрана» — щоб Haviton знав, що це вибір уже нового екрана
 
 
 func _auto_next(seconds: float, next: String) -> void:

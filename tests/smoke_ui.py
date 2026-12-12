@@ -400,7 +400,14 @@ if godot_exe:
         return len(sel), (sel[-1] if sel else 0)
 
     def goto(n):
-        # стрілками до пункту n; після кожного натискання чекаємо, доки гра повідомить новий пункт
+        # стрілками до пункту n; після кожного натискання чекаємо, доки гра повідомить новий пункт.
+        # Спершу дочекатися, щоб гра повідомила вибраний пункт ЦЬОГО екрана (інакше пізнє повідомлення
+        # «пункт 0» сприймається як відповідь на натискання — і курсор проскакує на один пункт далі)
+        for _ in range(20):
+            last_screen = max((i for i, m in enumerate(gm) if m.get("event") == "screen"), default=-1)
+            if any(m.get("event") == "select" for m in gm[last_screen + 1:]):
+                break
+            QTest.qWait(150)
         for _ in range(20):
             count, cur = selected()
             if cur == n:
