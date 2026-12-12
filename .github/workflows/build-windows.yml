@@ -131,6 +131,22 @@ jobs:
           $ok = Select-String -Path "$env:RUNNER_TEMP\test_out.txt" -Pattern "^UI OK" -Quiet
           if (-not $ok) { exit 1 }
 
+      - name: Аудит вікон (усі кнопки й меню)
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          PYTHONIOENCODING: utf-8
+        shell: pwsh
+        run: |
+          $p = Start-Process python -ArgumentList "-u", "tests/audit_ui.py" -NoNewWindow -PassThru `
+               -RedirectStandardOutput "$env:RUNNER_TEMP\audit_out.txt" -RedirectStandardError "$env:RUNNER_TEMP\audit_err.txt"
+          $null = $p.Handle
+          if (-not $p.WaitForExit(900000)) { Write-Host "::warning::Аудит вікон не завершився за 15 хв"; taskkill /F /T /PID $p.Id | Out-Null }
+          Get-Process | Where-Object { $_.Name -like "Godot*" -or $_.Name -like "Game*" } |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-Content "$env:RUNNER_TEMP\audit_err.txt" -ErrorAction SilentlyContinue |
+            Out-File -Append screenshots\audit_ui.txt -Encoding utf8
+
       - name: "Компілятор, крок 1: пакет гри"
         continue-on-error: true
         timeout-minutes: 5
