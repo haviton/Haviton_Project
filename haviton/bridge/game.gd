@@ -1137,6 +1137,8 @@ func _build_hud() -> void:
 	hud.offset_right = -18
 	hud.offset_top = 12
 	hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hud.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # довге завдання переноситься, а не вилазить за край
+	hud.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	hud.add_theme_font_size_override("font_size", 22)
 	hud.add_theme_color_override("font_outline_color", Color.BLACK)
 	hud.add_theme_constant_override("outline_size", 6)
