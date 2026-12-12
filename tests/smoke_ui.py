@@ -341,13 +341,17 @@ if godot_exe:
     win.godot.message.connect(lambda m: vm.append(m))
     frames_before = getattr(win.godot, "frames_received", 0)
     win.scene_tab._show_level(1)                 # рівень 2: пагорби, ставок, ліс, живі пірати
-    for _ in range(16):
+    for _ in range(80):                          # на сервері Godot малює програмно — чекаємо кілька свіжих кадрів
         QTest.qWait(250)
+        done = any(m.get("type") == "focused" for m in vm)
+        if done and getattr(win.godot, "frames_received", 0) - frames_before >= 4:
+            break
     shot(win.scene_tab, "34_scena_riven2.png")
     print("відповіді сцени:", [(m.get("type"), m.get("count")) for m in vm if m.get("type") != "pong"][-6:],
           "кадрів:", getattr(win.godot, "frames_received", 0) - frames_before)
     print("журнал Godot (сцена):", " ⏎ ".join(win.godot_log.toPlainText().splitlines()[-12:])[:1500])
     win.scene_tab._show_level(0)
+    QTest.qWait(3000)                            # сцена повертається до рівня 1 і знову «засинає»
 
     # --- вкладка «Гра»: справжня гра з рівня агента ---
     print(f"[{time.monotonic() - _T0:6.0f} с] крок: вкладка «Гра»: справжня гра з рівня агента")
