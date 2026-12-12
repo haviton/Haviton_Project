@@ -574,4 +574,20 @@ with _tf.TemporaryDirectory() as _d:
        (root / "godot" / "assets" / "sky" / "evening_sky_1k.hdr").exists(), "небо з бібліотеки потрапляє в гру")
     _agent_mod.ask = old_ask
 
+# --- Claude через підписку (Claude Code, без ключа) ---
+from haviton.core import claude_cli as _cc
+ok(_cc.parse_output('{"type":"result","subtype":"success","is_error":false,"result":"привіт",'
+                    '"usage":{"input_tokens":10,"cache_read_input_tokens":5,"output_tokens":3}}') == (True, "привіт", 15, 3),
+   "відповідь Claude Code розібрано")
+r = _cc.parse_output('{"type":"result","subtype":"success","is_error":true,"result":"Claude usage limit reached"}')
+ok(not r[0] and "ліміт" in r[1], "вичерпаний ліміт підписки пояснено людською мовою")
+ok("[КОРИСТУВАЧ]" in _cc.build_prompt("s", [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"},
+                                             {"role": "user", "content": "c"}]), "розмова зібрана в один запит")
+from haviton.connectors.ai_model import AIModelConnector as _AIM
+_m = _AIM(); _m.values["provider"] = "Claude (моя підписка)"
+ok(_m.is_free() and _m.cost(10**6, 10**6) == 0, "підписка не рахується як витрати з балансу API")
+_old_find = _cc.find_claude; _cc.find_claude = lambda: None
+ok(_m.check().status.name == "NOT_CONFIGURED", "без Claude Code — підказка, як встановити")
+_cc.find_claude = _old_find
+
 print(f"ЯДРО OK: перевірок {checks}")

@@ -207,8 +207,9 @@ class ChatPanel(QWidget):
 
     def refresh(self) -> None:
         ai = self.orc.connector("ai_model")
-        status = ai.check().status.value
-        color = theme.OK if ai.value("api_key") else theme.C["muted"]
+        res = ai.check()
+        status = res.message or res.status.value
+        color = theme.OK if res.status.name == "READY" else theme.C["muted"]
         self.model_label.setText(f"<span style='color:{color}'>●</span> {ai.value('model')}"
                                  f"<span style='color:{theme.C['muted']}'> · {ai.value('provider')}</span>")
         self.model_label.setToolTip(status)

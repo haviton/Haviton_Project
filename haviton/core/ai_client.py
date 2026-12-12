@@ -101,6 +101,10 @@ def ask(provider: str, model: str, api_key: str, system: str, messages: list[dic
             return AIReply(True, text, tin, tout)
         except Exception as exc:  # noqa: BLE001
             return AIReply(False, f"Ollama недоступна: {exc}. Запустіть Ollama й завантажте модель.")
+    if provider.startswith("Claude (моя"):
+        from . import claude_cli
+        ok, text, tin, tout = claude_cli.ask(model, system, messages)
+        return AIReply(ok, text, tin, tout)
     if not api_key:
         return AIReply(False, "Вставте API-ключ у роз'єм «ШІ-модель (мозок)» — панель «Проєкт» → «Роз'єми».")
     try:

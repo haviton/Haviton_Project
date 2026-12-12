@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from ..core.connector import CheckResult, Connector, Kind, Setting, Status
 
-PROVIDERS = ["Anthropic (Claude)", "OpenAI (GPT)", "Ollama (локально)", "Тест (без ШІ)"]
+PROVIDERS = ["Anthropic (Claude)", "Claude (моя підписка)", "OpenAI (GPT)", "Ollama (локально)", "Тест (без ШІ)"]
 
 
 @dataclass
@@ -38,7 +38,7 @@ class AIModelConnector(Connector):
         return v if v >= 0 else None
 
     def is_free(self) -> bool:
-        return self.value("provider").startswith(("Тест", "Ollama"))
+        return self.value("provider").startswith(("Тест", "Ollama", "Claude (моя"))
 
     def prices(self) -> tuple[float, float]:
         """Ціни $ за 1 млн токенів (вхід, вихід). Незрозуміле значення — типова ціна, а не нуль:
@@ -62,6 +62,13 @@ class AIModelConnector(Connector):
             return CheckResult(Status.READY, "Тестовий режим: готові відповіді без ШІ й без витрат")
         if self.value("provider").startswith("Ollama"):
             return CheckResult(Status.READY, "Локальна модель Ollama — безкоштовно (налаштування в роз'ємі Ollama)")
+        if self.value("provider").startswith("Claude (моя"):
+            from ..core import claude_cli
+            ver = claude_cli.version()
+            if not ver:
+                return CheckResult(Status.NOT_CONFIGURED, "Claude Code не встановлено. " + claude_cli.HINT)
+            return CheckResult(Status.READY, f"Через вашу підписку Claude, без ключа (Claude Code {ver}). "
+                                             "Витрачаються ліміти підписки")
         key = self.value("api_key")
         if not key:
             return CheckResult(Status.NOT_CONFIGURED, "Вставте API-ключ")

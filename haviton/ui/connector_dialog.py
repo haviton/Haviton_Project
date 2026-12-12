@@ -14,6 +14,7 @@ NUMBER_KEYS = {"budget_usd", "price_in", "price_out"}
 # Підказка, яку модель вписати, коли людина змінює постачальника
 MODEL_HINTS = {
     "Anthropic (Claude)": ("claude-opus-5-5", "назва моделі з docs.claude.com, напр. claude-opus-5-5"),
+    "Claude (моя підписка)": ("", "порожньо — модель вашої підписки; або напр. claude-sonnet-5-5"),
     "OpenAI (GPT)": ("", "назва моделі з platform.openai.com/docs/models"),
     "Ollama (локально)": ("", "модель береться з роз'єму «Ollama · локальні моделі»"),
     "Тест (без ШІ)": ("", "тестовий режим — модель не потрібна"),
@@ -89,7 +90,8 @@ class ConnectorDialog(QDialog):
         if initial:
             return
         current = model.text().strip()
-        is_other = current.startswith("claude") if provider != "Anthropic (Claude)" else not current.startswith("claude")
+        claude_ok = provider in ("Anthropic (Claude)", "Claude (моя підписка)")
+        is_other = current.startswith("claude") if not claude_ok else not current.startswith("claude")
         if not current or is_other:
             model.setText(default)
 
