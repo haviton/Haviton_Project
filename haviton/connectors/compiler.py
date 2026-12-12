@@ -92,6 +92,14 @@ application/product_name="{title}"
 
 
 @dataclass
+def _rel(p: Path, root: Path) -> str:
+    """Шлях відносно теки гри, а якщо файл поза нею (своя тека для готових ігор) — повний."""
+    try:
+        return str(Path(p).resolve().relative_to(Path(root).resolve()))
+    except ValueError:
+        return str(p)
+
+
 class CompilerConnector(Connector):
     id: str = "compiler"
     name: str = "Компілятор гри"
@@ -108,6 +116,7 @@ class CompilerConnector(Connector):
                 default=r"C:\Program Files\Inno Setup 7\ISCC.exe"),
         Setting("templates_dir", "Папка шаблонів експорту Godot (порожньо — шукати автоматично)", is_folder=True),
         Setting("publisher", "Автор гри (для інсталятора)", default="haviton"),
+        Setting("output_dir", "Тека для готових ігор (порожньо — тека гри\\builds)", is_folder=True),
     ])
 
     def is_configured(self) -> bool:
@@ -169,7 +178,13 @@ class CompilerConnector(Connector):
         n = int(meta.get("builds", 0)) + 1
         version = f"{n:02d}{dt.date.today():%d%m%Y}"
         name = safe_name(title)
-        out_dir = root / "builds" / f"{name}_{version}"
+        custom = str(self.value("output_dir") or "").strip()
+        out_base = Path(custom).expanduser() if custom else root / "builds"
+        try:
+            out_base.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return {"ok": False, "report": f"Не вдалося створити теку для готових ігор {out_base}: {exc}"}
+        out_dir = out_base / f"{name}_{version}"
         game_dir = out_dir / name
         if out_dir.exists():
             shutil.rmtree(out_dir, ignore_errors=True)
@@ -233,8 +248,8 @@ class CompilerConnector(Connector):
 
         meta["builds"] = n
         meta.setdefault("build_history", []).append({"version": version, "date": dt.datetime.now().isoformat(timespec="seconds"),
-                                                     "exe": str(exe.relative_to(root)),
-                                                     "installer": str(Path(installer).relative_to(root)) if installer else ""})
+                                                     "exe": _rel(exe, root),
+                                                     "installer": _rel(Path(installer), root) if installer else ""})
         safe_io.write_json(meta_path, meta, backup=True)
         return {"ok": True, "exe": str(exe), "installer": installer, "version": version, "folder": str(out_dir),
                 "report": f"Гру зібрано: версія {version}" + (" · є інсталятор" if installer else "")}
