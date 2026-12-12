@@ -64,9 +64,22 @@ def fake_exec(self, *a, **k):
     if _depth[0] == 0:
         _depth[0] += 1
         try:
-            for b in self.findChildren(QPushButton):
+            texts_done = set()
+            for _round in range(40):        # діалог може перебудувати кнопки після натискання — беремо їх заново
+                pending = []
+                for b in self.findChildren(QPushButton):
+                    try:
+                        t = b.text().strip()
+                        if t and t not in texts_done and b.isVisible() and b.isEnabled():
+                            pending.append(b)
+                    except RuntimeError:
+                        continue
+                if not pending:
+                    break
+                b = pending[0]
                 t = b.text().strip()
-                if not t or not b.isVisible() or not b.isEnabled() or any(s in t for s in SKIP_DIALOG_BUTTONS):
+                texts_done.add(t)
+                if any(s in t for s in SKIP_DIALOG_BUTTONS):
                     continue
                 prev = current[0]
                 current[0] = f"{title} → {t}"
@@ -100,6 +113,7 @@ QMessageBox.question = _msg("питання")
 QMessageBox.information = _msg("інфо")
 QMessageBox.warning = _msg("попередження")
 QMessageBox.critical = _msg("помилка")
+QMessageBox.about = _msg("про програму")
 QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: ("", ""))
 QFileDialog.getOpenFileNames = staticmethod(lambda *a, **k: ([], ""))
 QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: ("", ""))
@@ -141,11 +155,12 @@ from haviton.ui.main_window import MainWindow  # noqa: E402
 
 mw_mod.subprocess.Popen = _NoPopen        # «Відкрити теку» не запускає провідник
 
-SKIP_ACTIONS = ("Вийти", "Старт агента", "Один крок", "Зібрати гру", "Грати")
+SKIP_ACTIONS = ("Вийти", "Вихід", "Старт агента", "Один крок", "Зібрати гру", "Грати")
 
 
 def run_action(name, fn):
     current[0] = name
+    faulthandler.dump_traceback_later(120, exit=True, file=OUT)    # одна дія не може висіти довше 2 хв
     t0 = time.monotonic()
     n_err = len(ERRORS)
     try:
@@ -155,6 +170,7 @@ def run_action(name, fn):
             QTest.qWait(50)
     except Exception:  # noqa: BLE001
         hook(*sys.exc_info())
+    faulthandler.cancel_dump_traceback_later()
     dt = time.monotonic() - t0
     mark = "⛔" if len(ERRORS) > n_err else "✓"
     say(f"{mark} {name}" + (f"  ({dt:.1f} с — повільно)" if dt > 3 else ""))
@@ -246,6 +262,7 @@ if godot:
 ai = win.orc.connector("ai_model")
 ai.values["provider"] = "Тест (без ШІ)"
 
+OUT.write(f"(дія, що зависла б, буде видна внизу файла)\n")
 say(f"Аудит вікон Haviton · {time.strftime('%Y-%m-%d %H:%M')}")
 # --- прохід 1: без гри ---
 walk_menus(win, "без гри")

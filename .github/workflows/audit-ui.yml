@@ -1,0 +1,45 @@
+name: Аудит вікон Haviton
+
+# Швидкий окремий запуск обходу всіх кнопок і меню: вручну або комітом зі словом [audit].
+on:
+  workflow_dispatch:
+  push:
+    branches: [haviton-station]
+
+permissions:
+  contents: write
+
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[audit]')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Встановити залежності
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Обійти всі кнопки й меню
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          PYTHONIOENCODING: utf-8
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force screenshots | Out-Null
+          python -u tests/audit_ui.py 2> "$env:RUNNER_TEMP\audit_err.txt"
+          Get-Content "$env:RUNNER_TEMP\audit_err.txt" -ErrorAction SilentlyContinue | Out-File -Append screenshots\audit_ui.txt -Encoding utf8
+      - name: Зберегти звіт у гілку audit
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "audit"
+          git init -q -b audit $dir
+          Copy-Item screenshots\audit_ui.txt $dir
+          git -C $dir add -A
+          git -C $dir -c user.name="haviton-bot" -c user.email="haviton@users.noreply.github.com" commit -q -m "Аудит вікон ${{ github.run_number }}"
+          git -C $dir push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" audit
