@@ -54,7 +54,7 @@ MAX_FETCH = 6        # скільки моделей Haviton сам шукає �
 MAX_FACES = 150_000  # важчі моделі гальмуватимуть гру на звичайному комп'ютері
 MODEL_LIBS = ("polypizza", "sketchfab", "polyhaven")   # у такому порядку: спершу низькополігональні
 ROLES = {"player", "enemy", "goal", "pickup", "hazard", "ground", "obstacle", "decor", "terrain", "water", "npc",
-         "item", "checkpoint", "boss"}
+         "item", "checkpoint", "boss", "critter"}
 SKIES = {"day", "evening", "night", "fog"}
 MOODS = {"calm", "happy", "tense", "mystery", "epic"}
 SFX = ["step", "jump", "coin", "win", "lose", "click", "hit", "splash"]
@@ -497,9 +497,11 @@ class Agent:
             '"music": "calm|happy|tense|mystery|epic або '
             'назва музики з бібліотеки", "sounds": {"coin": "назва звуку з бібліотеки", ...} (необов’язково), '
             '"cutscene": ["кадр історії 1", "кадр 2"] (лише для ПЕРШОГО рівня розділу), "outro": "чим закінчився розділ" '
-            '(лише для ОСТАННЬОГО рівня розділу), "hearts": 3, '
+            '(лише для ОСТАННЬОГО рівня розділу), "hearts": 3, "weather": "none|rain|snow", "day_cycle": 0, '
+            '"quest_steps": [{"text": "Знайди 3 моркви", "item": "Морква", "count": 3}, {"text": "Поговори з бабусею", '
+            '"talk": "Бабуся"}, {"text": "Прожени вовка", "defeat": "Вовк"}] (необов’язково), '
             '"notes": "що зроблено", "objects": [{"id": "унікальна_назва", "role": "player|enemy|boss|goal|pickup|hazard|'
-            'ground|obstacle|decor|terrain|water|npc|item|checkpoint", "shape": "box|sphere|cylinder|capsule|plane|tree|pine|rock|bush|'
+            'ground|obstacle|decor|terrain|water|npc|item|checkpoint|critter", "shape": "box|sphere|cylinder|capsule|plane|tree|pine|rock|bush|'
             'character", "size": [x, y, z], "color": "#rrggbb", '
             '"position": [x, y, z], "patrol": [dx, dy, dz], "speed": 0.3} або замість shape/size/color — '
             '"asset": "назва моделі", "script": "scripts/назва.gd" (необов’язково)], '
@@ -512,6 +514,13 @@ class Agent:
             "клавішею J чи кліком: ворог має \"hp\" (типово 1). boss — сильний ворог наприкінці розділу: \"name\", "
             "\"hp\" 3–8, більший size, сам женеться за героєм; поки бос живий, ціль рівня не зараховується. Боса став "
             "лише на останній рівень розділу, і не в кожному розділі.\n"
+            "ЖИВА ПРИРОДА: \"weather\": \"rain\" чи \"snow\" — дощ чи сніг; \"day_cycle\": 240 — день і ніч "
+            "змінюються за 240 секунд (0 — небо як у sky). Дерева й кущі гра сама гойдає на вітрі. critter — тварина-"
+            "мешканець (shape animal + kind), що сама блукає довкола (\"radius\": метри) і тікає від героя; додавай 1–4 "
+            "у природні рівні, щоб світ був живим.\n"
+            "ЗАВДАННЯ З КРОКІВ: \"quest_steps\" — 2–4 кроки по черзі: item+count — зібрати предмети (поклади стільки "
+            "role item з цією назвою), talk — поговорити з npc (точне ім'я), defeat — перемогти ворога чи боса (точне "
+            "name). Поки кроки не виконано, ціль рівня не зараховується. Гравець бачить крок у рядку зверху, I — список.\n"
             "СЦЕНКИ: \"cutscene\" — 2–4 короткі кадри історії перед розділом (що сталося, куди й навіщо йде герой), "
             "лише в першому рівні розділу; \"outro\" — 1–2 речення, чим закінчився розділ, лише в останньому.\n"
             "ІСТОРІЯ В РІВНІ: \"quest\": \"коротке завдання рівня\" (видно гравцеві). npc — персонаж, з яким можна "
@@ -711,6 +720,26 @@ class Agent:
                 lvl["cutscene"] = [str(x).strip()[:300] for x in cs[:5] if str(x).strip()]
             if str(data.get("outro", "") or (old or {}).get("outro", "")).strip():
                 lvl["outro"] = str(data.get("outro") or old.get("outro")).strip()[:300]
+            weather = str(data.get("weather", "") or (old or {}).get("weather", "")).lower()
+            if weather in ("rain", "snow"):
+                lvl["weather"] = weather
+            dc = data.get("day_cycle", (old or {}).get("day_cycle", 0))
+            if isinstance(dc, (int, float)) and not isinstance(dc, bool) and 30 <= dc <= 3600:
+                lvl["day_cycle"] = int(dc)
+            steps = data.get("quest_steps") or (old or {}).get("quest_steps") or []
+            clean = []
+            for st in steps if isinstance(steps, list) else []:
+                if isinstance(st, dict) and str(st.get("text", "")).strip():
+                    c = {"text": str(st["text"]).strip()[:100]}
+                    for k in ("item", "talk", "defeat"):
+                        if str(st.get(k, "")).strip():
+                            c[k] = str(st[k]).strip()[:40]
+                            break
+                    if "item" in c:
+                        c["count"] = max(1, min(20, int(st.get("count", 1)))) if str(st.get("count", 1)).isdigit() else 1
+                    clean.append(c)
+            if clean:
+                lvl["quest_steps"] = clean[:6]
             if isinstance(data.get("hearts"), (int, float)) and 1 <= int(data["hearts"]) <= 10:
                 lvl["hearts"] = int(data["hearts"])
             if str(data.get("quest", "")).strip():
@@ -883,6 +912,8 @@ class Agent:
             if o.get("dialog"):
                 lines = o["dialog"] if isinstance(o["dialog"], list) else [o["dialog"]]
                 extra["dialog"] = [str(x)[:240] for x in lines[:8] if str(x).strip()]
+            if isinstance(o.get("radius"), (int, float)) and role == "critter":
+                extra["radius"] = max(1.0, min(30.0, float(o["radius"])))
             if isinstance(o.get("hp"), (int, float)) and role in ("enemy", "boss"):
                 extra["hp"] = max(1, min(50, int(o["hp"])))
             if str(o.get("behavior", "")).lower() == "chase":
@@ -922,6 +953,9 @@ class Agent:
             if kind or shape == "animal":      # «shape: rabbit» чи «shape: animal, kind: заєць»
                 shape = "animal"
                 extra["kind"] = kind or "rabbit"
+            if role == "critter" and shape != "animal" and not o.get("asset"):
+                shape = "animal"
+                extra["kind"] = animal_kind(str(o.get("name", ""))) or "rabbit"
             shape = shape if shape in SHAPES else "box"
             size = [max(0.02, float(v)) for v in (o.get("size") or [1, 1, 1])[:3]]
             while len(size) < 3:

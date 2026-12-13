@@ -78,7 +78,7 @@ var menu_items := []              # [{button, action, kind}]
 var menu_index := 0
 var menu_back := ""               # куди веде Esc з поточного екрана
 var screen := ""
-var settings := {"sfx": 0.8, "music": 0.6, "fullscreen": false, "quality": 2}
+var settings := {"sfx": 0.8, "music": 0.6, "fullscreen": false, "quality": 2, "minimap": true}
 var key_binds := {}               # дія → фізична клавіша, яку обрав гравець
 var _defaults := {}               # дія → клавіші за замовчуванням
 var _binding := ""                # дія, для якої чекаємо нову клавішу
@@ -143,6 +143,26 @@ var boss_label: Label
 var save_data := {}
 var _slides := []                 # кадри сценки перед розділом
 var _slide := 0
+# --- жива природа й інтерфейс гри
+var day_cycle := 0.0              # секунд на добу (0 — без зміни дня й ночі)
+var _day_t := 0.3                 # 0..1: 0.25 — полудень, 0.75 — північ
+var weather: CPUParticles3D
+var _weather_kind := ""
+var swayers := []                 # дерева й кущі, що гойдаються на вітрі: [{n, p, a}]
+var critters := []                # тварини-мешканці: [{node, home, target, wait, speed, radius}]
+var minimap: SubViewportContainer
+var mini_cam: Camera3D
+var _mini_timer := 0.0
+var quest_steps := []             # [{text, item, count, talk, defeat}]
+var quest_step := 0
+var _talked := []
+var _defeated := []
+const DAY_TOP := Color(0.32, 0.52, 0.88)
+const DAY_HOR := Color(0.70, 0.80, 0.92)
+const EVE_TOP := Color(0.32, 0.30, 0.55)
+const EVE_HOR := Color(0.98, 0.62, 0.42)
+const NIGHT_TOP := Color(0.02, 0.03, 0.09)
+const NIGHT_HOR := Color(0.10, 0.13, 0.25)
 
 # звук
 var sfx := {}                     # назва → AudioStream
@@ -244,6 +264,8 @@ func _setup_input() -> void:
 	_add_action("hv_pause", [KEY_ESCAPE, KEY_P])
 	_add_action("hv_interact", [KEY_F])
 	_add_action("hv_attack", [KEY_J, KEY_K])
+	_add_action("hv_inventory", [KEY_I, KEY_TAB])
+	_add_action("hv_map", [KEY_M])
 	var click := InputEventMouseButton.new()      # удар і лівою кнопкою миші
 	click.button_index = MOUSE_BUTTON_LEFT
 	InputMap.action_add_event("hv_attack", click)
@@ -257,6 +279,7 @@ func _setup_input() -> void:
 	_add_joy("hv_accept", [JOY_BUTTON_A])
 	_add_joy("hv_interact", [JOY_BUTTON_X])
 	_add_joy("hv_attack", [JOY_BUTTON_Y, JOY_BUTTON_RIGHT_SHOULDER])
+	_add_joy("hv_inventory", [JOY_BUTTON_LEFT_SHOULDER])
 	_add_joy("hv_pause", [JOY_BUTTON_START, JOY_BUTTON_B])
 	_add_joy("hv_restart", [JOY_BUTTON_BACK])
 	_add_joy("hv_cam_left", [[JOY_AXIS_RIGHT_X, -1.0]])
@@ -471,6 +494,15 @@ func _build_level() -> bool:
 	var lv: Dictionary = levels[level_index]
 	level_title = str(lv.get("title", ""))
 	quest = str(lv.get("quest", ""))
+	quest_steps = []
+	for st in lv.get("quest_steps", []):
+		if typeof(st) == TYPE_DICTIONARY and str(st.get("text", "")) != "":
+			quest_steps.append(st)
+	quest_step = 0
+	day_cycle = clampf(float(lv.get("day_cycle", 0)), 0.0, 3600.0)
+	if day_cycle > 0.0 and lv.get("day_cycle", 0) is bool:
+		day_cycle = 240.0
+	_weather_kind = str(lv.get("weather", ""))
 	_apply_sky(str(lv.get("sky", "day")))
 	var objects := []
 	for o in lv.get("objects", []):
@@ -642,6 +674,19 @@ func _build_level() -> bool:
 				h.position = pos
 				h.body_entered.connect(_on_hazard.bind(h))
 				node = h
+			"critter":                       # тварина-мешканець: сама блукає довкола, нікому не шкодить
+				var co: Dictionary = o.duplicate()
+				if str(co.get("shape", "")) != "animal" and not co.has("asset"):
+					co["shape"] = "animal"
+				var holder := Node3D.new()
+				var cvis := _character_visual(co, false)
+				holder.add_child(cvis)
+				add_child(holder)
+				holder.position = pos
+				critters.append({"node": holder, "home": pos, "target": pos, "wait": randf_range(0.5, 2.0),
+					"speed": clampf(float(o.get("speed", 1.2)), 0.2, 6.0), "radius": clampf(float(o.get("radius", 4.0)), 1.0, 30.0)})
+				_register_rig(cvis, holder, "critter")
+				node = holder
 			"decor":
 				var visual := _mesh_for(o)
 				add_child(visual)
@@ -666,12 +711,25 @@ func _build_level() -> bool:
 					var need := str(o["requires"])
 					gates.append({"body": body, "requires": need})
 					near.body_entered.connect(_on_gate.bind(body, need))
+		if node and str(o.get("shape", "")) in ["tree", "pine", "bush"]:
+			var sv: Node3D = node
+			if node is CollisionObject3D:
+				for ch in node.get_children():
+					if ch is Node3D and not ch is CollisionShape3D:
+						sv = ch
+						break
+			var amp: float = {"tree": 0.022, "pine": 0.012, "bush": 0.035}[str(o["shape"])]
+			swayers.append({"n": sv, "p": randf() * TAU, "a": amp})
 		if node and o.has("script"):
 			_attach_script(node, str(o["script"]))
 	var cp_key := "hv_cp_%d" % level_index
 	if player and Engine.has_meta(cp_key) and not autotest:     # «Спробувати знову» — з контрольної точки
 		var cpv = Engine.get_meta(cp_key)
 		player.position = Vector3(float(cpv[0]), float(cpv[1]) + 1.0, float(cpv[2]))
+	_setup_weather(_weather_kind)
+	if day_cycle > 0.0:
+		_day_t = 0.3
+		_apply_daylight()
 	max_hearts = clampi(int(level_doc.get("hearts", 3)), 1, 10)
 	hearts = max_hearts
 	_restore_save()
@@ -980,6 +1038,8 @@ func _play_clip(r: Dictionary, speed: float, air: bool) -> void:
 	var ap: AnimationPlayer = r["anim"]
 	var names := ap.get_animation_list()
 	var keys := ["jump"] if air else (["run", "walk"] if speed > 0.3 else ["idle"])
+	if r["kind"] == "player" and _swing > 0.0:
+		keys = ["attack", "punch", "slash", "hit"] + keys
 	var want := ""
 	for key in keys:
 		for n in names:
@@ -1265,6 +1325,7 @@ func _build_hud() -> void:
 	hint.add_theme_color_override("font_outline_color", Color.BLACK)
 	hint.add_theme_constant_override("outline_size", 5)
 	layer.add_child(hint)
+	_build_minimap(layer)
 	boss_label = Label.new()                  # смужка здоров'я боса — вгорі по центру
 	boss_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	boss_label.offset_top = 14
@@ -1328,8 +1389,13 @@ func _update_hud() -> void:
 	if coins_total > 0:
 		parts.append("Монети: %d / %d" % [coins, coins_total])
 	if not inventory.is_empty():
-		parts.append("Предмети: " + ", ".join(inventory))
-	hud.text = "  ·  ".join(parts) + ("\nЗавдання: " + quest if quest != "" else "")
+		parts.append("Предмети: " + ", ".join(_inventory_lines()))
+	var task := quest
+	if quest_step < quest_steps.size():
+		task = "(%d/%d) %s" % [quest_step + 1, quest_steps.size(), _step_text(quest_steps[quest_step])]
+	elif not quest_steps.is_empty():
+		task = "виконано ✓ — до цілі!"
+	hud.text = "  ·  ".join(parts) + ("\nЗавдання: " + task if task != "" else "")
 	hud.visible = state == "play"
 	if hint:
 		hint.visible = state == "play"
@@ -1400,6 +1466,7 @@ func _dialog_input() -> void:
 
 
 func _end_dialog() -> void:
+	_quest_check({"talk": str(_dialog.get("name", ""))})
 	dialog_panel.visible = false
 	_dialog = {}
 	state = "play"
@@ -1417,6 +1484,7 @@ func _on_item(body: Node, node: Area3D, item_name: String) -> void:
 	node.queue_free()
 	play_sound("coin", 0.8)
 	_hint("Знайдено: " + item_name)
+	_quest_check({"item": item_name})
 	_write_save()
 	_update_hud()
 	_send({"type": "game", "event": "item", "item": item_name})
@@ -1439,6 +1507,9 @@ func _on_gate(body: Node, gate: StaticBody3D, need: String) -> void:
 
 func _on_goal(body: Node, goal: Area3D) -> void:
 	if body != player or state != "play":
+		return
+	if not autotest and quest_step < quest_steps.size():
+		_hint("Спершу: " + _step_text(quest_steps[quest_step]))
 		return
 	if not autotest:
 		for e in enemies:
@@ -1475,6 +1546,207 @@ func _sees(n: Node3D, sight: float) -> bool:
 		player.global_position + Vector3(0, 0.4, 0))
 	q.exclude = [player.get_rid()]
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
+# ------------------------------------------------------------------ жива природа
+func _nature(delta: float) -> void:
+	for sw in swayers:                    # вітер гойдає дерева й кущі
+		var n = sw["n"]
+		if is_instance_valid(n):
+			n.rotation.z = sin(_anim_time * 1.4 + float(sw["p"])) * float(sw["a"])
+			n.rotation.x = cos(_anim_time * 1.1 + float(sw["p"])) * float(sw["a"]) * 0.6
+	if day_cycle > 0.0 and state == "play":
+		_day_t = fmod(_day_t + delta / day_cycle, 1.0)
+		_apply_daylight()
+	if weather and player:
+		weather.global_position = player.global_position + Vector3(0, 9, 0)
+
+
+func _apply_daylight() -> void:
+	## Зміна дня й ночі: сонце ходить по небу, небо й світло плавно змінюють колір.
+	if sun == null or env == null:
+		return
+	var elev := sin(_day_t * TAU)                       # 1 — полудень, -1 — північ
+	var d := clampf(elev * 2.5 + 0.35, 0.0, 1.0)         # скільки «дня»
+	var dusk := clampf(1.0 - absf(elev) * 4.0, 0.0, 1.0) # світанок / захід
+	if sky_mat:
+		sky_mat.sky_top_color = NIGHT_TOP.lerp(DAY_TOP, d).lerp(EVE_TOP, dusk * 0.6)
+		sky_mat.sky_horizon_color = NIGHT_HOR.lerp(DAY_HOR, d).lerp(EVE_HOR, dusk * 0.7)
+	sun.rotation_degrees.x = -clampf(elev, 0.06, 1.0) * 75.0 - 4.0
+	sun.light_energy = lerpf(0.28, 1.15, d)
+	sun.light_color = Color(0.6, 0.7, 1.0).lerp(Color(1, 0.97, 0.92), d).lerp(Color(1.0, 0.7, 0.45), dusk * 0.6)
+	env.ambient_light_energy = lerpf(0.4, 1.0, d)
+
+
+func _setup_weather(kind: String) -> void:
+	if kind != "rain" and kind != "snow":
+		return
+	var low := int(settings.get("quality", 2)) == 0
+	weather = CPUParticles3D.new()
+	weather.local_coords = false
+	weather.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	weather.emission_box_extents = Vector3(16, 0.5, 16)
+	weather.direction = Vector3(0, -1, 0)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if kind == "rain":
+		var q := QuadMesh.new()
+		q.size = Vector2(0.03, 0.55)
+		mat.albedo_color = Color(0.78, 0.85, 1.0, 0.5)
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+		q.material = mat
+		weather.mesh = q
+		weather.amount = 260 if low else 700
+		weather.lifetime = 1.1
+		weather.gravity = Vector3(0, -30, 0)
+		weather.initial_velocity_min = 8.0
+		weather.initial_velocity_max = 11.0
+		weather.spread = 4.0
+		if not env.fog_enabled:          # у дощ — легкий туман і менше сонця
+			env.fog_enabled = true
+			env.fog_light_color = Color(0.62, 0.66, 0.72)
+			env.fog_density = 0.012
+		sun.light_energy *= 0.6
+	else:
+		var sph := SphereMesh.new()
+		sph.radius = 0.045
+		sph.height = 0.09
+		sph.radial_segments = 6
+		sph.rings = 3
+		mat.albedo_color = Color(1, 1, 1, 0.9)
+		sph.material = mat
+		weather.mesh = sph
+		weather.amount = 220 if low else 600
+		weather.lifetime = 8.0
+		weather.gravity = Vector3(0, -0.9, 0)
+		weather.initial_velocity_min = 0.4
+		weather.initial_velocity_max = 1.0
+		weather.spread = 35.0
+	add_child(weather)
+	weather.emitting = true
+
+
+func _move_critters(delta: float) -> void:
+	for c in critters:
+		if not is_instance_valid(c["node"]):
+			continue
+		var n: Node3D = c["node"]
+		if player and n.global_position.distance_to(player.global_position) < 2.2:
+			var away: Vector3 = n.global_position - player.global_position       # тікає від героя
+			away.y = 0.0
+			c["target"] = n.position + away.normalized() * 3.0
+			c["wait"] = 0.0
+		if float(c["wait"]) > 0.0:
+			c["wait"] = float(c["wait"]) - delta
+			continue
+		var to: Vector3 = c["target"] - n.position
+		to.y = 0.0
+		if to.length() < 0.3:
+			var r := float(c["radius"])
+			c["target"] = c["home"] + Vector3(randf_range(-r, r), 0, randf_range(-r, r))
+			c["wait"] = randf_range(1.0, 3.5)
+			continue
+		n.position += to.normalized() * float(c["speed"]) * delta
+		n.rotation.y = lerp_angle(n.rotation.y, atan2(-to.x, -to.z), 8.0 * delta)
+
+
+# ------------------------------------------------------------------ мінікарта, предмети, завдання
+func _build_minimap(layer: CanvasLayer) -> void:
+	if autotest:
+		return
+	minimap = SubViewportContainer.new()
+	minimap.stretch = true
+	minimap.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	minimap.offset_left = 14
+	minimap.offset_right = 184
+	minimap.offset_top = -214
+	minimap.offset_bottom = -44
+	var vp := SubViewport.new()
+	vp.size = Vector2i(170, 170)
+	vp.world_3d = get_viewport().find_world_3d()
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	minimap.add_child(vp)
+	mini_cam = Camera3D.new()
+	mini_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	mini_cam.size = 42.0
+	mini_cam.far = 200.0
+	vp.add_child(mini_cam)
+	var arrow := Label.new()              # герой — стрілка по центру
+	arrow.name = "Arrow"
+	arrow.text = "▲"
+	arrow.add_theme_font_size_override("font_size", 18)
+	arrow.add_theme_color_override("font_color", ACCENT)
+	arrow.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	arrow.add_theme_constant_override("outline_size", 5)
+	arrow.position = Vector2(77, 72)
+	arrow.pivot_offset = Vector2(8, 13)
+	minimap.add_child(arrow)
+	minimap.visible = false
+	layer.add_child(minimap)
+
+
+func _update_minimap(delta: float) -> void:
+	if minimap == null or mini_cam == null:
+		return
+	minimap.visible = state == "play" and bool(settings.get("minimap", true)) and player != null
+	if not minimap.visible:
+		return
+	_mini_timer -= delta
+	if _mini_timer > 0.0:
+		return
+	_mini_timer = 0.15                    # карта оновлюється 6–7 разів на секунду — не гальмує гру
+	mini_cam.global_position = player.global_position + Vector3(0, 60, 0)
+	mini_cam.rotation = Vector3(-PI * 0.5, cam_yaw, 0)
+	(minimap.get_child(0) as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE
+	var arrow := minimap.get_node_or_null("Arrow")
+	if arrow:
+		arrow.rotation = cam_yaw - player.rotation.y
+
+
+func _inventory_lines() -> Array:
+	var counts := {}
+	for it in inventory:
+		counts[str(it)] = int(counts.get(str(it), 0)) + 1
+	var out := []
+	for k in counts:
+		out.append(k if int(counts[k]) == 1 else "%s ×%d" % [k, counts[k]])
+	return out
+
+
+func _step_text(st: Dictionary) -> String:
+	var t := str(st.get("text", ""))
+	var need := int(st.get("count", 1))
+	if str(st.get("item", "")) != "" and need > 1:
+		t += " (%d/%d)" % [mini(inventory.count(str(st["item"])), need), need]
+	return t
+
+
+func _quest_check(ev: Dictionary) -> void:
+	## Багатокрокове завдання: «знайди 3 моркви» → «поговори з бабусею» → «перемож вовка».
+	if ev.has("talk") and str(ev["talk"]) != "":
+		_talked.append(str(ev["talk"]))
+	if ev.has("defeat"):
+		_defeated.append(str(ev["defeat"]))
+	var advanced := false
+	while quest_step < quest_steps.size():
+		var st: Dictionary = quest_steps[quest_step]
+		var done := false
+		if str(st.get("item", "")) != "":
+			done = inventory.count(str(st["item"])) >= int(st.get("count", 1))
+		elif str(st.get("talk", "")) != "":
+			done = str(st["talk"]) in _talked
+		elif str(st.get("defeat", "")) != "":
+			done = str(st["defeat"]) in _defeated
+		if not done:
+			break
+		quest_step += 1
+		advanced = true
+	if advanced:
+		play_sound("coin", 1.35)
+		_hint("Виконано! " + ("Далі: " + _step_text(quest_steps[quest_step]) if quest_step < quest_steps.size()
+			else "Усі кроки завдання виконано — до цілі!"), 2.6)
+	_update_hud()
 
 
 # ------------------------------------------------------------------ здоров'я й бій
@@ -1565,6 +1837,7 @@ func _damage_enemy(e: Dictionary, dir: Vector3) -> void:
 		n.queue_free()
 		play_sound("coin", 0.6)
 		_hint(("Боса «%s» переможено!" % str(e["name"])) if e["boss"] else "Ворога переможено", 1.8)
+		_quest_check({"defeat": str(e["name"])})
 	_update_hud()
 
 
@@ -1699,6 +1972,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_invuln = maxf(_invuln - delta, 0.0)
 	_attack_cd = maxf(_attack_cd - delta, 0.0)
+	_move_critters(delta)
 	for e in enemies:
 		if not is_instance_valid(e["node"]):
 			continue
@@ -1797,6 +2071,14 @@ func _handle_process(delta: float) -> void:
 		for ch in player.get_children():
 			if ch is Node3D and not ch is CollisionShape3D:
 				(ch as Node3D).visible = not blink
+	_nature(delta)
+	_update_minimap(delta)
+	if not autotest and state == "play" and screen == "":
+		if _tap("hv_inventory"):
+			_show_screen("inventory")
+		elif _tap("hv_map") and minimap:
+			settings["minimap"] = not bool(settings.get("minimap", true))
+			_save_settings()
 	if Input.is_action_pressed("hv_cam_left"):
 		cam_yaw += 1.8 * delta
 	if Input.is_action_pressed("hv_cam_right"):
@@ -1841,6 +2123,7 @@ func _load_settings() -> void:
 		unlocked = clampi(int(cfg.get_value("progress", "unlocked", 1)), 1, 99)
 		settings["fullscreen"] = bool(cfg.get_value("video", "fullscreen", false))
 		settings["quality"] = clampi(int(cfg.get_value("video", "quality", 2)), 0, 2)
+		settings["minimap"] = bool(cfg.get_value("video", "minimap", true))
 		for pair in BIND_ACTIONS:
 			var code := int(cfg.get_value("keys", str(pair[0]), 0))
 			if code > 0:
@@ -1855,6 +2138,7 @@ func _save_settings() -> void:
 	cfg.set_value("progress", "unlocked", unlocked)
 	cfg.set_value("video", "fullscreen", settings["fullscreen"])
 	cfg.set_value("video", "quality", settings["quality"])
+	cfg.set_value("video", "minimap", settings["minimap"])
 	for act in key_binds:
 		cfg.set_value("keys", act, key_binds[act])
 	cfg.save(SETTINGS_PATH)
@@ -2174,6 +2458,20 @@ func _show_screen(kind: String, text: String = "") -> void:
 				_add_item("Почати", "begin")
 			_add_item("Головне меню", "to_menu")
 			menu_back = "to_menu"
+		"inventory":
+			state = "pause"
+			menu_title.text = "Предмети й завдання"
+			var inv := _inventory_lines()
+			var lines := ["Предмети: " + (", ".join(inv) if not inv.is_empty() else "поки нічого")]
+			if not quest_steps.is_empty():
+				lines.append("")
+				for i in quest_steps.size():
+					lines.append(("✓ " if i < quest_step else ("▶ " if i == quest_step else "· ")) + _step_text(quest_steps[i]))
+			elif quest != "":
+				lines.append("\nЗавдання: " + quest)
+			menu_text.text = "\n".join(lines)
+			_add_item("Назад до гри", "resume")
+			menu_back = "resume"
 		"levels":
 			menu_title.text = "Рівні"
 			menu_text.text = "Пройдіть рівень, щоб відкрити наступний"
@@ -2239,7 +2537,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	for act in ["hv_forward", "hv_back", "hv_left", "hv_right", "hv_accept", "hv_jump", "hv_pause", "hv_restart",
-			"hv_interact", "hv_attack"]:
+			"hv_interact", "hv_attack", "hv_inventory", "hv_map"]:
 		if event.is_action_pressed(act):
 			_taps.append(act)
 			if act == "hv_jump":

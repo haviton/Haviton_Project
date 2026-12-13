@@ -475,6 +475,13 @@ if godot_exe:
     assert wait_screen("play"), f"гра не почалася з меню: {screens()}"
     QTest.qWait(800)
     shot(win.game_tab, "38_sertsia.png")           # серця героя в рядку зверху
+    press("attack", 500)                           # удар (J) — у грі нічого не має зламатися
+    press("inventory", 300)                        # I — предмети й кроки завдання
+    assert wait_screen("inventory"), f"екран предметів не відкрився: {screens()}"
+    QTest.qWait(1200)
+    shot(win.game_tab, "39_predmety.png")
+    press("accept", 300)
+    assert wait_screen("play"), f"з предметів мало повернути в гру: {screens()}"
     QTest.qWait(1500)
     press("interact", 400)                        # F — поговорити з капітаном поруч
     assert wait_screen("dialog"), f"розмова з персонажем не почалася: {screens()}"

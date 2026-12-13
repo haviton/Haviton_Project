@@ -163,7 +163,8 @@ def answer(system: str, prompt: str) -> str:
              "dialog": ["Джиме, скриня біля маяка замкнена.", "Ключ загубили на стежці — знайди його!"]},
             {"id": "key", "role": "item", "item": "Ключ", "shape": "box", "size": [0.35, 0.2, 0.15], "color": "#ffcc33",
              "position": [0, 0.5, -4.5]},
-            {"id": "bunny", "role": "decor", "shape": "заєць", "size": [0.5, 0.45, 0.7], "position": [1.8, 0.23, 0.8]},
+            {"id": "bunny", "role": "critter", "shape": "заєць", "size": [0.5, 0.45, 0.7], "position": [1.8, 0.23, 0.8],
+             "radius": 3},
             {"id": "gull", "role": "decor", "shape": "animal", "kind": "bird", "size": [0.4, 0.4, 0.5],
              "position": [-2.6, 0.2, -2.0]},
             {"id": "camp", "role": "checkpoint", "shape": "box", "size": [0.4, 1.8, 0.4], "position": [0, 0.9, -7.5]},
@@ -176,6 +177,9 @@ def answer(system: str, prompt: str) -> str:
         return json.dumps({
             "title": "Берег", "sky": "day", "music": "calm", "quest": "Знайди ключ і відчини браму до скрині",
             "cutscene": ["Шхуна кинула якір біля Острова скарбів.", "Джим першим ступає на берег."],
+            "day_cycle": 120,
+            "quest_steps": [{"text": "Поговори з капітаном", "talk": "Капітан Смолетт"},
+                            {"text": "Знайди ключ від брами", "item": "Ключ", "count": 1}],
             "notes": "Прототип рівня: стежка, герой, патрульні, ящики-укриття, маяк і скриня.",
             "objects": objects,
             "scripts": [{"path": "scripts/coin_spin.gd", "code": SPIN_BROKEN if broken else SPIN_OK}],
@@ -211,6 +215,7 @@ def _level_path() -> dict:
         objects.append({"id": f"coin2_{i + 1}", "role": "pickup", "shape": "cylinder", "size": [0.5, 0.08, 0.5],
                         "color": "#ffd23f", "position": [0, 0.6, z], "script": "scripts/coin_spin.gd"})
     return {"title": "Стежка до маяка", "sky": "evening", "music": "tense", "quest": "Прослизни повз піратів до воріт маяка",
+            "weather": "rain",
             "outro": "Джим дістався маяка — попереду найважче.",
             "notes": "Пагорби й ліс, ставок збоку, два пірати-патрульні, ворота маяка — ціль.", "objects": objects}
 
