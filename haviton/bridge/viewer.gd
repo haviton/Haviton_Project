@@ -497,9 +497,11 @@ func _aabb(n: Node) -> AABB:
 
 
 func _frame_all() -> void:
+	## Камера охоплює все, що стоїть у рівні; великі пагорби й воду — лише якщо крім них нічого немає.
 	var box := AABB()
 	var first := true
-	for n in models.values():
+	var gameplay := models.values().filter(func(n): return not str(n.get_meta("role", "")) in FIXED_ROLES)
+	for n in (gameplay if not gameplay.is_empty() else models.values()):
 		var b := _aabb(n)
 		if b.size == Vector3.ZERO:
 			continue
