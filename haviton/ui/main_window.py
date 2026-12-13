@@ -163,7 +163,7 @@ class MainWindow(QMainWindow):
         tb.addWidget(logo)
 
         self.project_combo = QComboBox()
-        self.project_combo.setMinimumWidth(220)
+        self.project_combo.setMinimumWidth(140)
         self.project_combo.setPlaceholderText("Виберіть гру…")
         self.project_combo.activated.connect(self._project_chosen)
         tb.addWidget(self.project_combo)
@@ -271,7 +271,7 @@ class MainWindow(QMainWindow):
         self.tree.currentItemChanged.connect(self._tree_selected)
         self.tree.itemDoubleClicked.connect(self._tree_activated)
         self.dock_project = self._dock("Проєкт", "dock_project", self.tree, Qt.LeftDockWidgetArea)
-        self.tree.setMinimumWidth(230)
+        self.tree.setMinimumWidth(150)
 
         self.inspector = Inspector()
         self.dock_inspector = self._dock("Інспектор", "dock_inspector", self.inspector, Qt.RightDockWidgetArea)
@@ -410,6 +410,27 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(s.value("geometry"))
         if s.value("state"):
             self.restoreState(s.value("state"))
+        self.fit_to_screen()
+
+    def fit_to_screen(self):
+        """Вікно завжди всередині екрана: на малому екрані (планшет) — розгорнуте на весь екран,
+        на великому — не більше за видиму площу й без виходу за краї."""
+        scr = self.screen() or QApplication.primaryScreen()
+        if scr is None:
+            return
+        av = scr.availableGeometry()
+        if av.width() < 1600 or av.height() < 900:
+            self.setWindowState(self.windowState() | Qt.WindowMaximized)
+            side = max(160, int(av.width() * 0.17))
+            self.resizeDocks([self.dock_project, self.dock_inspector], [side, int(side * 1.3)], Qt.Horizontal)
+            return
+        w = min(self.width(), av.width() - 20)
+        h = min(self.height(), av.height() - 40)
+        self.resize(w, h)
+        g = self.frameGeometry()
+        x = min(max(g.x(), av.x()), av.right() - g.width())
+        y = min(max(g.y(), av.y()), av.bottom() - g.height())
+        self.move(max(x, av.x()), max(y, av.y()))
 
     def _reset_layout(self):
         for d in (self.dock_project, self.dock_inspector, self.dock_chat, self.dock_console):

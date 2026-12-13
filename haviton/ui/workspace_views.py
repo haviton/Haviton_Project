@@ -32,7 +32,7 @@ class SceneView(QWidget):
         self._drag = None
         self.move_mode = False
         self._moving = False
-        self.setMinimumSize(320, 240)
+        self.setMinimumSize(220, 180)
         self.setMouseTracking(False)
 
     def set_frame(self, image) -> None:
@@ -188,7 +188,7 @@ class CycleView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.run = None
-        self.setMinimumSize(330, 300)
+        self.setMinimumSize(240, 220)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
 
     def sizeHint(self):
