@@ -1095,6 +1095,7 @@ class Agent:
         """Агент дивиться на гру: Godot знімає рівні (очима героя й згори), ШІ шукає видимі проблеми.
         Нотатки йдуть у design/visual_notes.md і в наступне будівництво; перевірку вони не зупиняють."""
         from .ai_client import ask_images
+        from ..bridge.godot_files import GAME_SCENE
         root = Path(s["root"])
         shots = root / "logs" / "shots"
         shots.mkdir(parents=True, exist_ok=True)
