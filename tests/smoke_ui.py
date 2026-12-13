@@ -681,6 +681,20 @@ if godot_exe:
     ai.values["budget_usd"] = "20"
     win.refresh_all()
 
+    # --- вікно ходу збирання (без справжнього збирання): відсотки й кроки ---
+    d = win.build_dialog
+    d.begin()
+    for ln in ("📦 Збираю гру: пакет Godot, .exe й інсталятор…", "1/4 Пакую файли гри (42)…",
+               "1/4 Пакет гри: game.pck (12.3 МБ)", "2/4 Запуск гри: Гра.exe (рушій Godot) + game.pck",
+               "2/4 Перевіряю зібрану гру: бот проходить 2 рівн. (до 2 хв)"):
+        d.add_line(ln)
+    for _ in range(20):
+        d._update_time()
+    assert 38 <= d.bar.value() <= 80, d.bar.value()
+    shot(d, "43_zbyrannia.png")
+    d._tick.stop()
+    d.hide()
+
     # --- компілятор: перевіряється окремим кроком (tests/build_game.py) на цьому ж проєкті ---
     print(f"[{time.monotonic() - _T0:6.0f} с] крок: компілятор: перевіряється окремим кроком (tests/build_game.py) на цьому ж проєкті")
     import json  # noqa: E402
