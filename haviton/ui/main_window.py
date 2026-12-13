@@ -748,8 +748,18 @@ class MainWindow(QMainWindow):
             if kind == "scene_item":
                 it = next((i for i in link.scene.items if i["id"] == data[1]), None)
                 if it:
-                    rows += [("Файл", str(Path(it["path"]).relative_to(orc.project.root))),
-                             ("Позиція", ", ".join(str(v) for v in it["position"]))]
+                    # не кожен об'єкт сцени — модель з файлу: примітиви, світло, точки появи мають лише тип
+                    path = it.get("path")
+                    if path:
+                        try:
+                            shown = str(Path(path).relative_to(orc.project.root))
+                        except ValueError:
+                            shown = str(path)
+                        rows.append(("Файл", shown))
+                    else:
+                        rows.append(("Тип", str(it.get("kind") or it.get("shape") or it.get("cmd") or "об'єкт")))
+                    if it.get("position") is not None:
+                        rows.append(("Позиція", ", ".join(str(v) for v in it["position"])))
             self.inspector.show_item("🎬 Сцена" if kind == "scene" else f"🧊 {data[1]}", "Живе вікно Godot у вкладці «Сцена».",
                                      rows, [("Відкрити вкладку «Сцена»", lambda: self.tabs.setCurrentWidget(self.scene_tab), True)])
         elif kind == "corridor":

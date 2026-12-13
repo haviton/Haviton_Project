@@ -40,7 +40,7 @@ class SceneState:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         out = []
         for i in self.items:
-            if i.get("cmd") == "spawn_model":
+            if i.get("cmd") == "spawn_model" and i.get("path"):
                 out.append({"id": i["id"], "rel": str(Path(i["path"]).relative_to(self.root)).replace("\\", "/"),
                             "position": i["position"]})
             else:
