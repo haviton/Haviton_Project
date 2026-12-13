@@ -85,6 +85,39 @@ def _readable_error(exc: Exception) -> str:
     return f"Помилка запиту: {exc}"
 
 
+VISION_PROVIDERS = ("Anthropic", "Claude (моя", "OpenAI", "Тест")
+
+
+def sees_images(provider: str) -> bool:
+    """Чи вміє ця ШІ-модель дивитися на знімки гри."""
+    return provider.startswith(VISION_PROVIDERS)
+
+
+def ask_images(provider: str, model: str, api_key: str, system: str, prompt: str, images: list,
+               max_tokens: int = 1500, timeout: int = 300) -> AIReply:
+    """Запит зі знімками гри (png). Ollama й інші моделі без зору — відмова з поясненням."""
+    import base64
+    from pathlib import Path as _P
+    if not sees_images(provider):
+        return AIReply(False, "Ця ШІ-модель не бачить картинок")
+    if provider.startswith("Тест"):
+        from .fake_model import answer
+        return AIReply(True, answer(system, prompt + f"\n[[images:{len(images)}]]"))
+    if provider.startswith("Claude (моя"):
+        from . import claude_cli
+        ok, text, tin, tout = claude_cli.ask(model, system, [{"role": "user", "content": prompt}], images=images)
+        return AIReply(ok, text, tin, tout)
+    blocks = []
+    for img in images:
+        data = base64.b64encode(_P(img).read_bytes()).decode("ascii")
+        if provider.startswith("OpenAI"):
+            blocks.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}})
+        else:
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}})
+    blocks.append({"type": "text", "text": prompt})
+    return ask(provider, model, api_key, system, [{"role": "user", "content": blocks}], max_tokens, timeout)
+
+
 def ask(provider: str, model: str, api_key: str, system: str, messages: list[dict],
         max_tokens: int = 2048, timeout: int = 120) -> AIReply:
     """messages: [{"role": "user"|"assistant", "content": "..."}]"""

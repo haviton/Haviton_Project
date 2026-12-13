@@ -39,6 +39,10 @@ class SceneTab(QWidget):
         self.models.setPlaceholderText("Моделі гри…")
         self.btn_add = QPushButton("＋ Додати в сцену")
         self.btn_add.clicked.connect(self._add)
+        self.btn_move = QPushButton("✋ Пересувати")
+        self.btn_move.setCheckable(True)
+        self.btn_move.setToolTip("Перетягуйте об'єкти мишею. Агент збереже ваші позиції в наступних колах.")
+        self.btn_move.toggled.connect(self._move_mode)
         self.btn_focus = QPushButton("◎ Показати все")
         self.btn_focus.clicked.connect(self.link.focus)
         self.btn_clear = QPushButton("Очистити")
@@ -49,7 +53,7 @@ class SceneTab(QWidget):
         bl.addSpacing(10)
         bl.addWidget(self.levels)
         bl.addStretch()
-        for w in (self.models, self.btn_add, self.btn_focus, self.btn_clear):
+        for w in (self.models, self.btn_add, self.btn_move, self.btn_focus, self.btn_clear):
             bl.addWidget(w)
         lay.addWidget(bar)
 
@@ -57,6 +61,10 @@ class SceneTab(QWidget):
                                        "Обертайте камеру мишею, коліщатко — наближення.")
         self.view.orbit.connect(self.link.orbit)
         self.view.zoom.connect(self.link.zoom)
+        self.view.pick.connect(self.link.pick)
+        self.view.drag.connect(self.link.drag)
+        self.view.drop.connect(self.link.drop)
+        link.message.connect(self._on_message)
         lay.addWidget(self.view, 1)
 
         link.frame.connect(self._on_frame)
@@ -75,6 +83,18 @@ class SceneTab(QWidget):
         if levels:
             self.levels.setCurrentIndex(cur if 0 <= cur < len(levels) else 0)
         self.levels.setVisible(bool(levels))
+
+    def _move_mode(self, on: bool):
+        self.view.move_mode = on
+        self.view.overlay = "✋ Перетягуйте об'єкти мишею" if on else ""
+        self.view.update()
+
+    def _on_message(self, msg: dict):
+        if msg.get("type") != "moved" or not self.orc.project:
+            return
+        idx = max(self.levels.currentIndex(), 0)
+        report = self.orc.move_object(idx, str(msg.get("id", "")), msg.get("position") or [])
+        self.state.setText(report)
 
     def _show_level(self, index: int):
         from ..bridge.level_view import load_levels, view_commands

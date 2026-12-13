@@ -325,3 +325,12 @@ class GodotLink(QObject):
 
     def focus(self):
         self.send({"cmd": "focus"})
+
+    def pick(self, u: float, v: float):
+        self.send({"cmd": "pick", "u": u, "v": v})
+
+    def drag(self, u: float, v: float):
+        self.send({"cmd": "drag", "u": u, "v": v})
+
+    def drop(self):
+        self.send({"cmd": "drop"})

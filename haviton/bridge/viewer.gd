@@ -24,6 +24,11 @@ var target := Vector3(0, 0.5, 0)
 var models := {}   # id -> Node3D
 var ground: MeshInstance3D
 var _awake := 0.0              # секунди, поки сцена малюється постійно (після команд Haviton)
+var _sel := ""                 # об'єкт, який людина пересуває мишею
+var _sel_plane := 0.0
+var _sel_off := Vector3.ZERO
+var _sel_mark: MeshInstance3D
+const FIXED_ROLES := ["terrain", "ground", "water"]
 
 const GRID_SHADER := """
 shader_type spatial;
@@ -233,6 +238,20 @@ func _handle(cmd: Dictionary) -> void:
 				"current_camera": get_viewport().get_camera_3d() == cam})
 		"spawn_shape":
 			_spawn_shape(cmd)
+			var sid := str(cmd.get("id", "shape"))
+			if models.has(sid):
+				models[sid].set_meta("role", str(cmd.get("role", "")))
+		"pick":
+			_pick(float(cmd.get("u", 0.5)), float(cmd.get("v", 0.5)))
+		"drag":
+			_drag(float(cmd.get("u", 0.5)), float(cmd.get("v", 0.5)))
+		"drop":
+			if _sel != "" and models.has(_sel):
+				var p: Vector3 = models[_sel].position
+				_send({"type": "moved", "id": _sel, "position": [snappedf(p.x, 0.01), snappedf(p.y, 0.01), snappedf(p.z, 0.01)]})
+			_sel = ""
+			if _sel_mark:
+				_sel_mark.visible = false
 		"spawn_box":
 			var mi := MeshInstance3D.new()
 			var bm := BoxMesh.new()
@@ -373,6 +392,70 @@ func _spawn_shape(cmd: Dictionary) -> void:
 	add_child(mi)
 	mi.position = Vector3(float(p[0]), float(p[1]), float(p[2]))
 	models[id] = mi
+
+
+func _ray(u: float, v: float) -> Array:
+	var vp := get_viewport().get_visible_rect().size
+	var px := Vector2(u * vp.x, v * vp.y)
+	return [cam.project_ray_origin(px), cam.project_ray_normal(px)]
+
+
+func _pick(u: float, v: float) -> void:
+	## Людина клацнула в «Сцені» в режимі пересування: шукаємо найближчий об'єкт під курсором (крім землі й води).
+	var r := _ray(u, v)
+	var best := ""
+	var best_d := INF
+	var best_box := AABB()
+	for id in models:
+		var n: Node3D = models[id]
+		if str(n.get_meta("role", "")) in FIXED_ROLES:
+			continue
+		var b := _aabb(n)
+		if b.size == Vector3.ZERO:
+			continue
+		var hit = b.intersects_ray(r[0], r[1])
+		if hit != null:
+			var d: float = (r[0] as Vector3).distance_to(hit)
+			if d < best_d:
+				best_d = d
+				best = str(id)
+				best_box = b
+	_sel = best
+	if best == "":
+		_send({"type": "picked", "id": ""})
+		return
+	_sel_plane = best_box.position.y
+	var hp = Plane(Vector3.UP, _sel_plane).intersects_ray(r[0], r[1])
+	_sel_off = models[best].position - (hp if hp != null else models[best].position)
+	_sel_off.y = 0.0
+	if _sel_mark == null:                # помаранчева рамка навколо вибраного
+		_sel_mark = MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		_sel_mark.mesh = bm
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.91, 0.47, 0.17, 0.25)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_sel_mark.material_override = m
+		add_child(_sel_mark)
+	(_sel_mark.mesh as BoxMesh).size = best_box.size + Vector3(0.1, 0.1, 0.1)
+	_sel_mark.global_position = best_box.get_center()
+	_sel_mark.visible = true
+	_send({"type": "picked", "id": best})
+
+
+func _drag(u: float, v: float) -> void:
+	if _sel == "" or not models.has(_sel):
+		return
+	var r := _ray(u, v)
+	var hp = Plane(Vector3.UP, _sel_plane).intersects_ray(r[0], r[1])
+	if hp == null:
+		return
+	var n: Node3D = models[_sel]
+	var before := n.position
+	n.position = Vector3(hp.x + _sel_off.x, n.position.y, hp.z + _sel_off.z)
+	if _sel_mark:
+		_sel_mark.global_position += n.position - before
 
 
 func _aabb(n: Node) -> AABB:

@@ -312,8 +312,10 @@ func _ready() -> void:
 			autotest = true
 	_setup_input()
 	_load_settings()
+	# перший запуск: англійська — лише якщо система англійська І гру вже перекладено (є поля *_en)
+	var translated := FileAccess.file_exists(LEVEL_PATH) and FileAccess.get_file_as_string(LEVEL_PATH).contains("_en\"")
 	lang = str(settings["lang"]) if str(settings["lang"]) in ["uk", "en"] else \
-		("en" if OS.get_locale_language() == "en" else "uk")       # перший запуск — мова системи
+		("en" if OS.get_locale_language() == "en" and translated else "uk")
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--haviton-lang="):
 			lang = a.get_slice("=", 1)
@@ -335,6 +337,12 @@ func _ready() -> void:
 		if not ok:
 			_finish_test(false)
 		return
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--haviton-shot="):      # знімки рівня для агента: очима героя й згори — і вийти
+			state = "play"
+			_hide_menu()
+			_take_shots(a.get_slice("=", 1))
+			return
 	if Engine.has_meta("hv_skip_menu") and _needs_chapter_screen():
 		Engine.remove_meta("hv_skip_menu")
 		_show_screen("chapter")                # новий розділ — спершу його сюжет
@@ -1696,6 +1704,32 @@ func _sees(n: Node3D, sight: float) -> bool:
 		player.global_position + Vector3(0, 0.4, 0))
 	q.exclude = [player.get_rid()]
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
+# ------------------------------------------------------------------ знімки для агента (агент бачить гру)
+func _take_shots(base: String) -> void:
+	for i in 40:                              # тіні, небо й матеріали встигають з'явитися
+		await get_tree().process_frame
+	if hud:
+		hud.visible = true
+	get_viewport().get_texture().get_image().save_png(base + "_hero.png")
+	if cam and player:                        # огляд згори навскіс: видно весь рівень
+		var box := AABB(player.global_position, Vector3.ZERO)
+		for g in goals:
+			box = box.expand(g.global_position)
+		for e in enemies:
+			if is_instance_valid(e["node"]):
+				box = box.expand(e["node"].global_position)
+		var c := box.get_center()
+		var span := maxf(maxf(box.size.x, box.size.z), 12.0)
+		cam.global_position = c + Vector3(0, span * 0.9, span * 0.75)
+		cam.look_at(c, Vector3.UP)
+		set_process(false)                    # камера більше не біжить за героєм
+		for i in 15:
+			await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(base + "_top.png")
+	print("HAVITON_SHOTS_OK")
+	get_tree().quit()
 
 
 # ------------------------------------------------------------------ жива природа

@@ -19,6 +19,9 @@ class SceneView(QWidget):
 
     orbit = Signal(float, float)
     zoom = Signal(float)
+    pick = Signal(float, float)        # режим пересування: клацнули по об'єкту (u, v — частка кадру)
+    drag = Signal(float, float)
+    drop = Signal()
 
     def __init__(self, title: str, hint: str, parent=None):
         super().__init__(parent)
@@ -27,6 +30,8 @@ class SceneView(QWidget):
         self.image = None
         self.overlay = ""
         self._drag = None
+        self.move_mode = False
+        self._moving = False
         self.setMinimumSize(320, 240)
         self.setMouseTracking(False)
 
@@ -38,16 +43,34 @@ class SceneView(QWidget):
         self.image = None
         self.update()
 
+    def _uv(self, pos):
+        """Точка віджета → частка кадру Godot (0..1), з урахуванням того, як кадр вписано у віджет."""
+        img = self.image
+        w, h = self.width(), self.height()
+        pick = min if getattr(self, "fit", "cover") == "contain" else max
+        scale = pick(w / img.width(), h / img.height())
+        tw, th = img.width() * scale, img.height() * scale
+        return (pos.x() - (w - tw) / 2) / tw, (pos.y() - (h - th) / 2) / th
+
     def mousePressEvent(self, e):
         self._drag = e.position()
+        if self.move_mode and self.image is not None and e.button() == Qt.LeftButton:
+            self._moving = True
+            self.pick.emit(*self._uv(e.position()))
 
     def mouseMoveEvent(self, e):
+        if self._moving and self.image is not None:
+            self.drag.emit(*self._uv(e.position()))
+            return
         if self._drag is not None and self.image is not None:
             d = e.position() - self._drag
             self._drag = e.position()
             self.orbit.emit(d.x(), d.y())
 
     def mouseReleaseEvent(self, _e):
+        if self._moving:
+            self._moving = False
+            self.drop.emit()
         self._drag = None
 
     def wheelEvent(self, e):

@@ -694,4 +694,78 @@ with _tf.TemporaryDirectory() as _d:
     ok(_voice.voice_game(root, "key", "en", http=_http)[0] == 5 and "dialog_voice_en" in json.dumps(
         json.loads(lj.read_text(encoding="utf-8"))), "англійське озвучення окремо")
 
+# --- пакет 4: порівняння версій гри ---
+from haviton.connectors.versions import GitConnector as _Git
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    lj = root / "godot" / "haviton" / "level.json"
+    lj.parent.mkdir(parents=True)
+    lj.write_text(json.dumps({"levels": [{"title": "Поле", "objects": [{"role": "player"}, {"role": "enemy"}]}]}), encoding="utf-8")
+    g = _Git()
+    if g._git():
+        g.save_version(root, "перша", push=False)
+        sha = g.history(root)[0][0]
+        lj.write_text(json.dumps({"levels": [{"title": "Поле", "objects": [{"role": "player"}, {"role": "enemy"},
+                                  {"role": "enemy"}]}, {"title": "Ліс", "objects": []}]}), encoding="utf-8")
+        cmp_txt = g.compare(root, sha)
+        ok("Тоді рівнів: 1 · зараз: 2" in cmp_txt and "enemy 1→2" in cmp_txt and "новий рівень 2. Ліс" in cmp_txt,
+           "порівняння версій зрозуміле: " + cmp_txt.replace("\n", " | "))
+
+# --- пакет 4: публікація на itch.io ---
+from haviton.connectors.itch import ItchConnector as _Itch
+_it = _Itch()
+_it.set_enabled(True)
+ok(_it.check().status.name == "NOT_CONFIGURED", "itch.io без ключа — підказка")
+_it.values.update({"api_key": "k", "target": "haviton/zaichyk"})
+ok(_it.check().status.name == "READY", "itch.io готовий з ключем і сторінкою")
+with _tf.TemporaryDirectory() as _d:
+    (_P(_d) / "win").mkdir(); (_P(_d) / "web").mkdir()
+    cmds = _it.commands(str(_P(_d) / "win"), str(_P(_d) / "web"), "0113122026")
+    ok([c[2] for c in cmds] == ["haviton/zaichyk:windows", "haviton/zaichyk:html5"] and "--userversion" in cmds[0],
+       "butler push: канали windows і html5 з версією")
+    calls = []
+    import haviton.connectors.itch as _itm
+    _itm.ItchConnector.butler = lambda self, progress=None: "/bin/butler"
+    rep_txt = _it.publish(str(_P(_d) / "win"), str(_P(_d) / "web"), "1", run=lambda cmd, key: (calls.append((cmd, key)) or (0, "ok")))
+    ok(len(calls) == 2 and calls[0][1] == "k" and rep_txt.endswith("https://haviton.itch.io/zaichyk"), "публікація: " + rep_txt)
+
+# --- пакет 4: генерація моделі, якщо в бібліотеках немає ---
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    class _Maker:
+        name = "Тестовий генератор"
+        def __init__(self): self.prompts = []
+        def generate(self, prompt, project_root, progress=None):
+            self.prompts.append(prompt)
+            f = _P(project_root) / "assets" / "models" / f"gen{len(self.prompts)}" / "m.glb"
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"glTF")
+            return [f]
+    mk = _Maker()
+    ag = _ag.Agent.__new__(_ag.Agent)
+    st = {"root": str(root), "assets": [], "model_libs": [], "model_makers": [mk],
+          "design_text": "## Моделі\n- carrot | морква\n- basket | кошик\n- hat | капелюх\n"}
+    lg = ag._fetch_models(st)
+    ok(len(mk.prompts) == 2 and len(st["assets"]) == 2 and any("кредити" in m for _, m in lg),
+       "немає в бібліотеках — генерується, але не більше 2 за будівництво")
+
+# --- пакет 4: ручні позиції зі «Сцени» агент не перезаписує ---
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    old_ask = _agent_mod.ask
+    _agent_mod.ask = lambda p, m, k, system, msgs, **kw: type("R", (), {"ok": True, "truncated": False,
+        "input_tokens": 1, "output_tokens": 1, "text": _fm.answer(system, msgs[0]["content"])})()
+    (root / "design").mkdir(parents=True)
+    (root / "design" / "manual_edits.json").write_text(json.dumps({"1|key": [3.3, 0.5, -2.2]}), encoding="utf-8")
+    ag = _agent_mod.Agent.__new__(_agent_mod.Agent)
+    base = {"stage": "build", "attempt": 2, "lap": 1, "version_code": "ch1", "version_title": "Берег", "version_goal": "",
+            "title": "Т", "passport_md": "", "sources_md": "", "design_text": _fm.answer("[[stage:design]] [[chapter:1]]", ""),
+            "assets": [], "provider": "", "model": "", "api_key": "", "sounds": [], "textures": [], "skies": [],
+            "root": str(root), "feedback": "", "errors": [], "godot_connected": False, "game_info": {}}
+    ag._build(base)
+    from haviton.bridge.level_view import load_levels as _ll
+    l1 = _ll(root / "godot")[0]
+    key_obj = next(o for o in l1["objects"] if o["id"] == "key")
+    ok(key_obj["position"] == [3.3, 0.5, -2.2], f"ручну позицію збережено: {key_obj['position']}")
+    _agent_mod.ask = old_ask
+
 print(f"ЯДРО OK: перевірок {checks}")

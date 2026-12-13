@@ -356,6 +356,7 @@ class MainWindow(QMainWindow):
         act(game, "🌐 Перекласти гру англійською", self.translate_game)
         act(game, "🎙 Озвучити репліки й сценки (ElevenLabs)…", self.voice_game)
         act(game, "🌍 Завантажити шаблони для веб-версії гри (~1,3 ГБ)…", self.download_web_templates)
+        act(game, "🚀 Опублікувати гру на itch.io", self.publish_itch)
         act(game, "📏 Правила агента…", self._open_rules, "Ctrl+R")
         act(game, "Старт агента", self._start, "F5")
         act(game, "Один крок агента", self.agent.step_once, "F6")
@@ -1241,6 +1242,38 @@ class MainWindow(QMainWindow):
             self.refresh_all()
 
         run_bg(lambda: voice.voice_game(root, key, lang), done)
+
+    def publish_itch(self):
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
+            return
+        itch = self.orc.connector("itch")
+        if itch.check().status != Status.READY:
+            QMessageBox.information(self, APP_NAME, "Підключіть itch.io: «Роз'єми» → itch.io → ключ API (itch.io → "
+                                    "Settings → API keys) і сторінка гри «користувач/гра». Сторінку спершу створіть на "
+                                    "itch.io (Upload new project); для гри в браузері виберіть Kind of project: HTML.")
+            return
+        last = getattr(self.builder, "last", {}) or {}
+        if not last.get("ok"):
+            QMessageBox.information(self, APP_NAME, "Спершу натисніть «Зібрати гру» — опублікую останню збірку.")
+            return
+        exe_dir = str(Path(last["exe"]).parent)
+        web_dir = str(Path(last["web"]).parent) if last.get("web") else ""
+        what = "Windows-версію" + (" і веб-версію" if web_dir else "")
+        if QMessageBox.question(self, APP_NAME, f"Опублікувати {what} версії {last.get('version', '')} на "
+                                f"{itch.value('target')}?") != QMessageBox.Yes:
+            return
+        self._append_log(f"🚀 Публікую {what} на itch.io…")
+        self.statusBar().showMessage("🚀 Публікую на itch.io…")
+
+        def done(res, err):
+            msg = f"Публікація не вдалася: {err}" if err else res
+            self._append_log("🚀 " + msg)
+            self.orc.corridor.log("ok" if not err and msg.startswith("Опубліковано") else "info", "🚀 " + msg)
+            self.statusBar().showMessage(msg, 12000)
+            QMessageBox.information(self, APP_NAME, msg)
+
+        run_bg(lambda: itch.publish(exe_dir, web_dir, str(last.get("version", ""))), done)
 
     def download_web_templates(self):
         from ..connectors import compiler as comp

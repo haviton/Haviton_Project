@@ -139,6 +139,53 @@ class GitConnector(Connector):
             return f"Файли повернуто, але не записано версію: {out[-200:]}"
         return f"Гру повернуто до версії {commit}"
 
+    def compare(self, root: Path, commit: str) -> str:
+        """Що змінилося від версії commit до поточного стану: рівні, об'єкти, файли — людською мовою."""
+        import json as _json
+        root = Path(root)
+
+        def summary(doc: dict) -> dict:
+            levels = doc.get("levels") or [{"title": doc.get("title", ""), "objects": doc.get("objects", [])}]
+            out = {}
+            for i, lv in enumerate(levels, 1):
+                roles: dict[str, int] = {}
+                for o in lv.get("objects") or []:
+                    roles[o.get("role", "?")] = roles.get(o.get("role", "?"), 0) + 1
+                out[f"{i}. {lv.get('title', '')}".strip()] = roles
+            return out
+
+        code, old_txt = _run([self._git(), "show", f"{commit}:godot/haviton/level.json"], root)
+        try:
+            old = summary(_json.loads(old_txt)) if code == 0 else {}
+        except ValueError:
+            old = {}
+        try:
+            new = summary(_json.loads((root / "godot" / "haviton" / "level.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            new = {}
+        lines = [f"Тоді рівнів: {len(old)} · зараз: {len(new)}"]
+        for name in new:
+            if name not in old:
+                lines.append(f"＋ новий рівень {name}")
+            elif new[name] != old[name]:
+                diff = []
+                for role in sorted(set(new[name]) | set(old[name])):
+                    a, b = old[name].get(role, 0), new[name].get(role, 0)
+                    if a != b:
+                        diff.append(f"{role} {a}→{b}")
+                lines.append(f"✎ {name}: " + ", ".join(diff))
+        for name in old:
+            if name not in new:
+                lines.append(f"－ рівня більше немає: {name}")
+        code, stat = _run([self._git(), "diff", "--stat", "--stat-width=70", commit, "--", "."], root)
+        files = [ln.strip() for ln in stat.splitlines() if "|" in ln]
+        if files:
+            lines.append(f"\nЗмінених файлів: {len(files)}")
+            lines += files[:15]
+        if len(lines) == 1 and not files:
+            lines.append("Відтоді нічого не змінилося.")
+        return "\n".join(lines)
+
     def history(self, root: Path, limit: int = 30) -> list[tuple[str, str, str]]:
         """[(хеш, дата, повідомлення)]"""
         if not (Path(root) / ".git").exists():

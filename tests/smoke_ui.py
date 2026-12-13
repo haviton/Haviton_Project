@@ -352,6 +352,34 @@ if godot_exe:
     print("відповіді сцени:", [(m.get("type"), m.get("count")) for m in vm if m.get("type") != "pong"][-6:],
           "кадрів:", getattr(win.godot, "frames_received", 0) - frames_before)
     print("журнал Godot (сцена):", " ⏎ ".join(win.godot_log.toPlainText().splitlines()[-12:])[:1500])
+    # --- ручне пересування об'єкта мишею («✋ Пересувати») ---
+    win.scene_tab.btn_move.setChecked(True)
+    picked = ""
+    for u, v in [(0.5, 0.5), (0.45, 0.55), (0.55, 0.45), (0.4, 0.6), (0.6, 0.6), (0.5, 0.65), (0.35, 0.5), (0.65, 0.5)]:
+        win.godot.pick(u, v)
+        for _ in range(16):
+            QTest.qWait(250)
+            got = [m for m in vm if m.get("type") == "picked"]
+            if got:
+                break
+        picked = got[-1].get("id", "") if got else ""
+        vm[:] = [m for m in vm if m.get("type") != "picked"]
+        if picked:
+            win.godot.drag(u + 0.08, v)
+            QTest.qWait(600)
+            shot(win.scene_tab, "42_scena_peresuvannia.png")
+            win.godot.drop()
+            break
+    for _ in range(20):
+        if not picked or (win.orc.project.root / "design" / "manual_edits.json").exists():
+            break
+        QTest.qWait(250)
+    print("пересування:", picked or "не влучили в об'єкт",
+          (win.orc.project.root / "design" / "manual_edits.json").read_text(encoding="utf-8")[:200]
+          if (win.orc.project.root / "design" / "manual_edits.json").exists() else "—")
+    if picked:
+        assert (win.orc.project.root / "design" / "manual_edits.json").exists(), "ручну позицію мало бути записано"
+    win.scene_tab.btn_move.setChecked(False)
     win.scene_tab._show_level(0)
     QTest.qWait(3000)                            # сцена повертається до рівня 1 і знову «засинає»
 
@@ -646,6 +674,11 @@ if godot_exe:
     with open(os.path.join(SHOTS, "build_job.json"), "w", encoding="utf-8") as f:
         json.dump({"root": str(win.orc.project.root), "godot": godot_exe, "title": win.orc.project.name}, f,
                   ensure_ascii=False)
+    import shutil as _sh  # noqa: E402
+    agent_shots = sorted((win.orc.project.root / "logs" / "shots").glob("*.png"))
+    print("знімки, які бачив агент:", [p.name for p in agent_shots])
+    for i, p in enumerate(agent_shots[:2]):        # що агент бачив на перевірці (очима героя / згори)
+        _sh.copy2(p, os.path.join(SHOTS, f"41_ahent_bachyt_{i + 1}.png"))
     win.tabs.setCurrentWidget(win.game_tab)
     shot(win, "17_hra_knopka_zibraty.png")
 

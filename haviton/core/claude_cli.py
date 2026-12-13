@@ -100,15 +100,25 @@ def parse_output(raw: str) -> tuple[bool, str, int, int]:
     return True, text, tin, tout
 
 
-def ask(model: str, system: str, messages: list[dict], timeout: int = 900) -> tuple[bool, str, int, int]:
+def ask(model: str, system: str, messages: list[dict], timeout: int = 900,
+        images: list | None = None) -> tuple[bool, str, int, int]:
+    """images — знімки гри: кладемо в робочу теку й дозволяємо Claude лише читати файли (Read), щоб він їх побачив."""
     exe = find_claude()
     if not exe:
         return False, "Claude Code не знайдено. " + HINT, 0, 0
-    cmd = [exe, "-p", "--output-format", "json", "--tools", ""]
+    cmd = [exe, "-p", "--output-format", "json", "--tools", "Read" if images else ""]
     if model and model.startswith("claude"):
         cmd += ["--model", model]
     prompt = build_prompt(system, messages)
     with tempfile.TemporaryDirectory(prefix="haviton_claude_") as work:   # порожня тека: без файлів проєкту
+        if images:
+            names = []
+            for i, img in enumerate(images, 1):
+                dst = Path(work) / f"shot{i}{Path(img).suffix or '.png'}"
+                shutil.copy2(img, dst)
+                names.append(dst.name)
+            prompt += ("\n\nЗНІМКИ ГРИ в поточній теці: " + ", ".join(names)
+                       + ". Відкрий кожен інструментом Read і подивись уважно, перш ніж відповідати.")
         try:
             run = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
                                  timeout=timeout, cwd=work, env=_env(), **_flags())
@@ -117,7 +127,7 @@ def ask(model: str, system: str, messages: list[dict], timeout: int = 900) -> tu
         except Exception as exc:  # noqa: BLE001
             return False, f"Не вдалося запустити Claude Code: {exc}", 0, 0
         if run.returncode != 0 and "--tools" in (run.stderr or "") and "unknown" in (run.stderr or "").lower():
-            cmd.remove("--tools"), cmd.remove("")     # старіша версія без --tools
+            del cmd[cmd.index("--tools"):cmd.index("--tools") + 2]     # старіша версія без --tools
             run = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
                                  timeout=timeout, cwd=work, env=_env(), **_flags())
     if not (run.stdout or "").strip():

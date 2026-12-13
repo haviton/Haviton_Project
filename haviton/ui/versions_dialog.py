@@ -33,6 +33,10 @@ class VersionsDialog(QDialog):
         self.status = QLabel("")
         self.status.setObjectName("muted")
         row.addWidget(self.status, 1)
+        self.btn_compare = QPushButton("⇄ Що змінилося відтоді")
+        self.btn_compare.setEnabled(False)
+        self.btn_compare.clicked.connect(self.compare)
+        row.addWidget(self.btn_compare)
         self.btn_restore = QPushButton("↶ Повернутися до цієї версії")
         self.btn_restore.setObjectName("primary")
         self.btn_restore.setEnabled(False)
@@ -61,6 +65,14 @@ class VersionsDialog(QDialog):
     def _selected(self):
         it = self.list.currentItem()
         self.btn_restore.setEnabled(bool(it) and self.list.currentRow() > 0)
+        self.btn_compare.setEnabled(bool(it) and self.list.currentRow() > 0)
+
+    def compare(self):
+        it = self.list.currentItem()
+        if not it or self.list.currentRow() == 0:
+            return
+        text = self.orc.compare_version(it.data(Qt.UserRole))
+        QMessageBox.information(self, APP_NAME, f"Версія від «{it.text().split('   ·   ')[0]}» → зараз\n\n{text}")
 
     def restore(self, confirm: bool = True):
         it = self.list.currentItem()

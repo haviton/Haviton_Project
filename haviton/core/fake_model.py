@@ -44,6 +44,8 @@ def answer(system: str, prompt: str) -> str:
     title = _tag(text, "title", "Гра")
     chapter = int(_tag(text, "chapter", "1") or 1)
 
+    if "[[images:" in text:                  # агент дивиться на знімки гри
+        return '{"ok": true, "problems": [], "good": "Героя, ціль і шлях до неї добре видно"}'
     if _tag(text, "plan") == "chapters":
         return ('{"chapters": [{"title": "Нора", "goal": "Зайчик вчиться бігати й стрибати біля нори"}, '
                 '{"title": "Поле", "goal": "Збирає моркву, ховаючись від лисиці"}, '

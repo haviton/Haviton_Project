@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import proc, rules, safe_io, scope, script_guard, story
-from .ai_client import ask
+from .ai_client import ask, sees_images
 from .corridor import BUDGET, MAX_ATTEMPTS, STUCK, WAITING, Corridor
 from .passport import AUTO, FILE, SOURCE, all_fields
 
@@ -53,6 +53,8 @@ def animal_kind(name: str) -> str:
 MAX_FETCH = 6        # скільки моделей Haviton сам шукає й завантажує за одне будівництво
 MAX_FACES = 150_000  # важчі моделі гальмуватимуть гру на звичайному комп'ютері
 MODEL_LIBS = ("polypizza", "sketchfab", "polyhaven")   # у такому порядку: спершу низькополігональні
+MODEL_MAKERS = ("tripo", "meshy")       # платні генератори 3D-моделей — коли в бібліотеках не знайшлося
+MAX_GENERATE = 2                        # не більше стількох згенерованих моделей за одне будівництво (кредити)
 ROLES = {"player", "enemy", "goal", "pickup", "hazard", "ground", "obstacle", "decor", "terrain", "water", "npc",
          "item", "checkpoint", "boss", "critter"}
 SKIES = {"day", "evening", "night", "fog"}
@@ -203,15 +205,16 @@ class Agent:
         return self.orc.corridor
 
     # ================================================================ підготовка даних (головний потік)
-    def _model_libs(self) -> list:
-        """Підключені бібліотеки 3D-моделей, з яких Haviton може сам брати моделі (копії роз'ємів для потоку агента)."""
+    def _model_libs(self, ids=MODEL_LIBS, method: str = "search") -> list:
+        """Підключені бібліотеки (або генератори) 3D-моделей, з яких Haviton може сам брати моделі
+        (копії роз'ємів для потоку агента)."""
         out = []
-        for cid in MODEL_LIBS:
+        for cid in ids:
             try:
                 c = self.orc.connector(cid)
             except StopIteration:
                 continue
-            if not c.enabled or not hasattr(c, "search"):
+            if not c.enabled or not hasattr(c, method):
                 continue
             try:
                 ok = c.check().status.name == "READY"
@@ -258,6 +261,8 @@ class Agent:
             "sources_md": orc.sources.to_markdown() if orc.sources else "",
             "design_text": design_text, "assets": assets, "sounds": sounds,
             "model_libs": self._model_libs(),
+            "model_makers": self._model_libs(MODEL_MAKERS, "generate"),
+            "vision": sees_images(str(ai.value("provider"))),
             "textures": texture_files(root),
             "skies": sorted(p.relative_to(root).as_posix() for p in (root / "assets" / "textures" / "sky").rglob("*")
                             if p.suffix.lower() in (".hdr", ".exr")) if (root / "assets" / "textures" / "sky").exists()
@@ -575,7 +580,7 @@ class Agent:
                 continue
             if got >= MAX_FETCH:
                 break
-            if not libs:
+            if not libs and not s.get("model_makers"):
                 if animal_kind(query):
                     log.append(("info", f"Модель «{query}» ({why}): бібліотеки моделей не підключено — гра намалює тварину сама"))
                 continue
@@ -611,6 +616,23 @@ class Agent:
                         break
                 if done:
                     break
+            makers = s.get("model_makers") or []
+            if not done and makers and s.setdefault("_generated", 0) < MAX_GENERATE:
+                maker = makers[0]
+                self._say(f"Будівництво · генерую модель «{query}» у {maker.name}")
+                try:
+                    files = maker.generate(f"{query}, {why}, stylized low poly game asset, single object", root)
+                    main = next((f for f in files if Path(f).suffix.lower() in (".glb", ".gltf")), None)
+                    if main:
+                        rel = Path(main).resolve().relative_to(root.resolve()).as_posix()
+                        s["assets"].append(rel)
+                        s["_generated"] += 1
+                        got += 1
+                        done = True
+                        log.append(("ok", f"Модель «{query}» ({why}) згенеровано в {maker.name} — витрачено кредити "
+                                          f"сервісу ({s['_generated']} з {MAX_GENERATE} за це будівництво)"))
+                except Exception as exc:  # noqa: BLE001
+                    log.append(("warn", f"{maker.name}: модель «{query}» не згенерувалась ({exc})"))
             if not done:
                 log.append(("info", f"Модель «{query}» не знайдено в бібліотеках"
                                     + (" — гра намалює тварину сама" if animal_kind(query) else " — будуть прості фігури")))
@@ -639,9 +661,21 @@ class Agent:
             if bad:
                 rebuild = bad & rebuild or rebuild
         fetch_log = self._fetch_models(s)          # моделі з «## Моделі» — самі з бібліотек, до запиту до ШІ
+        try:
+            manual = json.loads((Path(s["root"]) / "design" / "manual_edits.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manual = {}
+        mine_edits = {k.split("|", 1)[1]: v for k, v in manual.items() if k.split("|", 1)[0] == str(chapter)}
         base = self._build_prompt(s)
         if s["feedback"]:
             base += f"\n\nПобажання людини: {s['feedback']}"
+        if mine_edits:
+            base += ("\n\nЛЮДИНА ВРУЧНУ ПОСТАВИЛА ці об'єкти (збережи ті самі id, позиції Haviton поверне сам): "
+                     + ", ".join(f"{k} → {v}" for k, v in mine_edits.items()))
+        vnotes = Path(s["root"]) / "design" / "visual_notes.md"
+        if vnotes.is_file():
+            base += ("\n\nЩО АГЕНТ ПОБАЧИВ НА ЗНІМКАХ МИНУЛОГО КОЛА — виправ це:\n"
+                     + vnotes.read_text(encoding="utf-8")[:2000])
         if s["errors"]:
             base += "\n\nПОПЕРЕДНЯ СПРОБА МАЛА ПОМИЛКИ — виправ їх:\n" + "\n".join(s["errors"])
         if s.get("scope_hint"):
@@ -702,6 +736,10 @@ class Agent:
             objects, roles, _view = self._objects(s, data, godot_dir, sorted(set(existing) | set(scripts)))
             for k, v in roles.items():
                 roles_total[k] = roles_total.get(k, 0) + v
+            for o in objects:                      # позиції, які людина виставила руками в «Сцені», — святе
+                key = f"{chapter}|{o.get('id')}"
+                if key in manual and isinstance(o.get("position"), list):
+                    o["position"] = list(manual[key])
             lvl = {"title": str(data.get("title") or (old or {}).get("title") or level_name(desc, li))[:60],
                    "chapter": chapter, "chapter_title": s.get("version_title", ""), "stamp": stamp, "objects": objects}
             sky_raw = str(data.get("sky", "") or (old or {}).get("sky", ""))
@@ -1045,7 +1083,58 @@ class Agent:
             return StepResult("back_build", log + [("fail", "Перевірка знайшла помилки:\n" + "\n".join(errors[:8]))],
                               errors=errors[:10])
         note = f"Код перевірено Godot ({len(scripts)} скрипт(и)) — помилок немає"
-        return StepResult("next", [("ok", note)] + log)
+        vis_log, vis_tokens = [], (0, 0)
+        if s.get("vision") and s.get("look_at_game", True):
+            from ..bridge.level_view import load_levels
+            mine = [i for i, x in enumerate(load_levels(godot_dir), 1)
+                    if int(x.get("chapter", 1)) == int(s.get("chapter", 1))]
+            vis_log, vis_tokens = self._visual_review(s, exe, godot_dir, mine[:2] or [1])
+        return StepResult("next", [("ok", note)] + log + vis_log, tokens=vis_tokens)
+
+    def _visual_review(self, s: dict, exe: str, godot_dir: Path, levels: list[int]):
+        """Агент дивиться на гру: Godot знімає рівні (очима героя й згори), ШІ шукає видимі проблеми.
+        Нотатки йдуть у design/visual_notes.md і в наступне будівництво; перевірку вони не зупиняють."""
+        from .ai_client import ask_images
+        root = Path(s["root"])
+        shots = root / "logs" / "shots"
+        shots.mkdir(parents=True, exist_ok=True)
+        images = []
+        for n in levels:
+            base = shots / f"ch{s.get('chapter', 1)}_l{n}"
+            for suf in ("_hero.png", "_top.png"):
+                Path(str(base) + suf).unlink(missing_ok=True)
+            self._say(f"Перевірка · агент дивиться на рівень {n}")
+            proc.run([exe, "--path", str(godot_dir), "--resolution", "960x540", "--position", "-4000,-4000",
+                      GAME_SCENE, "--", f"--haviton-shot={base.as_posix()}", f"--haviton-level={n}"], timeout=120)
+            images += [p for p in (Path(str(base) + "_hero.png"), Path(str(base) + "_top.png")) if p.is_file()]
+        if not images:
+            return [("info", "Знімки рівня не вдалися (немає відеокарти чи вікна) — агент оцінить гру лише кодом")], (0, 0)
+        prompt = ("Ти перевіряєш, як ВИГЛЯДАЄ рівень 3D-гри (знімки очима героя й згори, рівні розділу "
+                  f"{s.get('chapter', 1)}). Знайди помітні гравцеві проблеми: предмети висять у повітрі чи провалилися "
+                  "в землю, героя чи ціль не видно, надто темно чи пересвічено, порожньо й нудно, усе одного кольору, "
+                  "щось перекриває камеру, ворог стоїть у стіні. Не вигадуй того, чого не видно. Відповідай ЛИШЕ JSON: "
+                  '{"ok": true|false, "problems": ["коротко й конкретно"], "good": "що вдалося"}')
+        r = ask_images(s["provider"], s["model"], s["api_key"], "Ти уважний тестувальник ігор. Пиши українською.",
+                       prompt, images)
+        tokens = (r.input_tokens, r.output_tokens)
+        if not r.ok:
+            return [("info", f"Агент не зміг подивитися на знімки: {r.text[:160]}")], tokens
+        try:
+            data = _json_from(r.text)
+        except ValueError:
+            return [("info", "Агент подивився на знімки, але відповів не тим форматом")], tokens
+        problems = [str(x)[:200] for x in (data.get("problems") or []) if str(x).strip()][:8]
+        notes = root / "design" / "visual_notes.md"
+        if problems:
+            notes.parent.mkdir(parents=True, exist_ok=True)
+            notes.write_text(f"# Що агент побачив на знімках (розділ {s.get('chapter', 1)}, коло {s['lap']})\n\n"
+                             + "\n".join(f"- {p}" for p in problems) + "\n", encoding="utf-8")
+            return [("ai", f"👁 Агент подивився на рівень ({len(images)} знімк.): помітив " + "; ".join(problems[:4])
+                     + " — виправлю в наступному колі")], tokens
+        notes.unlink(missing_ok=True)
+        good = str(data.get("good", "")).strip()
+        return [("ai", f"👁 Агент подивився на рівень ({len(images)} знімк.): видимих проблем немає"
+                 + (f" · {good[:120]}" if good else ""))], tokens
 
     # ---------------------------------------------------------------- Оцінка
     def _review(self, s: dict) -> StepResult:

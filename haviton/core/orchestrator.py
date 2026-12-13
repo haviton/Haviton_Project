@@ -303,6 +303,45 @@ class Orchestrator:
     def version_history(self, limit: int = 50) -> list[tuple[str, str, str]]:
         return [] if self._git_ready() else self.connector("git").history(self.project.root, limit)
 
+    def move_object(self, level_index: int, oid: str, pos: list) -> str:
+        """Людина пересунула об'єкт у «Сцені»: записуємо в рівень і в design/manual_edits.json,
+        щоб агент у наступних колах зберіг цю позицію."""
+        import json as _json
+        from . import safe_io
+        if not self.project or len(pos) != 3:
+            return ""
+        path = self.project.root / "godot" / "haviton" / "level.json"
+        try:
+            doc = _json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return "Рівня ще немає"
+        levels = doc.get("levels") or [{"objects": doc.get("objects", []), "chapter": 1}]
+        if not 0 <= level_index < len(levels):
+            return ""
+        lv = levels[level_index]
+        obj = next((o for o in lv.get("objects", []) if str(o.get("id")) == oid), None)
+        if obj is None:
+            return f"Об'єкт {oid} не знайдено в рівні"
+        new = [round(float(pos[0]), 2), round(float(obj.get("position", pos)[1]), 2), round(float(pos[2]), 2)]
+        obj["position"] = new
+        if doc.get("levels"):
+            doc["objects"] = doc["levels"][0].get("objects", [])
+        safe_io.write_text(path, _json.dumps(doc, ensure_ascii=False, indent=2))
+        edits_path = self.project.root / "design" / "manual_edits.json"
+        try:
+            edits = _json.loads(edits_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            edits = {}
+        edits[f"{int(lv.get('chapter', 1))}|{oid}"] = new
+        edits_path.parent.mkdir(parents=True, exist_ok=True)
+        edits_path.write_text(_json.dumps(edits, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.corridor.log("human", f"✋ Ви пересунули «{oid}» у рівні {level_index + 1} → {new} — агент це збереже")
+        return f"✋ «{oid}» пересунуто → {new}"
+
+    def compare_version(self, commit: str) -> str:
+        problem = self._git_ready()
+        return problem or self.connector("git").compare(self.project.root, commit)
+
     def restore_version(self, commit: str) -> str:
         problem = self._git_ready()
         if problem:
