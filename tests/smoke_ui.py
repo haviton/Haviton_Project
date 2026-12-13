@@ -421,7 +421,7 @@ if godot_exe:
     def choose(n, screen_name):
         # стрілками до пункту n, потім Enter — і чекаємо потрібний екран
         goto(n)
-        for _ in range(3):
+        for _ in range(5):
             press("accept", 300)
             if wait_screen(screen_name, 4000):
                 return True
@@ -463,7 +463,18 @@ if godot_exe:
     shot(win.game_tab, "22_menu_tytry.png")
     press("pause")
     assert wait_screen("menu"), f"Esc мав повернути в меню: {screens()}"
-    assert choose(0, "play"), f"гра не почалася з меню: {screens()}"     # Грати
+    goto(0)                                        # «Грати» → спершу сценка розділу (кадри історії)
+    press("accept", 300)
+    if wait_screen("chapter", 5000):
+        QTest.qWait(1200)
+        shot(win.game_tab, "37_scenka.png")
+    for _ in range(6):
+        if screens() and screens()[-1] == "play":
+            break
+        press("accept", 700)
+    assert wait_screen("play"), f"гра не почалася з меню: {screens()}"
+    QTest.qWait(800)
+    shot(win.game_tab, "38_sertsia.png")           # серця героя в рядку зверху
     QTest.qWait(1500)
     press("interact", 400)                        # F — поговорити з капітаном поруч
     assert wait_screen("dialog"), f"розмова з персонажем не почалася: {screens()}"

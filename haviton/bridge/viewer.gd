@@ -306,7 +306,7 @@ func _spawn_special(cmd: Dictionary) -> Node3D:
 			wn.add_child(Props.water_mesh(cmd))
 			wn.position = Props.pos_of(cmd)
 			return wn
-	if shape == "animal" and str(cmd.get("role", "")) in ["player", "npc", "enemy"]:
+	if shape == "animal" and str(cmd.get("role", "")) in ["player", "npc", "enemy", "boss"]:
 		var beast := Props.make_animal(str(cmd.get("kind", "rabbit")), clampf(Props.size_of(cmd).y, 0.3, 6.0),
 			Color.from_string(str(cmd.get("color", "")), Color(0, 0, 0, 0)), -Props.size_of(cmd).y * 0.5)
 		beast.position = Props.pos_of(cmd)

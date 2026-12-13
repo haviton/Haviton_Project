@@ -25,11 +25,13 @@ const EPILEPSY_TEXT := "У дуже невеликої кількості люд
 	"втрату орієнтації чи свідомості — негайно припиніть гру й зверніться до лікаря.\n\n" + \
 	"Грайте в добре освітленому приміщенні, не сидьте надто близько до екрана й робіть перерви щогодини."
 const SETTINGS_PATH := "user://settings.cfg"
+const SAVE_PATH := "user://save.json"        # збережена гра: рівень, контрольна точка, предмети
 const FEEDBACK_PATH := "user://feedback.json"
 const BIND_ACTIONS := [["hv_forward", "Вперед"], ["hv_back", "Назад"], ["hv_left", "Ліворуч"],
-	["hv_right", "Праворуч"], ["hv_jump", "Стрибок"], ["hv_cam_left", "Камера ліворуч"], ["hv_cam_right", "Камера праворуч"]]
+	["hv_right", "Праворуч"], ["hv_jump", "Стрибок"], ["hv_attack", "Удар"], ["hv_interact", "Поговорити"],
+	["hv_cam_left", "Камера ліворуч"], ["hv_cam_right", "Камера праворуч"]]
 const QUALITY := ["низька", "середня", "висока"]
-const CONTROLS_HINT := "WASD/стрілки — рух · пробіл — стрибок · F — поговорити · Q/E — камера · R — заново · Esc — меню"
+const CONTROLS_HINT := "WASD/стрілки — рух · пробіл — стрибок · J/клік — удар · F — поговорити · Q/E — камера · Esc — меню"
 const FB_TAGS := ["Легко", "Важко", "Цікаво", "Нудно", "Є помилки"]
 const ACCENT := Color(0.91, 0.47, 0.17)
 const SPEED := 5.5
@@ -130,6 +132,17 @@ var _hint_token := 0
 var _axis_held := {}              # стіки геймпада: «натиснуто» лише раз, доки стік не повернувся
 var _joy := {}                    # дія → події геймпада
 var sky_res: Sky
+# --- здоров'я, бій, збереження, сценки
+var hearts := 3
+var max_hearts := 3
+var _invuln := 0.0                # після удару герой кілька миттєвостей невразливий (блимає)
+var _knock := Vector3.ZERO        # відкидання героя після удару
+var _attack_cd := 0.0
+var _swing := 0.0                 # анімація удару рукою
+var boss_label: Label
+var save_data := {}
+var _slides := []                 # кадри сценки перед розділом
+var _slide := 0
 
 # звук
 var sfx := {}                     # назва → AudioStream
@@ -163,6 +176,7 @@ func _ready() -> void:
 			autotest = true
 	_setup_input()
 	_load_settings()
+	_load_save()
 	_build_world()
 	level_index = _start_level()
 	var ok := _build_level()
@@ -229,6 +243,10 @@ func _setup_input() -> void:
 	_add_action("hv_accept", [KEY_ENTER, KEY_KP_ENTER])
 	_add_action("hv_pause", [KEY_ESCAPE, KEY_P])
 	_add_action("hv_interact", [KEY_F])
+	_add_action("hv_attack", [KEY_J, KEY_K])
+	var click := InputEventMouseButton.new()      # удар і лівою кнопкою миші
+	click.button_index = MOUSE_BUTTON_LEFT
+	InputMap.action_add_event("hv_attack", click)
 	# геймпад: лівий стік / хрестовина — рух і меню, A — стрибок і вибір, X — поговорити, Start — пауза,
 	# правий стік — камера
 	_add_joy("hv_left", [[JOY_AXIS_LEFT_X, -1.0], JOY_BUTTON_DPAD_LEFT])
@@ -238,6 +256,7 @@ func _setup_input() -> void:
 	_add_joy("hv_jump", [JOY_BUTTON_A])
 	_add_joy("hv_accept", [JOY_BUTTON_A])
 	_add_joy("hv_interact", [JOY_BUTTON_X])
+	_add_joy("hv_attack", [JOY_BUTTON_Y, JOY_BUTTON_RIGHT_SHOULDER])
 	_add_joy("hv_pause", [JOY_BUTTON_START, JOY_BUTTON_B])
 	_add_joy("hv_restart", [JOY_BUTTON_BACK])
 	_add_joy("hv_cam_left", [[JOY_AXIS_RIGHT_X, -1.0]])
@@ -509,7 +528,11 @@ func _build_level() -> bool:
 				spawn_point = pos
 				node = player
 				_register_rig(pvis, player, "player")
-			"enemy":
+			"enemy", "boss":
+				var is_boss := role == "boss"
+				if is_boss and not o.has("behavior"):
+					o = o.duplicate()
+					o["behavior"] = "chase"
 				var evis := _character_visual(o, false)
 				var area := Area3D.new()
 				area.add_child(evis)
@@ -529,8 +552,9 @@ func _build_level() -> bool:
 				area.add_child(alert)
 				enemies.append({"node": area, "a": pos, "b": b, "t": randf(), "speed": float(o.get("speed", 0.35)),
 					"chase": str(o.get("behavior", "patrol")) == "chase", "sight": clampf(float(o.get("sight", 6.0)), 1.0, 30.0),
-					"mode": "patrol", "lost": 0.0, "alert": alert, "home": pos})
-				area.body_entered.connect(_on_touch.bind("lose", "Вас помітив патрульний!"))
+					"mode": "patrol", "lost": 0.0, "alert": alert, "home": pos, "boss": is_boss,
+					"hp": clampi(int(o.get("hp", 5 if is_boss else 1)), 1, 50), "max_hp": clampi(int(o.get("hp", 5 if is_boss else 1)), 1, 50),
+					"name": str(o.get("name", "Бос" if is_boss else "Ворог"))})
 				node = area
 				_register_rig(evis, area, "enemy")
 			"npc":
@@ -616,7 +640,7 @@ func _build_level() -> bool:
 				h.add_child(_collision_for(o))
 				add_child(h)
 				h.position = pos
-				h.body_entered.connect(_on_touch.bind("lose", "Небезпека!"))
+				h.body_entered.connect(_on_hazard.bind(h))
 				node = h
 			"decor":
 				var visual := _mesh_for(o)
@@ -648,6 +672,9 @@ func _build_level() -> bool:
 	if player and Engine.has_meta(cp_key) and not autotest:     # «Спробувати знову» — з контрольної точки
 		var cpv = Engine.get_meta(cp_key)
 		player.position = Vector3(float(cpv[0]), float(cpv[1]) + 1.0, float(cpv[2]))
+	max_hearts = clampi(int(level_doc.get("hearts", 3)), 1, 10)
+	hearts = max_hearts
+	_restore_save()
 	if player == null:
 		_report("немає героя (role: player)")
 	if goal_count == 0:
@@ -669,6 +696,8 @@ func _start_level() -> int:
 			return maxi(int(a.get_slice("=", 1)) - 1, 0)
 	if autotest:
 		return maxi(_test_from - 1, 0)
+	if save_data.has("level"):            # збережена гра — з того рівня, де гравець зупинився
+		return maxi(int(save_data.get("level", 0)), 0)
 	return maxi(unlocked - 1, 0)          # гра продовжується з останнього відкритого рівня
 
 
@@ -703,9 +732,30 @@ func _chapter_intro(n: int) -> String:
 	return ""
 
 
+func _chapter_slides(n: int) -> Array:
+	## Кадри сценки перед розділом: «cutscene» першого рівня розділу (агент пише 2–4 короткі кадри історії).
+	for l in levels:
+		if int(l.get("chapter", 1)) == n:
+			var cs = l.get("cutscene", [])
+			if typeof(cs) == TYPE_STRING and str(cs) != "":
+				return [str(cs)]
+			if typeof(cs) == TYPE_ARRAY:
+				return cs.filter(func(x): return str(x).strip_edges() != "")
+			return []
+	return []
+
+
+func _chapter_outro(i: int) -> String:
+	## Чим скінчився розділ — показуємо на екрані перемоги останнього рівня розділу.
+	if i < 0 or i >= levels.size():
+		return ""
+	var last := i + 1 >= levels.size() or _chapter_of(i + 1) != _chapter_of(i)
+	return str(levels[i].get("outro", "")) if last else ""
+
+
 func _needs_chapter_screen() -> bool:
 	# перший рівень розділу, який гравець ще не бачив у цьому запуску — спершу екран розділу з сюжетом
-	if autotest or _chapter_count() < 2:
+	if autotest or (_chapter_count() < 2 and _chapter_slides(_chapter_of(level_index)).is_empty()):
 		return false
 	var n := _chapter_of(level_index)
 	var first := level_index == 0 or _chapter_of(level_index - 1) != n
@@ -834,6 +884,7 @@ func _register_rig(visual: Node3D, body: Node3D, kind: String) -> void:
 
 func _animate_rigs(delta: float) -> void:
 	_anim_time += delta
+	_swing = maxf(_swing - delta, 0.0)
 	for r in rigs:
 		var body: Node3D = r["body"]
 		var rig: Node3D = r["rig"]
@@ -881,6 +932,12 @@ func _animate_rigs(delta: float) -> void:
 			arm_l.rotation.z = lerpf(arm_l.rotation.z, -0.08, w)
 			arm_r.rotation.z = lerpf(arm_r.rotation.z, 0.08, w)
 		torso.position.y = absf(sin(ph)) * 0.05 * k + sin(_anim_time * 2.2) * 0.012 * (1.0 - k)
+
+	if _swing > 0.0:                      # удар: права рука (передня лапа) змахує вперед
+		for r in rigs:
+			if r["kind"] == "player" and is_instance_valid(r["rig"]) and r["rig"].has_meta("arm_r"):
+				var arm: Node3D = r["rig"].get_meta("arm_r")
+				arm.rotation.x = -2.4 * (_swing / 0.25)
 
 
 func _animate_animal(rig: Node3D, ph: float, k: float, air: bool, w: float) -> bool:
@@ -1208,6 +1265,16 @@ func _build_hud() -> void:
 	hint.add_theme_color_override("font_outline_color", Color.BLACK)
 	hint.add_theme_constant_override("outline_size", 5)
 	layer.add_child(hint)
+	boss_label = Label.new()                  # смужка здоров'я боса — вгорі по центру
+	boss_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	boss_label.offset_top = 14
+	boss_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	boss_label.add_theme_font_size_override("font_size", 22)
+	boss_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
+	boss_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	boss_label.add_theme_constant_override("outline_size", 6)
+	boss_label.visible = false
+	layer.add_child(boss_label)
 	dialog_panel = PanelContainer.new()       # розмова з персонажем — внизу екрана
 	dialog_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	dialog_panel.offset_left = 60
@@ -1252,6 +1319,8 @@ func _update_hud() -> void:
 	if hud == null:
 		return
 	var parts := []
+	if max_hearts > 1:
+		parts.append("♥".repeat(maxi(hearts, 0)) + "♡".repeat(maxi(max_hearts - hearts, 0)))
 	if _chapter_count() > 1:
 		parts.append("Розділ %d" % _chapter_of(level_index))
 	if levels.size() > 1:
@@ -1264,6 +1333,13 @@ func _update_hud() -> void:
 	hud.visible = state == "play"
 	if hint:
 		hint.visible = state == "play"
+	if boss_label:
+		var boss_txt := ""
+		for e in enemies:
+			if e["boss"] and is_instance_valid(e["node"]):
+				boss_txt = str(e["name"]) + "   " + "■".repeat(int(e["hp"])) + "□".repeat(int(e["max_hp"]) - int(e["hp"]))
+		boss_label.text = boss_txt
+		boss_label.visible = state == "play" and boss_txt != ""
 
 
 # ------------------------------------------------------------------ гра
@@ -1341,6 +1417,7 @@ func _on_item(body: Node, node: Area3D, item_name: String) -> void:
 	node.queue_free()
 	play_sound("coin", 0.8)
 	_hint("Знайдено: " + item_name)
+	_write_save()
 	_update_hud()
 	_send({"type": "game", "event": "item", "item": item_name})
 
@@ -1363,6 +1440,11 @@ func _on_gate(body: Node, gate: StaticBody3D, need: String) -> void:
 func _on_goal(body: Node, goal: Area3D) -> void:
 	if body != player or state != "play":
 		return
+	if not autotest:
+		for e in enemies:
+			if e["boss"] and is_instance_valid(e["node"]):
+				_hint("Спершу переможіть: " + str(e["name"]))
+				return
 	var need := str(goal.get_meta("requires", ""))
 	if need != "" and not need in inventory:
 		_hint("Спершу знайдіть: " + need)
@@ -1378,6 +1460,9 @@ func _on_checkpoint(body: Node, cp: Area3D) -> void:
 	if Engine.has_meta(key) and Vector3(Engine.get_meta(key)[0], Engine.get_meta(key)[1], Engine.get_meta(key)[2]).distance_to(p) < 0.5:
 		return
 	Engine.set_meta(key, [p.x, p.y, p.z])
+	hearts = max_hearts                  # контрольна точка відновлює здоров'я
+	_update_hud()
+	_write_save()
 	play_sound("click", 0.8)
 	_hint("Контрольна точка")
 
@@ -1390,6 +1475,144 @@ func _sees(n: Node3D, sight: float) -> bool:
 		player.global_position + Vector3(0, 0.4, 0))
 	q.exclude = [player.get_rid()]
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
+# ------------------------------------------------------------------ здоров'я й бій
+func _hurt(text: String, from: Vector3, respawn: bool) -> void:
+	## Мінус серце. Останнє серце — поразка. respawn — повернути героя на контрольну точку (пастка, падіння).
+	if state != "play" or autotest or player == null or _invuln > 0.0:
+		return
+	hearts -= 1
+	_invuln = 1.3
+	play_sound("hit", 0.8)
+	_send({"type": "game", "event": "hurt", "hearts": hearts})
+	if hearts <= 0:
+		_on_touch(player, "lose", text)
+		return
+	_hint(text + "  ♥ " + str(hearts), 1.6)
+	if respawn:
+		_respawn()
+	else:
+		var away := player.global_position - from
+		away.y = 0.0
+		_knock = (away.normalized() if away.length() > 0.01 else -player.global_basis.z) * 8.0
+		player.velocity.y = 3.0
+	_update_hud()
+
+
+func _respawn() -> void:
+	var key := "hv_cp_%d" % level_index
+	var to := spawn_point
+	if Engine.has_meta(key):
+		var cp = Engine.get_meta(key)
+		to = Vector3(float(cp[0]), float(cp[1]) + 1.0, float(cp[2]))
+	player.position = to
+	player.velocity = Vector3.ZERO
+	_knock = Vector3.ZERO
+
+
+func _on_hazard(body: Node, h: Area3D) -> void:
+	if body != player:
+		return
+	if max_hearts <= 1:
+		_on_touch(body, "lose", "Небезпека!")
+	else:
+		_hurt("Небезпека!", h.global_position, true)
+
+
+func _fall() -> void:
+	if autotest or max_hearts <= 1 or hearts <= 1:
+		_on_touch(player, "lose", "Ви впали!")
+	elif _invuln > 0.0:
+		_respawn()
+	else:
+		_hurt("Ви впали!", player.global_position, true)
+
+
+func _attack() -> void:
+	if _attack_cd > 0.0 or player == null:
+		return
+	_attack_cd = 0.45
+	_swing = 0.25
+	play_sound("jump", 1.7)
+	var fwd := -player.global_basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	for e in enemies.duplicate():
+		var n: Area3D = e["node"]
+		if not is_instance_valid(n):
+			continue
+		var d := n.global_position - player.global_position
+		d.y = 0.0
+		var reach := 1.9 + (0.8 if e["boss"] else 0.0)
+		if d.length() < reach and (d.length() < 0.7 or fwd.dot(d.normalized()) > 0.25):
+			_damage_enemy(e, fwd)
+
+
+func _damage_enemy(e: Dictionary, dir: Vector3) -> void:
+	var n: Area3D = e["node"]
+	e["hp"] = int(e["hp"]) - 1
+	play_sound("hit", 1.3)
+	n.position += dir * (0.6 if e["boss"] else 1.2)
+	if e["chase"]:
+		e["mode"] = "chase"
+	var tw := create_tween()             # спалах: ворог на мить стискається
+	tw.tween_property(n, "scale", Vector3(1.2, 0.8, 1.2), 0.06)
+	tw.tween_property(n, "scale", Vector3.ONE, 0.12)
+	_send({"type": "game", "event": "enemy_hit", "hp": e["hp"], "boss": e["boss"]})
+	if int(e["hp"]) <= 0:
+		enemies.erase(e)
+		n.queue_free()
+		play_sound("coin", 0.6)
+		_hint(("Боса «%s» переможено!" % str(e["name"])) if e["boss"] else "Ворога переможено", 1.8)
+	_update_hud()
+
+
+# ------------------------------------------------------------------ збереження гри (між запусками)
+func _has_progress() -> bool:
+	return FileAccess.file_exists(SAVE_PATH) and (int(save_data.get("level", 0)) > 0
+		or save_data.get("checkpoint") != null or not (save_data.get("inventory", []) as Array).is_empty())
+
+
+func _load_save() -> void:
+	save_data = {}
+	if autotest or not FileAccess.file_exists(SAVE_PATH):
+		return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	if typeof(data) == TYPE_DICTIONARY:
+		save_data = data
+
+
+func _write_save() -> void:
+	if autotest or player == null:
+		return
+	var key := "hv_cp_%d" % level_index
+	save_data = {"level": level_index, "checkpoint": Engine.get_meta(key) if Engine.has_meta(key) else null,
+		"inventory": inventory, "title": title, "saved": Time.get_datetime_string_from_system()}
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(save_data))
+
+
+func _restore_save() -> void:
+	## Після запуску гри: та сама контрольна точка й ті самі предмети, що й минулого разу.
+	if autotest or player == null:
+		return
+	if not Engine.has_meta("hv_save_applied"):
+		Engine.set_meta("hv_save_applied", true)
+		if int(save_data.get("level", -1)) == level_index:
+			var cp = save_data.get("checkpoint")
+			if typeof(cp) == TYPE_ARRAY and cp.size() == 3:
+				Engine.set_meta("hv_cp_%d" % level_index, cp)
+				player.position = Vector3(float(cp[0]), float(cp[1]) + 1.0, float(cp[2]))
+			for it in save_data.get("inventory", []):
+				if not str(it) in inventory:
+					inventory.append(str(it))
+			for it in items.duplicate():          # уже підібрані предмети не лежать удруге
+				if str(it["item"]) in inventory and is_instance_valid(it["node"]):
+					it["node"].queue_free()
+					items.erase(it)
+	_write_save()
 
 
 # Поведінка, яку написав ШІ: скрипт «extends Node» з полями target (об'єкт) і game (ця гра).
@@ -1474,10 +1697,14 @@ func _physics_process(delta: float) -> void:
 		player.velocity = Vector3.ZERO
 		_jump_tap = false
 		return
+	_invuln = maxf(_invuln - delta, 0.0)
+	_attack_cd = maxf(_attack_cd - delta, 0.0)
 	for e in enemies:
 		var n: Area3D = e["node"]
 		if not is_instance_valid(n):
 			continue
+		if player and n.overlaps_body(player):          # ворог дістав героя — мінус серце
+			_hurt("Вас схопив " + ("бос!" if e["boss"] else "ворог!"), n.global_position, false)
 		if e["chase"] and player:            # розумний вартовий: бачить героя — женеться, загубив — повертається
 			if _sees(n, float(e["sight"])):
 				if e["mode"] != "chase":
@@ -1527,8 +1754,9 @@ func _physics_process(delta: float) -> void:
 		_jump_tap = false
 	var dir := (Basis(Vector3.UP, cam_yaw) * Vector3(input.x, 0, input.y)).normalized()
 	var spd := SPEED * (0.55 if swim else 1.0)       # у воді герой пливе повільніше
-	player.velocity.x = dir.x * spd
-	player.velocity.z = dir.z * spd
+	player.velocity.x = dir.x * spd + _knock.x
+	player.velocity.z = dir.z * spd + _knock.z
+	_knock = _knock.lerp(Vector3.ZERO, minf(6.0 * delta, 1.0))
 	if dir.length() > 0.1:
 		player.rotation.y = lerp_angle(player.rotation.y, atan2(-dir.x, -dir.z), 10 * delta)
 	player.move_and_slide()
@@ -1541,7 +1769,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		_step_timer = 0.05
 	if player.global_position.y < -10:
-		_on_touch(player, "lose", "Ви впали!")
+		_fall()
 
 
 func _process(delta: float) -> void:
@@ -1557,6 +1785,13 @@ func _handle_process(delta: float) -> void:
 			_menu_input()
 		elif _tap("hv_interact") and state == "play" and not _near_npc.is_empty():
 			_start_dialog(_near_npc)
+		elif _tap("hv_attack") and state == "play":
+			_attack()
+	if player and is_instance_valid(player):
+		var blink := _invuln > 0.0 and int(_invuln * 10.0) % 2 == 0
+		for ch in player.get_children():
+			if ch is Node3D and not ch is CollisionShape3D:
+				(ch as Node3D).visible = not blink
 		elif _tap("hv_pause") and state == "play":
 			_show_screen("pause")
 		elif _tap("hv_restart") and state in ["play", "win", "lose"]:
@@ -1814,11 +2049,13 @@ func _show_screen(kind: String, text: String = "") -> void:
 			if levels.size() > 1:
 				menu_text.text = "Рівень %d з %d" % [level_index + 1, levels.size()] + \
 					(" · " + level_title if level_title != "" else "")
-			_add_item("Грати", "play")
+			_add_item("Продовжити" if _has_progress() else "Грати", "play")
 			if levels.size() > 1:
 				_add_item("Рівні", "levels")
 			_add_item("Налаштування", "settings")
 			_add_item("Титри", "credits")
+			if _has_progress():
+				_add_item("Нова гра (з початку)", "new_game")
 			_add_item("Вийти", "quit")
 			menu_back = ""
 		"pause":
@@ -1843,6 +2080,9 @@ func _show_screen(kind: String, text: String = "") -> void:
 			else:
 				menu_title.text = text if text != "" else "Перемога!"
 			menu_text.text = ("Зібрано монет: %d з %d" % [coins, coins_total]) if coins_total > 0 else "Рівень пройдено"
+			var outro := _chapter_outro(level_index)
+			if outro != "":
+				menu_text.text = outro + "\n\n" + menu_text.text
 			if not last:
 				_add_item("Наступний рівень", "next")
 			_add_item("Грати знову", "restart_full")
@@ -1919,9 +2159,19 @@ func _show_screen(kind: String, text: String = "") -> void:
 			menu_title.add_theme_font_size_override("font_size", 40 if small else 52)
 			var ct := _chapter_title(n)
 			var intro := _chapter_intro(n)
-			menu_text.text = ct + ("\n\n" + intro if intro != "" else "")
+			_slides = _chapter_slides(n)
 			menu_box.custom_minimum_size = Vector2(min(760, get_viewport().get_visible_rect().size.x - 80), 0)
-			_add_item("Почати", "begin")
+			if not _slides.is_empty() and _slide < _slides.size():
+				# сценка: кадри історії по одному, як сторінки книжки
+				menu_text.text = (ct + "\n\n" if _slide == 0 and ct != "" else "") + str(_slides[_slide]) + \
+					"\n\n" + "●".repeat(_slide + 1) + "○".repeat(_slides.size() - _slide - 1)
+				if _slide + 1 < _slides.size():
+					_add_item("Далі", "slide_next")
+				else:
+					_add_item("Почати", "begin")
+			else:
+				menu_text.text = ct + ("\n\n" + intro if intro != "" else "")
+				_add_item("Почати", "begin")
 			_add_item("Головне меню", "to_menu")
 			menu_back = "to_menu"
 		"levels":
@@ -1989,7 +2239,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	for act in ["hv_forward", "hv_back", "hv_left", "hv_right", "hv_accept", "hv_jump", "hv_pause", "hv_restart",
-			"hv_interact"]:
+			"hv_interact", "hv_attack"]:
 		if event.is_action_pressed(act):
 			_taps.append(act)
 			if act == "hv_jump":
@@ -2244,6 +2494,16 @@ func _do(action: String) -> void:
 			_send({"type": "game", "event": "screen", "screen": "play"})
 		"next":
 			_go_level(level_index + 1, true)
+		"new_game":
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
+			save_data = {}
+			for i in levels.size():
+				Engine.remove_meta("hv_cp_%d" % i)
+				Engine.remove_meta("hv_ch_seen_%d" % (i + 1))
+			_go_level(0, true)
+		"slide_next":
+			_slide += 1
+			_show_screen("chapter")
 		"levels":
 			_show_screen("levels")
 		"back_levels":
@@ -2313,6 +2573,10 @@ func _bot_input() -> Vector2:
 	for it in items:
 		if is_instance_valid(it["node"]) and it["item"] in needs:
 			goal = it["node"]
+			break
+	for e in enemies:                 # ворог поруч — бот б'є (перевіряє бій у кожному автотесті)
+		if is_instance_valid(e["node"]) and e["node"].global_position.distance_to(player.global_position) < 1.6:
+			_attack()
 			break
 	var d: Vector3 = Basis(Vector3.UP, -cam_yaw) * (goal.global_position - player.global_position)
 	if player.is_on_wall() and (player.is_on_floor() or water_depth > 0):

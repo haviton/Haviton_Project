@@ -175,6 +175,7 @@ def answer(system: str, prompt: str) -> str:
         broken = lap == 1 and attempt == 1 and version in ("v1", "ch1")
         return json.dumps({
             "title": "Берег", "sky": "day", "music": "calm", "quest": "Знайди ключ і відчини браму до скрині",
+            "cutscene": ["Шхуна кинула якір біля Острова скарбів.", "Джим першим ступає на берег."],
             "notes": "Прототип рівня: стежка, герой, патрульні, ящики-укриття, маяк і скриня.",
             "objects": objects,
             "scripts": [{"path": "scripts/coin_spin.gd", "code": SPIN_BROKEN if broken else SPIN_OK}],
@@ -210,6 +211,7 @@ def _level_path() -> dict:
         objects.append({"id": f"coin2_{i + 1}", "role": "pickup", "shape": "cylinder", "size": [0.5, 0.08, 0.5],
                         "color": "#ffd23f", "position": [0, 0.6, z], "script": "scripts/coin_spin.gd"})
     return {"title": "Стежка до маяка", "sky": "evening", "music": "tense", "quest": "Прослизни повз піратів до воріт маяка",
+            "outro": "Джим дістався маяка — попереду найважче.",
             "notes": "Пагорби й ліс, ставок збоку, два пірати-патрульні, ворота маяка — ціль.", "objects": objects}
 
 
@@ -232,5 +234,10 @@ def _level_lighthouse() -> dict:
     for i, (x, z) in enumerate([(-4, -3), (4, -4), (-5, -11)]):
         objects.append({"id": f"rock3_{i + 1}", "role": "obstacle", "shape": "rock", "size": [1.4, 0.9, 1.2],
                         "position": [x, 0.45, z], "color": "#6f6a63"})
+    objects.append({"id": "silver_boss", "role": "boss", "shape": "character", "name": "Джон Сільвер", "hp": 3,
+                    "size": [0.8, 2.2, 0.8], "color": "#5a2d82", "position": [2.5, 1.1, -10.5], "patrol": [-5, 0, 0],
+                    "speed": 0.15})
     return {"title": "Маяк", "sky": "night", "music": "mystery",
+            "cutscene": ["Ніч. Маяк світить над скелями.", "Сільвер уже чекає біля скрині."],
+            "outro": "Скарб у Джима, а Сільвер утік у темряву.",
             "notes": "Нічна скеля з маяком, Сільвер патрулює, скриня — ціль.", "objects": objects}

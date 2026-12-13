@@ -54,7 +54,7 @@ MAX_FETCH = 6        # скільки моделей Haviton сам шукає �
 MAX_FACES = 150_000  # важчі моделі гальмуватимуть гру на звичайному комп'ютері
 MODEL_LIBS = ("polypizza", "sketchfab", "polyhaven")   # у такому порядку: спершу низькополігональні
 ROLES = {"player", "enemy", "goal", "pickup", "hazard", "ground", "obstacle", "decor", "terrain", "water", "npc",
-         "item", "checkpoint"}
+         "item", "checkpoint", "boss"}
 SKIES = {"day", "evening", "night", "fog"}
 MOODS = {"calm", "happy", "tense", "mystery", "epic"}
 SFX = ["step", "jump", "coin", "win", "lose", "click", "hit", "splash"]
@@ -82,7 +82,7 @@ PROP_COLOR = {"tree": "#4a8c3f", "pine": "#2e6b3e", "rock": "#7f7f84", "bush": "
               "animal": "#a8927a"}
 VIEW_SHAPE = {"tree": "cylinder", "pine": "cylinder", "rock": "sphere", "bush": "sphere", "character": "capsule",
               "animal": "sphere"}
-ROLE_HEIGHT = {"player": 1.2, "enemy": 1.2, "npc": 1.6, "item": 0.5, "pickup": 0.5, "goal": 1.5}
+ROLE_HEIGHT = {"player": 1.2, "enemy": 1.2, "boss": 2.2, "npc": 1.6, "item": 0.5, "pickup": 0.5, "goal": 1.5}
 
 
 def wanted_models(design_text: str) -> list[tuple[str, str]]:
@@ -496,16 +496,24 @@ class Agent:
             '{"title": "назва рівня", "quest": "завдання рівня", "sky": "day|evening|night|fog або назва неба з бібліотеки", '
             '"music": "calm|happy|tense|mystery|epic або '
             'назва музики з бібліотеки", "sounds": {"coin": "назва звуку з бібліотеки", ...} (необов’язково), '
-            '"notes": "що зроблено", "objects": [{"id": "унікальна_назва", "role": "player|enemy|goal|pickup|hazard|'
-            'ground|obstacle|decor|terrain|water", "shape": "box|sphere|cylinder|capsule|plane|tree|pine|rock|bush|'
+            '"cutscene": ["кадр історії 1", "кадр 2"] (лише для ПЕРШОГО рівня розділу), "outro": "чим закінчився розділ" '
+            '(лише для ОСТАННЬОГО рівня розділу), "hearts": 3, '
+            '"notes": "що зроблено", "objects": [{"id": "унікальна_назва", "role": "player|enemy|boss|goal|pickup|hazard|'
+            'ground|obstacle|decor|terrain|water|npc|item|checkpoint", "shape": "box|sphere|cylinder|capsule|plane|tree|pine|rock|bush|'
             'character", "size": [x, y, z], "color": "#rrggbb", '
             '"position": [x, y, z], "patrol": [dx, dy, dz], "speed": 0.3} або замість shape/size/color — '
             '"asset": "назва моделі", "script": "scripts/назва.gd" (необов’язково)], '
             '"scripts": [{"path": "scripts/назва.gd", "code": "GDScript для Godot 4"}]}\n'
             "Ролі: рівно один player (герой; гра сама керує ним і показує його живим персонажем, що ходить і стрибає), "
             "щонайменше один goal (дійти — перемога), enemy ходить туди-сюди на вектор patrol (торкнувся героя — "
-            "поразка; shape character — людиноподібний ворог з анімацією ходьби), pickup — монети, hazard — "
-            "небезпека, obstacle і ground — тверді, decor — без зіткнень.\n"
+            "мінус серце; shape character — людиноподібний ворог з анімацією ходьби), pickup — монети, hazard — "
+            "пастка (мінус серце й назад на контрольну точку), obstacle і ground — тверді, decor — без зіткнень.\n"
+            "БІЙ І ЗДОРОВ'Я: у героя \"hearts\" сердець (типово 3; 1 — старий режим «торкнувся — поразка»). Герой б'є "
+            "клавішею J чи кліком: ворог має \"hp\" (типово 1). boss — сильний ворог наприкінці розділу: \"name\", "
+            "\"hp\" 3–8, більший size, сам женеться за героєм; поки бос живий, ціль рівня не зараховується. Боса став "
+            "лише на останній рівень розділу, і не в кожному розділі.\n"
+            "СЦЕНКИ: \"cutscene\" — 2–4 короткі кадри історії перед розділом (що сталося, куди й навіщо йде герой), "
+            "лише в першому рівні розділу; \"outro\" — 1–2 речення, чим закінчився розділ, лише в останньому.\n"
             "ІСТОРІЯ В РІВНІ: \"quest\": \"коротке завдання рівня\" (видно гравцеві). npc — персонаж, з яким можна "
             "поговорити (shape character, \"name\": \"Ім'я\", \"dialog\": [\"репліка 1\", \"репліка 2\"] — 1–4 короткі "
             "репліки, що підказують завдання). item — предмет, який герой підбирає (\"item\": \"Ключ\"). Поле \"requires\": "
@@ -696,6 +704,15 @@ class Agent:
                 hdri = self._sky_ref(s, godot_dir, sky_raw)
                 if hdri:
                     lvl["sky"] = hdri
+            cs = data.get("cutscene") or (old or {}).get("cutscene")
+            if isinstance(cs, str):
+                cs = [cs]
+            if isinstance(cs, list) and any(str(x).strip() for x in cs):
+                lvl["cutscene"] = [str(x).strip()[:300] for x in cs[:5] if str(x).strip()]
+            if str(data.get("outro", "") or (old or {}).get("outro", "")).strip():
+                lvl["outro"] = str(data.get("outro") or old.get("outro")).strip()[:300]
+            if isinstance(data.get("hearts"), (int, float)) and 1 <= int(data["hearts"]) <= 10:
+                lvl["hearts"] = int(data["hearts"])
             if str(data.get("quest", "")).strip():
                 lvl["quest"] = str(data["quest"]).strip()[:120]
             elif old and old.get("quest"):
@@ -763,8 +780,10 @@ class Agent:
         if not levels:
             return
         chapters = [{"title": str(c.get("title", "")), "intro": str(c.get("goal", ""))} for c in s.get("chapters") or []]
+        hearts = next((int(x["hearts"]) for x in levels if x.get("hearts")), 3)
         doc = {"title": s["title"], "version": s["version_code"], "lap": s["lap"], "chapters": chapters,
-               "levels": levels, "objects": levels[0].get("objects", []), "sounds": sounds, "notes": notes}
+               "levels": levels, "objects": levels[0].get("objects", []), "sounds": sounds, "notes": notes,
+               "hearts": hearts}
         text = json.dumps(doc, ensure_ascii=False, indent=2)
         (godot_dir / "haviton").mkdir(parents=True, exist_ok=True)
         safe_io.write_text(godot_dir / "haviton" / "level.json", text)
@@ -864,6 +883,8 @@ class Agent:
             if o.get("dialog"):
                 lines = o["dialog"] if isinstance(o["dialog"], list) else [o["dialog"]]
                 extra["dialog"] = [str(x)[:240] for x in lines[:8] if str(x).strip()]
+            if isinstance(o.get("hp"), (int, float)) and role in ("enemy", "boss"):
+                extra["hp"] = max(1, min(50, int(o["hp"])))
             if str(o.get("behavior", "")).lower() == "chase":
                 extra["behavior"] = "chase"
                 if isinstance(o.get("sight"), (int, float)):
