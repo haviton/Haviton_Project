@@ -307,6 +307,9 @@ class MainWindow(QMainWindow):
         self.builder.line.connect(self.godot_log.appendPlainText)
         self.builder.line.connect(self.agent_log.appendPlainText)
         self.builder.finished.connect(self._build_finished)
+        from .build_dialog import BuildDialog
+        self.build_dialog = BuildDialog(self)
+        self.builder.line.connect(self.build_dialog.add_line)
         self.godot.state_changed.connect(lambda _s: self.refresh_all())
         self.godot.issues_changed.connect(self.refresh_all)
         self.godot.message.connect(lambda m: self.refresh_all() if m.get("type") in ("spawned", "cleared") else None)
@@ -1383,8 +1386,15 @@ class MainWindow(QMainWindow):
                 self.agent.changed.connect(self._build_when_free)
             self.game_tab.btn_build.setEnabled(False)
             self.statusBar().showMessage("📦 Агент саме будує рівень — збирання почнеться, щойно він закінчить крок")
+            self.build_dialog.begin()
+            self.build_dialog.add_line("⏳ Агент саме записує рівень — збирання почнеться, щойно він закінчить крок…")
             self.orc.corridor.log("info", "📦 Збирання гри почнеться після кроку «Будівництво»")
             return
+        if self.builder.busy:
+            self.build_dialog.reveal()      # уже збирається — просто показати вікно
+            return
+        if not getattr(self, "_quiet_build", False):
+            self.build_dialog.begin()
         if self.builder.start():
             self.console.setCurrentWidget(self.godot_log)
             self.dock_console.show()
@@ -1402,6 +1412,7 @@ class MainWindow(QMainWindow):
 
     def _build_finished(self, res: dict):
         self.game_tab.btn_build.setEnabled(True)
+        self.build_dialog.finish(bool(res.get("ok")))
         self.statusBar().showMessage(res.get("report", ""), 10000)
         if res.get("ok"):
             self.orc.corridor.log("ok", f"📦 {res.get('report')}: {res.get('installer') or res.get('exe')}")
