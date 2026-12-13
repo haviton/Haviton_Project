@@ -431,6 +431,7 @@ import datetime as _dt
 import hashlib as _hl
 import os as _os
 from haviton.core import updater as _up
+_up.ASSET = "HavitonSetup.exe"            # тест однаковий на Windows і Mac
 from haviton.core.sources import SourceLibrary as _SL
 
 rels = [{"tag_name": "build-90", "draft": False, "name": "Haviton (збірка 90)",
