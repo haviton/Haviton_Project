@@ -389,7 +389,9 @@ class MainWindow(QMainWindow):
                                    lambda on: self._set_auto("auto_update", on))
         self.act_auto_update.setCheckable(True)
         self.act_auto_update.setChecked(self._auto_on("auto_update"))
-        act(help_menu, "Ключ доступу до оновлень (приватне сховище)…", self._set_update_token)
+        from ..core import config as _cfg
+        if _cfg.load().get("update_token"):       # сховище публічне — пункт лише щоб прибрати старий ключ
+            act(help_menu, "Ключ доступу до оновлень (приватне сховище)…", self._set_update_token)
         help_menu.addSeparator()
         act(help_menu, "Папка налаштувань і журналу збоїв", self._open_crash_folder)
         act(help_menu, "Про Haviton", lambda: QMessageBox.about(
@@ -1209,11 +1211,30 @@ class MainWindow(QMainWindow):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
             return
+        stage = self.agent.run.current() if self.agent.busy else None
+        if stage is not None and stage.id == "build":
+            # агент саме записує рівні — пакувати зараз означало б узяти недописаний файл
+            if not getattr(self, "_build_pending", False):
+                self._build_pending = True
+                self.agent.changed.connect(self._build_when_free)
+            self.game_tab.btn_build.setEnabled(False)
+            self.statusBar().showMessage("📦 Агент саме будує рівень — збирання почнеться, щойно він закінчить крок")
+            self.orc.corridor.log("info", "📦 Збирання гри почнеться після кроку «Будівництво»")
+            return
         if self.builder.start():
             self.console.setCurrentWidget(self.godot_log)
             self.dock_console.show()
             self.game_tab.btn_build.setEnabled(False)
             self.statusBar().showMessage("📦 Збираю гру…")
+
+    def _build_when_free(self):
+        if getattr(self, "_build_pending", False) and not self.agent.busy:
+            self._build_pending = False
+            try:
+                self.agent.changed.disconnect(self._build_when_free)
+            except (RuntimeError, TypeError):
+                pass
+            self.build_game()
 
     def _build_finished(self, res: dict):
         self.game_tab.btn_build.setEnabled(True)

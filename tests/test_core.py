@@ -624,4 +624,33 @@ with _tf.TemporaryDirectory() as _d:
     st2 = {"root": str(root), "assets": [], "model_libs": [], "design_text": "## Моделі\n- hare | заєць\n"}
     ok(any("намалює тварину" in m for _, m in ag._fetch_models(st2)), "без бібліотек — тварину намалює гра")
 
+# --- аудит 4: розділи без джерел, рівні в один рядок, ліцензії моделей ---
+from haviton.core import story as _st
+_ch = _st.chapters("", "1. Нора 2. Поле 3. Темний ліс")
+ok([c["title"] for c in _ch] == ["Нора", "Поле", "Темний ліс"], "«Список рівнів» в один рядок — три розділи")
+ok(len(_st.chapters("", "1. Нора\n2. Поле")) == 2, "«Список рівнів» по рядку — як раніше")
+from haviton.connectors.library import license_ok
+ok(license_ok("CC0") and license_ok("CC Attribution") and license_ok("CC-BY-4.0") and license_ok(""),
+   "вільні ліцензії дозволено")
+ok(not license_ok("CC Attribution-NonCommercial") and not license_ok("CC BY-NC-SA") and not license_ok("CC-BY-ND"),
+   "некомерційні й «без змін» ліцензії відкинуто")
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    old_ask = _agent_mod.ask
+    _agent_mod.ask = lambda p, m, k, system, msgs, **kw: type("R", (), {"ok": True, "truncated": False,
+        "input_tokens": 1, "output_tokens": 1, "text": _fm.answer(system, msgs[0]["content"])})()
+    ag = _agent_mod.Agent.__new__(_agent_mod.Agent)
+    st = {"stage": "idea", "attempt": 1, "lap": 1, "version_code": "ch1", "version_title": "Уся гра", "version_goal": "",
+          "title": "Зайчик", "chapter": 1, "chapter_count": 1, "chapters": [], "passport_approved": True,
+          "passport_values": {"title": "Зайчик", "genre": "пригоди"}, "provider": "", "model": "", "api_key": "",
+          "root": str(root), "passport_md": "", "sources_md": "", "feedback": "", "errors": []}
+    r = ag._idea(st)
+    story_txt = (root / _st.STORY_FILE).read_text(encoding="utf-8")
+    ok(r.then == "next" and [c["title"] for c in _st.chapters(story_txt)] == ["Нора", "Поле", "Ліс"],
+       "гра без джерел — агент сам поділив її на розділи")
+    st["chapters"] = _st.chapters(story_txt)
+    ok(ag._idea(st).then == "next" and story_txt == (root / _st.STORY_FILE).read_text(encoding="utf-8"),
+       "розділи вже є — вдруге не ділить")
+    _agent_mod.ask = old_ask
+
 print(f"ЯДРО OK: перевірок {checks}")

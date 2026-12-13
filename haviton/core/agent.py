@@ -10,7 +10,6 @@ import copy
 import json
 import re
 import shutil
-import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,7 +17,7 @@ from pathlib import Path
 from . import proc, rules, safe_io, scope, script_guard, story
 from .ai_client import ask
 from .corridor import BUDGET, MAX_ATTEMPTS, STUCK, WAITING, Corridor
-from .passport import AUTO, FILE, SOURCE, all_fields, quick_fields
+from .passport import AUTO, FILE, SOURCE, all_fields
 
 DESIGN_SECTIONS = ["Рівні", "Механіки", "Перемога", "Поразка", "Керування"]
 IDEA_EXTRA = ["title", "setting", "levels", "enemies", "items", "atmosphere", "music", "audience", "emotion"]
@@ -52,6 +51,7 @@ def animal_kind(name: str) -> str:
 
 
 MAX_FETCH = 6        # скільки моделей Haviton сам шукає й завантажує за одне будівництво
+MAX_FACES = 150_000  # важчі моделі гальмуватимуть гру на звичайному комп'ютері
 MODEL_LIBS = ("polypizza", "sketchfab", "polyhaven")   # у такому порядку: спершу низькополігональні
 ROLES = {"player", "enemy", "goal", "pickup", "hazard", "ground", "obstacle", "decor", "terrain", "water", "npc",
          "item", "checkpoint"}
@@ -395,6 +395,8 @@ class Agent:
             return StepResult("next", [("ok", f"Розділ {s['chapter']} «{s['version_title']}»: загальне (паспорт, меню, "
                                               f"налаштування, власник) уже є — беру сюжет розділу: {s['version_goal']}")])
         if s["passport_approved"]:
+            if not s.get("chapters"):            # сюжету з розділами немає (без джерел) — ділимо гру самі
+                return self._plan_chapters(s)
             return StepResult("next", [("ok", "Паспорт гри затверджено — переходжу до дизайну")])
         values = s["passport_values"]
         wanted = [f for f in all_fields() if f.kind not in (AUTO, FILE, SOURCE)
@@ -413,6 +415,38 @@ class Agent:
                                           + ", ".join(f.label for f in wanted if f.key in updates)),
                                    ("human", "Перевірте паспорт (Ctrl+P), за потреби виправте й натисніть «Затвердити паспорт».")],
                           passport_updates=updates, tokens=tokens)
+
+    def _plan_chapters(self, s: dict) -> StepResult:
+        """Гра без джерел задуму: агент сам ділить її на розділи за паспортом і записує в design/story.md."""
+        from . import story as story_mod
+        passport = "\n".join(f"- {k}: {v}" for k, v in (s.get("passport_values") or {}).items() if str(v).strip())
+        ok, text, tokens = self._ask(s, "[[plan:chapters]] Поділи цю гру на розділи, як книжку: 3–8 розділів, кожен — "
+                                        "завершена частина історії з власною метою гравця. Перший розділ — коротший, "
+                                        "вступний. Спирайся на паспорт гри:\n" + passport[:5000] +
+                                        "\nВідповідай ЛИШЕ JSON: {\"chapters\": [{\"title\": \"коротка назва\", "
+                                        "\"goal\": \"що відбувається, де, мета гравця, перешкоди\"}]}")
+        items = []
+        if ok:
+            try:
+                items = [c for c in (_json_from(text).get("chapters") or [])
+                         if isinstance(c, dict) and str(c.get("title", "")).strip()]
+            except (ValueError, AttributeError):
+                items = []
+        if not items:
+            return StepResult("next", [("warn", "Не вдалося поділити гру на розділи — будую її одним розділом"),
+                                       ("ok", "Паспорт гри затверджено — переходжу до дизайну")], tokens=tokens)
+        items = items[:story_mod.MAX_CHAPTERS]
+        block = "## Розділи\n" + "\n".join(
+            f"{i}. **{str(c['title']).strip()[:60]}** — {str(c.get('goal', '')).strip()[:500]}"
+            for i, c in enumerate(items, 1))
+        path = Path(s["root"]) / story_mod.STORY_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        old = path.read_text(encoding="utf-8") if path.exists() else f"# Сюжет гри «{s['title']}»\n"
+        old = re.sub(r"^#{2,3}\s*Розділи[^\n]*\n.*?(?=^#{1,3}\s|\Z)", "", old, flags=re.M | re.S).rstrip()
+        path.write_text(old + "\n\n" + block + "\n", encoding="utf-8")
+        names = ", ".join(f"«{str(c['title']).strip()[:40]}»" for c in items)
+        return StepResult("next", [("ai", f"Агент поділив гру на {len(items)} розділів: {names} (design/story.md)"),
+                                   ("ok", "Паспорт гри затверджено — будую розділ 1")], tokens=tokens)
 
     # ---------------------------------------------------------------- Дизайн
     def _design(self, s: dict) -> StepResult:
@@ -536,7 +570,13 @@ class Agent:
                 except Exception as exc:  # noqa: BLE001
                     log.append(("warn", f"{lib.name}: пошук «{query}» не вдався ({exc})"))
                     continue
-                for asset in found[:2]:
+                from ..connectors.library import license_ok
+                usable = [a for a in found if license_ok(a.license) and not (getattr(a, "faces", 0) > MAX_FACES)]
+                skipped = len(found) - len(usable)
+                if skipped and not usable:
+                    log.append(("info", f"{lib.name}: для «{query}» знайдено лише моделі з ліцензією «тільки "
+                                        "некомерційно / без змін» або надто важкі — пропускаю"))
+                for asset in usable[:2]:
                     try:
                         files = lib.download(asset, root)
                     except Exception as exc:  # noqa: BLE001

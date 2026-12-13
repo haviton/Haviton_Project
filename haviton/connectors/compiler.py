@@ -218,9 +218,19 @@ class CompilerConnector(Connector):
         shutil.copy2(gui_exe, exe)
         log(f"2/4 Запуск гри: {exe.name} (рушій Godot) + {pck.name}")
 
-        code, out = _run([godot_exe, "--headless", "--main-pack", str(pck), "--", "--haviton-autotest"], timeout=180)
+        try:
+            n_levels = max(1, len(json.loads((godot_dir / "haviton" / "level.json").read_text(encoding="utf-8"))
+                                  .get("levels") or [1]))
+        except (OSError, ValueError, AttributeError):
+            n_levels = 1
+        limit = min(60 + 30 * n_levels, 1800)       # бот проходить усі рівні підряд, до 20 с на кожен
+        log(f"2/4 Перевіряю зібрану гру: бот проходить {n_levels} рівн. (до {limit // 60} хв)")
+        code, out = _run([godot_exe, "--headless", "--main-pack", str(pck), "--", "--haviton-autotest"], timeout=limit)
         line = next((ln for ln in out.splitlines() if "HAVITON_AUTOTEST_" in ln), "")
         if "HAVITON_AUTOTEST_OK" not in line:
+            if code == 124 and not line:
+                return {"ok": False, "report": f"Зібрана гра не завершила перевірку за {limit} с — спробуйте ще раз "
+                                               "або напишіть агенту, що рівні задовгі"}
             tail = " ".join(out.strip().splitlines()[-3:])[:300]
             return {"ok": False, "report": "Зібрана гра не пройшла перевірку: " + (line or tail or f"код {code}")}
         log("3/4 Зібрана гра запускається, автотест пройдено")

@@ -21,7 +21,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 tmp = tempfile.mkdtemp()
 os.environ["APPDATA"] = tmp
 
-from PySide6.QtCore import QTimer  # noqa: E402
 from PySide6.QtGui import QAction, QDesktopServices  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog, QFileDialog, QInputDialog,  # noqa: E402
@@ -297,7 +296,7 @@ if godot:
 ai = win.orc.connector("ai_model")
 ai.values["provider"] = "Тест (без ШІ)"
 
-OUT.write(f"(дія, що зависла б, буде видна внизу файла)\n")
+OUT.write("(дія, що зависла б, буде видна внизу файла)\n")
 say(f"Аудит вікон Haviton · {time.strftime('%Y-%m-%d %H:%M')}")
 # --- прохід 1: без гри ---
 safe(walk_menus, win, "без гри")

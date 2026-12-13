@@ -21,7 +21,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from ..core.connector import FREE, FREEMIUM, CheckResult, Connector, Kind, Setting, Status
+from ..core.connector import FREE, CheckResult, Connector, Kind, Setting, Status
 from .library import USER_AGENT, Asset, _safe, add_credit
 
 MODEL_EXT = (".glb", ".gltf", ".bin", ".fbx", ".obj", ".mtl")
@@ -253,7 +253,8 @@ class SketchfabConnector(Connector):
         return _ready(self, "Вставте безкоштовний токен (sketchfab.com → Settings → Password & API)")
 
     def search(self, query: str, kind: str = "models", limit: int = 24) -> list[Asset]:
-        params = {"type": "models", "q": query.strip() or "low poly", "downloadable": "true", "count": min(limit, 24)}
+        params = {"type": "models", "q": query.strip() or "low poly", "downloadable": "true", "count": min(limit, 24),
+                  "max_face_count": 150000}       # без моделей на мільйони граней: гра має йти й на планшеті
         data = _get(f"{self.API}/search?{urlencode(params)}")
         out = []
         for r in data.get("results", []):
@@ -267,7 +268,8 @@ class SketchfabConnector(Connector):
             out.append(Asset(str(r.get("uid")), str(r.get("name") or "модель")[:80], "models",
                              str(user.get("displayName") or user.get("username") or ""), str(lic or "CC"),
                              imgs[0]["url"] if imgs else "",
-                             info=f"{r.get('faceCount', '')} граней".strip() if r.get("faceCount") else ""))
+                             info=f"{r.get('faceCount', '')} граней".strip() if r.get("faceCount") else "",
+                             faces=int(r.get("faceCount") or 0)))
         return out
 
     def download(self, asset: Asset, project_root: Path) -> list[Path]:
@@ -334,7 +336,8 @@ class PolyPizzaConnector(Connector):
                              str(creator.get("Username") or ""), str(r.get("Licence") or "CC0"),
                              str(r.get("Thumbnail") or ""), preview_url=str(r.get("Download")),
                              info=("🎬 з анімацією · " if r.get("Animated") else "") +
-                             f"{r.get('TriangleCount', '?')} трикутників"))
+                             f"{r.get('TriangleCount', '?')} трикутників",
+                             faces=int(r.get("TriangleCount") or 0)))
         return out
 
     def download(self, asset: Asset, project_root: Path) -> list[Path]:

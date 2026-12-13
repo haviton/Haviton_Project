@@ -6,7 +6,6 @@
 import faulthandler
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
 import time

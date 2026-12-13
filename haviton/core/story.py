@@ -88,5 +88,10 @@ def chapters(story_md: str, passport_levels: str = "") -> list[dict]:
     """Розділи гри: «## Розділи» сюжету, або старі «## Рівні гри», або рядки поля паспорта «Рівні»."""
     items = _items(story_md, "Розділи") or _items(story_md, "Рівні гри")
     if not items and passport_levels:
-        items = [re.sub(r"^\s*\d+[.)]\s*", "", ln).strip() for ln in passport_levels.splitlines() if ln.strip()]
+        text = passport_levels.strip()
+        if len(text.splitlines()) == 1 and len(re.findall(r"(?:^|\s)\d+[.)]\s", text)) > 1:
+            parts = re.split(r"(?:^|\s)\d+[.)]\s+", text)      # «1. Ліс 2. Поле 3. Нора» в один рядок
+        else:
+            parts = text.splitlines()
+        items = [re.sub(r"^\s*\d+[.)]\s*", "", ln).strip(" ;,") for ln in parts if ln.strip(" ;,")]
     return [_split(x, i) for i, x in enumerate(items[:MAX_CHAPTERS], 1)]

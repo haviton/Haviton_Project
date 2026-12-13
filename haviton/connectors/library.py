@@ -40,6 +40,18 @@ class Asset:
     thumb_url: str = ""
     preview_url: str = ""
     info: str = ""
+    faces: int = 0            # граней/трикутників, якщо бібліотека їх повідомляє (0 — невідомо)
+
+
+# Ліцензії, з якими модель не можна брати автоматично: лише некомерційне чи без змін
+_RESTRICTED = ("noncommercial", "non-commercial", "nc", "noderiv", "no-deriv", "nd", "editorial")
+
+
+def license_ok(lic: str) -> bool:
+    """Чи можна взяти ресурс у гру, яку, можливо, продаватимуть і в якій модель підганяють під розмір."""
+    low = (lic or "").lower().replace("_", "-")
+    words = set(re.split(r"[\s\-/()]+", low))
+    return not any(r in low for r in _RESTRICTED if len(r) > 3) and not ({"nc", "nd"} & words)
 
 
 def add_credit(project_root: Path, entry: dict) -> None:
