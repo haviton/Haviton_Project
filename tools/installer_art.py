@@ -95,6 +95,18 @@ def diamond(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float, glow: boo
     draw.polygon([(cx - r * 0.42, cy), (cx, cy - r * 0.42), (cx + r * 0.42, cy), (cx, cy + r * 0.42)], fill=BG_TOP)
 
 
+def version_line() -> str:
+    """«Версія 36 · 13.12.2026 · збірка 107» — номер збірки дає GitHub (BUILD у haviton/_build.py)."""
+    import importlib
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root))
+    hv = importlib.import_module("haviton")
+    d = hv.VERSION_DATE
+    date = f"{d[:2]}.{d[2:4]}.{d[4:]}" if len(d) == 8 else d
+    build = getattr(hv, "BUILD", 0)
+    return f"Версія {hv.VERSION_NUMBER} · {date}" + (f" · збірка {build}" if build else "")
+
+
 def wizard_image(w: int, h: int) -> Image.Image:
     """Велика панель зліва: «живий код» Haviton, поверх — логотип і назва."""
     k = w / 240
@@ -145,7 +157,12 @@ def wizard_image(w: int, h: int) -> Image.Image:
     for j, line in enumerate(["станція для створення", "3D-ігор зі штучним інтелектом"]):
         lw = d.textlength(line, font=sub_f)
         d.text(((w - lw) / 2, ty + 44 * k + j * 16 * k), line, font=sub_f, fill=(170, 176, 188))
-    # помаранчева смужка внизу
+    # версія й номер збірки — над помаранчевою смужкою внизу
+    vf = regular(int(10.5 * k))
+    vl = version_line()
+    vw = d.textlength(vl, font=vf)
+    d.rectangle((0, h - int(30 * k), w, h - int(5 * k)), fill=(14, 15, 19))
+    d.text(((w - vw) / 2, h - int(25 * k)), vl, font=vf, fill=(214, 218, 226))
     d.rectangle((0, h - int(5 * k), w, h), fill=ORANGE)
     return img.convert("RGB")
 

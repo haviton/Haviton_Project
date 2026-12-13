@@ -4,12 +4,17 @@
 #ifndef MyAppVersion
   #define MyAppVersion "dev"
 #endif
+#ifndef MyBuild
+  #define MyBuild "0"
+#endif
 
 [Setup]
 AppId={{AAA8254C-83E1-4C25-BACB-EDF157F383BB}
 AppName=Haviton
 AppVersion={#MyAppVersion}
-AppVerName=Haviton {#MyAppVersion}
+AppVerName=Haviton {#MyAppVersion} (збірка {#MyBuild})
+VersionInfoVersion=1.0.{#MyBuild}.0
+VersionInfoProductTextVersion={#MyAppVersion} (збірка {#MyBuild})
 AppPublisher=haviton
 DefaultDirName={autopf}\Haviton
 DefaultGroupName=Haviton
@@ -43,7 +48,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 ukrainian.WelcomeLabel1=Вітаємо в Haviton
-ukrainian.WelcomeLabel2=Haviton — станція, де штучний інтелект разом із рушієм Godot будує 3D-ігри розділ за розділом: задум, дизайн, будівництво, перевірка й оцінка.%n%nВстановлення займе хвилину. Якщо Haviton відкритий — його буде закрито й відкрито знову.
+ukrainian.WelcomeLabel2=Версія {#MyAppVersion}, збірка {#MyBuild}.%n%nHaviton — станція, де штучний інтелект разом із рушієм Godot будує 3D-ігри розділ за розділом: задум, дизайн, будівництво, перевірка й оцінка.%n%nВстановлення займе хвилину. Якщо Haviton відкритий — його буде закрито й відкрито знову.
 ukrainian.InfoBeforeLabel=Що змінилося в цій версії:
 ukrainian.InfoBeforeClickLabel=Натисніть «Далі», щоб встановити Haviton.
 ukrainian.FinishedHeadingLabel=Haviton встановлено

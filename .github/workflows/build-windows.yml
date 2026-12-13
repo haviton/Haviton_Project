@@ -68,7 +68,7 @@ jobs:
           $version = python -c "import haviton; print(haviton.VERSION)"
           "HAVITON_VERSION=$version" >> $env:GITHUB_ENV
           $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Select-Object -First 1
-          & $iscc.FullName "/DMyAppVersion=$version" installer\haviton.iss
+          & $iscc.FullName "/DMyAppVersion=$version" "/DMyBuild=${{ github.run_number }}" installer\haviton.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Підписати інсталятор (якщо є сертифікат)
