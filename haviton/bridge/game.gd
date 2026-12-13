@@ -886,10 +886,10 @@ func _animate_rigs(delta: float) -> void:
 	_anim_time += delta
 	_swing = maxf(_swing - delta, 0.0)
 	for r in rigs:
+		if not is_instance_valid(r["body"]) or not is_instance_valid(r["rig"]):
+			continue                      # переможений ворог уже прибраний зі сцени
 		var body: Node3D = r["body"]
 		var rig: Node3D = r["rig"]
-		if not is_instance_valid(body) or not is_instance_valid(rig):
-			continue
 		var now := body.global_position
 		var prev: Vector3 = r["prev"]
 		var move := now - prev
@@ -1539,9 +1539,9 @@ func _attack() -> void:
 	fwd.y = 0.0
 	fwd = fwd.normalized()
 	for e in enemies.duplicate():
-		var n: Area3D = e["node"]
-		if not is_instance_valid(n):
+		if not is_instance_valid(e["node"]):
 			continue
+		var n: Area3D = e["node"]
 		var d := n.global_position - player.global_position
 		d.y = 0.0
 		var reach := 1.9 + (0.8 if e["boss"] else 0.0)
@@ -1700,9 +1700,9 @@ func _physics_process(delta: float) -> void:
 	_invuln = maxf(_invuln - delta, 0.0)
 	_attack_cd = maxf(_attack_cd - delta, 0.0)
 	for e in enemies:
-		var n: Area3D = e["node"]
-		if not is_instance_valid(n):
+		if not is_instance_valid(e["node"]):
 			continue
+		var n: Area3D = e["node"]
 		if player and n.overlaps_body(player):          # ворог дістав героя — мінус серце
 			_hurt("Вас схопив " + ("бос!" if e["boss"] else "ворог!"), n.global_position, false)
 		if e["chase"] and player:            # розумний вартовий: бачить героя — женеться, загубив — повертається
@@ -1787,16 +1787,16 @@ func _handle_process(delta: float) -> void:
 			_start_dialog(_near_npc)
 		elif _tap("hv_attack") and state == "play":
 			_attack()
-	if player and is_instance_valid(player):
-		var blink := _invuln > 0.0 and int(_invuln * 10.0) % 2 == 0
-		for ch in player.get_children():
-			if ch is Node3D and not ch is CollisionShape3D:
-				(ch as Node3D).visible = not blink
 		elif _tap("hv_pause") and state == "play":
 			_show_screen("pause")
 		elif _tap("hv_restart") and state in ["play", "win", "lose"]:
 			_restart()
 			return
+	if player and is_instance_valid(player):
+		var blink := _invuln > 0.0 and int(_invuln * 10.0) % 2 == 0
+		for ch in player.get_children():
+			if ch is Node3D and not ch is CollisionShape3D:
+				(ch as Node3D).visible = not blink
 	if Input.is_action_pressed("hv_cam_left"):
 		cam_yaw += 1.8 * delta
 	if Input.is_action_pressed("hv_cam_right"):
