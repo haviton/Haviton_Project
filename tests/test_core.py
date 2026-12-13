@@ -653,4 +653,45 @@ with _tf.TemporaryDirectory() as _d:
        "розділи вже є — вдруге не ділить")
     _agent_mod.ask = old_ask
 
+# --- пакет 3: переклад гри англійською й озвучення ---
+import json
+from haviton.core import localize as _loc, voice as _voice
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    lj = root / "godot" / "haviton" / "level.json"
+    lj.parent.mkdir(parents=True)
+    lj.write_text(json.dumps({"chapters": [{"title": "Нора", "intro": "Зайчик прокидається"}], "levels": [
+        {"title": "Поле", "quest": "Знайди моркву", "cutscene": ["Ранок.", "Зайчик голодний."], "outro": "Ситий!",
+         "quest_steps": [{"text": "Знайди 3 моркви", "item": "Морква", "count": 3}],
+         "objects": [{"id": "baba", "role": "npc", "name": "Бабуся", "dialog": ["Привіт!", "Морква за полем."]}]}]},
+        ensure_ascii=False), encoding="utf-8")
+    ok(_loc.pending(root) == 8, "знайдено тексти для перекладу")
+    calls = []
+    def _ask(system, prompt):
+        arr = json.loads(prompt[prompt.index("["):])
+        calls.append(len(arr))
+        return True, json.dumps(["EN:" + x for x in arr], ensure_ascii=False)
+    n, rep_txt = _loc.translate(root, _ask)
+    doc = json.loads(lj.read_text(encoding="utf-8"))
+    lv = doc["levels"][0]
+    ok(n == 8 and lv["title_en"] == "EN:Поле" and lv["cutscene_en"] == ["EN:Ранок.", "EN:Зайчик голодний."]
+       and lv["objects"][0]["dialog_en"] == ["EN:Привіт!", "EN:Морква за полем."]
+       and lv["quest_steps"][0]["text_en"] == "EN:Знайди 3 моркви" and doc["chapters"][0]["intro_en"], "гру перекладено")
+    ok(_loc.translate(root, _ask)[0] == 0 and calls == [10], f"перекладене вдруге не перекладається {calls}")
+    ok(_loc.translate(root, lambda a, b: (True, "[1]"))[0] == 0, "без нових текстів ШІ не викликається")
+    ok(_voice.count_lines(root, "uk") == 5 and _voice.count_lines(root, "en") == 5, "рядки для озвучення пораховано")
+    hits = []
+    def _http(url, data, headers, timeout=0, raw=False):
+        hits.append((url, data["text"], headers.get("xi-api-key")))
+        return b"ID3" + b"x" * 400
+    made, msg = _voice.voice_game(root, "key", "uk", http=_http)
+    doc = json.loads(lj.read_text(encoding="utf-8"))
+    lv = doc["levels"][0]
+    ok(made == 5 and len(lv["cutscene_voice"]) == 2 and lv["outro_voice"].startswith("res://assets/voice/")
+       and len(lv["objects"][0]["dialog_voice"]) == 2, "репліки й сценки озвучено")
+    ok(all(h[2] == "key" for h in hits) and _voice.NARRATOR in hits[0][0], "сценки читає оповідач, ключ передано")
+    ok(_voice.voice_game(root, "key", "uk", http=_http)[0] == 0, "озвучене вдруге не генерується")
+    ok(_voice.voice_game(root, "key", "en", http=_http)[0] == 5 and "dialog_voice_en" in json.dumps(
+        json.loads(lj.read_text(encoding="utf-8"))), "англійське озвучення окремо")
+
 print(f"ЯДРО OK: перевірок {checks}")

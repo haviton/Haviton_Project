@@ -809,6 +809,13 @@ class Agent:
         if not levels:
             return
         chapters = [{"title": str(c.get("title", "")), "intro": str(c.get("goal", ""))} for c in s.get("chapters") or []]
+        try:                                  # переклад розділів (title_en, intro_en) не губимо при перебудові
+            old_ch = json.loads((godot_dir / "haviton" / "level.json").read_text(encoding="utf-8")).get("chapters") or []
+        except (OSError, ValueError, AttributeError):
+            old_ch = []
+        for new, old in zip(chapters, old_ch):
+            if isinstance(old, dict) and old.get("title") == new["title"] and old.get("intro") == new["intro"]:
+                new.update({k: v for k, v in old.items() if k.endswith("_en")})
         hearts = next((int(x["hearts"]) for x in levels if x.get("hearts")), 3)
         doc = {"title": s["title"], "version": s["version_code"], "lap": s["lap"], "chapters": chapters,
                "levels": levels, "objects": levels[0].get("objects", []), "sounds": sounds, "notes": notes,

@@ -46,6 +46,120 @@ const MOODS := {
 	"epic": {"tempo": 96, "roots": [0, 8, 3, 10], "minor": [true, false, false, false], "drums": true, "every": 1},
 }
 const Props = preload("res://haviton/props.gd")
+# ------------------------------------------------------------------ англійська мова гри
+const EN := {
+	"Грати": "Play",
+	"Продовжити": "Continue",
+	"Нова гра (з початку)": "New game",
+	"Рівні": "Levels",
+	"Налаштування": "Settings",
+	"Титри": "Credits",
+	"Вийти": "Quit",
+	"Пауза": "Paused",
+	"Почати рівень знову": "Restart level",
+	"Залишити відгук": "Leave feedback",
+	"Головне меню": "Main menu",
+	"Наступний рівень": "Next level",
+	"Грати знову": "Play again",
+	"Спробувати знову": "Try again",
+	"Поразка": "Defeat",
+	"Перемога!": "Victory!",
+	"Гру пройдено!": "Game complete!",
+	"Рівень пройдено": "Level complete",
+	"Почати": "Start",
+	"Далі": "Next",
+	"Назад": "Back",
+	"Назад до гри": "Back to game",
+	"Клавіші керування": "Controls",
+	"Клавіші": "Controls",
+	"Скинути до стандартних": "Reset to defaults",
+	"Попередження про епілепсію": "Photosensitivity warning",
+	"Haviton представляє": "Haviton presents",
+	"Зібрано в Haviton": "Made with Haviton",
+	"Пройдіть рівень, щоб відкрити наступний": "Finish a level to unlock the next one",
+	"Предмети й завдання": "Items and quest",
+	"поки нічого": "nothing yet",
+	"Ваш відгук": "Your feedback",
+	"Надіслати": "Send",
+	"Дякуємо!": "Thank you!",
+	"Відкрити папку з відгуками": "Open feedback folder",
+	"Легко": "Easy",
+	"Важко": "Hard",
+	"Цікаво": "Fun",
+	"Нудно": "Boring",
+	"Є помилки": "Buggy",
+	"Небезпека!": "Danger!",
+	"Ви впали!": "You fell!",
+	"Контрольна точка": "Checkpoint",
+	"Ворога переможено": "Enemy defeated",
+	"Усі кроки завдання виконано — до цілі!": "All quest steps done — head to the goal!",
+	"виконано ✓ — до цілі!": "done ✓ — head to the goal!",
+	"◀ ▶ або A/D — змінити значення": "◀ ▶ or A/D — change value",
+	"Герой не вміє плавати!": "The hero can't swim!",
+	"Вперед": "Forward",
+	"Назад ": "Back ",
+	"Ліворуч": "Left",
+	"Праворуч": "Right",
+	"Стрибок": "Jump",
+	"Удар": "Attack",
+	"Поговорити": "Talk",
+	"Камера ліворуч": "Camera left",
+	"Камера праворуч": "Camera right",
+	"Enter / F — далі · Esc — закінчити": "Enter / F — next · Esc — end",
+	"WASD/стрілки — рух · пробіл — стрибок · J/клік — удар · F — поговорити · Q/E — камера · Esc — меню": "WASD/arrows — move · Space — jump · J/click — attack · F — talk · Q/E — camera · Esc — menu",
+	"Стрілки й Enter — оцінка та позначки; коментар — клацніть і пишіть": "Arrows and Enter — rating and tags; comment — click and type",
+	"Коментар (необов'язково): що сподобалось, що ні": "Comment (optional): what you liked and didn't",
+	"Відгук передано в Haviton — агент врахує його в наступному колі.": "Feedback sent to Haviton — the agent will use it next round.",
+	"Зроблено в Haviton · рушій Godot Engine (MIT)": "Made with Haviton · Godot Engine (MIT)",
+	"Ресурси:": "Assets:",
+	"Enter — змінити клавішу, потім натисніть нову (Esc — скасувати).": "Enter — change key, then press a new one (Esc — cancel).",
+	"Грайте в добре освітленому приміщенні, не сидьте надто близько до екрана й робіть перерви щогодини.": "Play in a well-lit room, don't sit too close to the screen and take a break every hour.",
+	"Натисніть будь-яку клавішу, щоб продовжити": "Press any key to continue",
+	"Бос": "Boss"
+}
+const EN_PREFIX := {
+	"Знайдено: ": "Found: ",
+	"Відчинено: ": "Opened: ",
+	"Потрібно: ": "Need: ",
+	"Спершу знайдіть: ": "First find: ",
+	"Спершу переможіть: ": "First defeat: ",
+	"Спершу: ": "First: ",
+	"Виконано! Далі: ": "Done! Next: ",
+	"Виконано! ": "Done! ",
+	"Предмети: ": "Items: ",
+	"Завдання: ": "Quest: ",
+	"F / X — поговорити: ": "F / X — talk to ",
+	"Вас схопив ": "Caught by ",
+	"Відгук збережено у файлі:": "Feedback saved to file:",
+	"Монети: ": "Coins: "
+}
+const EN_SUBS := [
+	["Розділ ", "Chapter "],
+	["Рівень ", "Level "],
+	["Монети: ", "Coins: "],
+	["Зібрано монет: ", "Coins collected: "],
+	[" пройдено!", " complete!"],
+	["Усі права захищено.", "All rights reserved."],
+	["бос!", "the boss!"],
+	["ворог!", "an enemy!"],
+	["Боса «", "Boss «"],
+	["» переможено!", "» defeated!"],
+	["  · закрито", "  · locked"],
+	["Оцінка:", "Rating:"],
+	["Повний екран:", "Fullscreen:"],
+	["Якість графіки:", "Graphics:"],
+	["Звуки:", "Sounds:"],
+	["Музика:", "Music:"],
+	["Мова:", "Language:"],
+	["◀ так ▶", "◀ yes ▶"],
+	["◀ ні ▶", "◀ no ▶"],
+	["◀ низька ▶", "◀ low ▶"],
+	["◀ середня ▶", "◀ medium ▶"],
+	["◀ висока ▶", "◀ high ▶"],
+	["натисніть нову клавішу…", "press a new key…"],
+	["Надішліть цей файл автору гри.", "Send this file to the game's author."]
+]
+
 const JUMP := 5.0
 
 var ws := WebSocketPeer.new()
@@ -78,7 +192,7 @@ var menu_items := []              # [{button, action, kind}]
 var menu_index := 0
 var menu_back := ""               # куди веде Esc з поточного екрана
 var screen := ""
-var settings := {"sfx": 0.8, "music": 0.6, "fullscreen": false, "quality": 2, "minimap": true}
+var settings := {"sfx": 0.8, "music": 0.6, "fullscreen": false, "quality": 2, "minimap": true, "lang": ""}
 var key_binds := {}               # дія → фізична клавіша, яку обрав гравець
 var _defaults := {}               # дія → клавіші за замовчуванням
 var _binding := ""                # дія, для якої чекаємо нову клавішу
@@ -155,6 +269,8 @@ var mini_cam: Camera3D
 var _mini_timer := 0.0
 var quest_steps := []             # [{text, item, count, talk, defeat}]
 var quest_step := 0
+var lang := "uk"
+var voice: AudioStreamPlayer      # озвучені репліки й кадри сценок (ElevenLabs через Haviton)                  # мова гри: uk | en (тексти рівнів — поля *_en, які дописує Haviton)
 var _talked := []
 var _defeated := []
 const DAY_TOP := Color(0.32, 0.52, 0.88)
@@ -196,6 +312,11 @@ func _ready() -> void:
 			autotest = true
 	_setup_input()
 	_load_settings()
+	lang = str(settings["lang"]) if str(settings["lang"]) in ["uk", "en"] else \
+		("en" if OS.get_locale_language() == "en" else "uk")       # перший запуск — мова системи
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--haviton-lang="):
+			lang = a.get_slice("=", 1)
 	_load_save()
 	_build_world()
 	level_index = _start_level()
@@ -492,8 +613,8 @@ func _build_level() -> bool:
 		levels.append({"title": "", "objects": data.get("objects", [])})
 	level_index = clampi(level_index, 0, levels.size() - 1)
 	var lv: Dictionary = levels[level_index]
-	level_title = str(lv.get("title", ""))
-	quest = str(lv.get("quest", ""))
+	level_title = str(_L(lv, "title"))
+	quest = str(_L(lv, "quest"))
 	quest_steps = []
 	for st in lv.get("quest_steps", []):
 		if typeof(st) == TYPE_DICTIONARY and str(st.get("text", "")) != "":
@@ -608,10 +729,11 @@ func _build_level() -> bool:
 				tag.font_size = 48
 				tag.outline_size = 10
 				nb.add_child(tag)
-				var lines = o.get("dialog", [])
+				var lines = _L(o, "dialog")
 				if typeof(lines) == TYPE_STRING:
 					lines = [lines]
-				npcs.append({"node": nb, "name": who, "lines": lines})
+				var voices = _L(o, "dialog_voice")
+				npcs.append({"node": nb, "name": who, "lines": lines, "voices": voices if typeof(voices) == TYPE_ARRAY else []})
 				node = nb
 				_register_rig(nvis, nb, "npc")
 			"item":
@@ -776,17 +898,17 @@ func _chapter_count() -> int:
 func _chapter_title(n: int) -> String:
 	var ch = level_doc.get("chapters", [])
 	if typeof(ch) == TYPE_ARRAY and n - 1 < ch.size() and typeof(ch[n - 1]) == TYPE_DICTIONARY:
-		return str(ch[n - 1].get("title", ""))
+		return str(_L(ch[n - 1], "title"))
 	for l in levels:
 		if int(l.get("chapter", 1)) == n:
-			return str(l.get("chapter_title", ""))
+			return str(_L(l, "chapter_title"))
 	return ""
 
 
 func _chapter_intro(n: int) -> String:
 	var ch = level_doc.get("chapters", [])
 	if typeof(ch) == TYPE_ARRAY and n - 1 < ch.size() and typeof(ch[n - 1]) == TYPE_DICTIONARY:
-		return str(ch[n - 1].get("intro", ""))
+		return str(_L(ch[n - 1], "intro"))
 	return ""
 
 
@@ -794,7 +916,7 @@ func _chapter_slides(n: int) -> Array:
 	## Кадри сценки перед розділом: «cutscene» першого рівня розділу (агент пише 2–4 короткі кадри історії).
 	for l in levels:
 		if int(l.get("chapter", 1)) == n:
-			var cs = l.get("cutscene", [])
+			var cs = _L(l, "cutscene")
 			if typeof(cs) == TYPE_STRING and str(cs) != "":
 				return [str(cs)]
 			if typeof(cs) == TYPE_ARRAY:
@@ -803,12 +925,20 @@ func _chapter_slides(n: int) -> Array:
 	return []
 
 
+func _chapter_voices(n: int) -> Array:
+	for l in levels:
+		if int(l.get("chapter", 1)) == n:
+			var v = _L(l, "cutscene_voice")
+			return v if typeof(v) == TYPE_ARRAY else []
+	return []
+
+
 func _chapter_outro(i: int) -> String:
 	## Чим скінчився розділ — показуємо на екрані перемоги останнього рівня розділу.
 	if i < 0 or i >= levels.size():
 		return ""
 	var last := i + 1 >= levels.size() or _chapter_of(i + 1) != _chapter_of(i)
-	return str(levels[i].get("outro", "")) if last else ""
+	return str(_L(levels[i], "outro")) if last else ""
 
 
 func _needs_chapter_screen() -> bool:
@@ -834,7 +964,7 @@ func _show_level_banner() -> void:
 	var head := "Рівень %d" % (level_index + 1)
 	if _chapter_count() > 1:
 		head = "Розділ %d · %s" % [_chapter_of(level_index), head]
-	banner.text = head + (" · " + level_title if level_title != "" else "")
+	banner.text = T(head) + (" · " + level_title if level_title != "" else "")
 	_banner_token += 1
 	var tok := _banner_token
 	get_tree().create_timer(2.5).timeout.connect(func():
@@ -1117,6 +1247,9 @@ func _setup_audio() -> void:
 		pl.bus = "SFX"
 		add_child(pl)
 		sfx_pool.append(pl)
+	voice = AudioStreamPlayer.new()
+	voice.bus = "SFX"
+	add_child(voice)
 	music = AudioStreamPlayer.new()
 	music.bus = "Music"
 	add_child(music)
@@ -1319,7 +1452,7 @@ func _build_hud() -> void:
 	hint.offset_top = -36
 	hint.offset_bottom = -10
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.text = CONTROLS_HINT
+	hint.text = T(CONTROLS_HINT)
 	hint.add_theme_font_size_override("font_size", 15)
 	hint.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
 	hint.add_theme_color_override("font_outline_color", Color.BLACK)
@@ -1395,7 +1528,7 @@ func _update_hud() -> void:
 		task = "(%d/%d) %s" % [quest_step + 1, quest_steps.size(), _step_text(quest_steps[quest_step])]
 	elif not quest_steps.is_empty():
 		task = "виконано ✓ — до цілі!"
-	hud.text = "  ·  ".join(parts) + ("\nЗавдання: " + task if task != "" else "")
+	hud.text = "  ·  ".join(parts.map(func(x): return T(str(x)))) + ("\n" + T("Завдання: ") + task if task != "" else "")
 	hud.visible = state == "play"
 	if hint:
 		hint.visible = state == "play"
@@ -1413,7 +1546,7 @@ func _update_hud() -> void:
 func _hint(text: String, seconds: float = 2.0) -> void:
 	if banner == null:
 		return
-	banner.text = text
+	banner.text = T(text)
 	_hint_token += 1
 	var tok := _hint_token
 	get_tree().create_timer(seconds).timeout.connect(func():
@@ -1434,17 +1567,18 @@ func _update_near_npc() -> void:
 	if best != _near_npc:
 		_near_npc = best
 		if hint:
-			hint.text = ("F / X — поговорити: " + str(best["name"])) if not best.is_empty() else CONTROLS_HINT
+			hint.text = T(("F / X — поговорити: " + str(best["name"])) if not best.is_empty() else CONTROLS_HINT)
 
 
 func _start_dialog(n: Dictionary) -> void:
 	var lines: Array = n.get("lines", [])
 	if lines.is_empty():
 		lines = ["…"]
-	_dialog = {"lines": lines, "i": 0, "name": str(n.get("name", ""))}
+	_dialog = {"lines": lines, "i": 0, "name": str(n.get("name", "")), "voices": n.get("voices", [])}
 	state = "dialog"
 	dialog_name.text = _dialog["name"]
 	dialog_text.text = str(lines[0])
+	_say_voice(_dialog["voices"], 0)
 	dialog_panel.visible = true
 	play_sound("click")
 	_screen_frame = Engine.get_process_frames()
@@ -1463,9 +1597,25 @@ func _dialog_input() -> void:
 		else:
 			dialog_text.text = str(_dialog["lines"][_dialog["i"]])
 			play_sound("click", 1.1)
+			_say_voice(_dialog["voices"], int(_dialog["i"]))
+
+
+func _say_voice(voices, i: int) -> void:
+	## Озвучений рядок (mp3 у грі), якщо Haviton його згенерував; інакше — тиша, як раніше.
+	if voice == null:
+		return
+	voice.stop()
+	if typeof(voices) != TYPE_ARRAY or i < 0 or i >= voices.size():
+		return
+	var st := _load_sound(str(voices[i]))
+	if st:
+		voice.stream = st
+		voice.play()
 
 
 func _end_dialog() -> void:
+	if voice:
+		voice.stop()
 	_quest_check({"talk": str(_dialog.get("name", ""))})
 	dialog_panel.visible = false
 	_dialog = {}
@@ -1715,7 +1865,7 @@ func _inventory_lines() -> Array:
 
 
 func _step_text(st: Dictionary) -> String:
-	var t := str(st.get("text", ""))
+	var t := str(_L(st, "text"))
 	var need := int(st.get("count", 1))
 	if str(st.get("item", "")) != "" and need > 1:
 		t += " (%d/%d)" % [mini(inventory.count(str(st["item"])), need), need]
@@ -2124,6 +2274,7 @@ func _load_settings() -> void:
 		settings["fullscreen"] = bool(cfg.get_value("video", "fullscreen", false))
 		settings["quality"] = clampi(int(cfg.get_value("video", "quality", 2)), 0, 2)
 		settings["minimap"] = bool(cfg.get_value("video", "minimap", true))
+		settings["lang"] = str(cfg.get_value("video", "lang", ""))
 		for pair in BIND_ACTIONS:
 			var code := int(cfg.get_value("keys", str(pair[0]), 0))
 			if code > 0:
@@ -2139,6 +2290,7 @@ func _save_settings() -> void:
 	cfg.set_value("video", "fullscreen", settings["fullscreen"])
 	cfg.set_value("video", "quality", settings["quality"])
 	cfg.set_value("video", "minimap", settings["minimap"])
+	cfg.set_value("video", "lang", settings["lang"])
 	for act in key_binds:
 		cfg.set_value("keys", act, key_binds[act])
 	cfg.save(SETTINGS_PATH)
@@ -2257,7 +2409,7 @@ func _clear_items() -> void:
 
 func _add_item(text: String, action: String, kind: String = "button", parent: Control = null) -> void:
 	var b := Button.new()
-	b.text = text
+	b.text = T(text)
 	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_size_override("font_size", 18 if _small else 24)
 	b.add_theme_color_override("font_color", Color(0.95, 0.95, 0.97))
@@ -2367,6 +2519,9 @@ func _show_screen(kind: String, text: String = "") -> void:
 			var outro := _chapter_outro(level_index)
 			if outro != "":
 				menu_text.text = outro + "\n\n" + menu_text.text
+				var ov = _L(levels[level_index], "outro_voice")
+				if typeof(ov) == TYPE_STRING and str(ov) != "":
+					_say_voice([ov], 0)
 			if not last:
 				_add_item("Наступний рівень", "next")
 			_add_item("Грати знову", "restart_full")
@@ -2381,7 +2536,8 @@ func _show_screen(kind: String, text: String = "") -> void:
 			_add_item("Головне меню", "to_menu")
 			menu_back = "to_menu"
 		"settings":
-			_came_from = state
+			if state != "settings":           # перемикання мови перемальовує екран — звідки прийшли, не губимо
+				_came_from = state
 			state = "settings"
 			menu_title.text = "Налаштування"
 			menu_text.text = "◀ ▶ або A/D — змінити значення"
@@ -2390,6 +2546,7 @@ func _show_screen(kind: String, text: String = "") -> void:
 			_add_item(_volume_text("fullscreen"), "fullscreen", "slider")
 			_add_item(_volume_text("quality"), "quality", "slider")
 			_add_item("Клавіші керування", "keys")
+			_add_item(_volume_text("lang"), "lang", "slider")
 			_add_item("Назад", "back_settings")
 			menu_back = "back_settings"
 		"keys":
@@ -2449,6 +2606,7 @@ func _show_screen(kind: String, text: String = "") -> void:
 				# сценка: кадри історії по одному, як сторінки книжки
 				menu_text.text = (ct + "\n\n" if _slide == 0 and ct != "" else "") + str(_slides[_slide]) + \
 					"\n\n" + "●".repeat(_slide + 1) + "○".repeat(_slides.size() - _slide - 1)
+				_say_voice(_chapter_voices(n), _slide)
 				if _slide + 1 < _slides.size():
 					_add_item("Далі", "slide_next")
 				else:
@@ -2476,7 +2634,7 @@ func _show_screen(kind: String, text: String = "") -> void:
 			menu_title.text = "Рівні"
 			menu_text.text = "Пройдіть рівень, щоб відкрити наступний"
 			for i in levels.size():
-				var lt := str(levels[i].get("title", ""))
+				var lt := str(_L(levels[i], "title"))
 				var label := "%d. %s" % [i + 1, lt if lt != "" else "Рівень %d" % (i + 1)]
 				if _chapter_count() > 1:
 					label = ("Розділ %d · " % _chapter_of(i)) + label
@@ -2493,8 +2651,37 @@ func _show_screen(kind: String, text: String = "") -> void:
 			menu_text.text = _credits_text()
 			_add_item("Назад", "back_credits")
 			menu_back = "back_credits"
+	if lang == "en":
+		menu_title.text = T(menu_title.text)
+		menu_text.text = T(menu_text.text)
+		menu_footer.text = T(menu_footer.text)
 	_send({"type": "game", "event": "screen", "screen": kind})
 	_select(0)                 # після «екрана» — щоб Haviton знав, що це вибір уже нового екрана
+
+
+func T(text: String) -> String:
+	## Переклад інтерфейсу гри англійською: точний збіг → початок рядка → окремі слова. Українською — як є.
+	if lang != "en" or text == "":
+		return text
+	if text.contains("\n"):
+		return "\n".join(Array(text.split("\n")).map(func(x): return T(str(x))))
+	if EN.has(text):
+		return EN[text]
+	for k in EN_PREFIX:
+		if text.begins_with(k):
+			return EN_PREFIX[k] + text.substr(k.length())
+	var out := text
+	for pair in EN_SUBS:
+		out = out.replace(pair[0], pair[1])
+	var rx := RegEx.create_from_string("(\\d+) з (\\d+)")
+	return rx.sub(out, "$1 of $2", true)
+
+
+func _L(d: Dictionary, key: String):
+	## Текст рівня потрібною мовою: «title_en», «dialog_en»… (дописує Haviton: Гра → Перекласти англійською).
+	if lang == "en" and d.has(key + "_en"):
+		return d[key + "_en"]
+	return d.get(key, "")
 
 
 func _auto_next(seconds: float, next: String) -> void:
@@ -2557,6 +2744,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _volume_text(key: String) -> String:
+	if key == "lang":
+		return "Мова:  ◀ Українська ▶" if lang == "uk" else "Language:  ◀ English ▶"
 	if key == "fullscreen":
 		return "Повний екран:  ◀ %s ▶" % ("так" if settings["fullscreen"] else "ні")
 	if key == "quality":
@@ -2584,7 +2773,7 @@ func _bind_text(act: String) -> String:
 	var label := act
 	for pair in BIND_ACTIONS:
 		if pair[0] == act:
-			label = str(pair[1])
+			label = T(str(pair[1]))
 	if _binding == act:
 		return label + ":  натисніть нову клавішу…"
 	var code := int(key_binds.get(act, 0))
@@ -2719,6 +2908,13 @@ func _send_feedback() -> void:
 
 func _change_volume(it: Dictionary, step: float) -> void:
 	var key: String = it["action"]
+	if key == "lang":
+		lang = "en" if lang == "uk" else "uk"
+		settings["lang"] = lang
+		_save_settings()
+		_show_screen("settings")          # перемалювати меню новою мовою
+		_select(menu_items.size() - 2)
+		return
 	if key == "fullscreen" or key == "quality":
 		if key == "fullscreen":
 			settings["fullscreen"] = not bool(settings["fullscreen"])

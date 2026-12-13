@@ -353,6 +353,9 @@ class MainWindow(QMainWindow):
         act(game, "Історія версій… (повернутися до будь-якої)", self.open_versions, "Ctrl+H")
         act(game, "📦 Зібрати гру (.exe та інсталятор)", self.build_game, "Ctrl+B")
         act(game, "💬 Дати пограти й відгуки гравців…", self.open_feedback, "Ctrl+J")
+        act(game, "🌐 Перекласти гру англійською", self.translate_game)
+        act(game, "🎙 Озвучити репліки й сценки (ElevenLabs)…", self.voice_game)
+        act(game, "🌍 Завантажити шаблони для веб-версії гри (~1,3 ГБ)…", self.download_web_templates)
         act(game, "📏 Правила агента…", self._open_rules, "Ctrl+R")
         act(game, "Старт агента", self._start, "F5")
         act(game, "Один крок агента", self.agent.step_once, "F6")
@@ -1165,6 +1168,108 @@ class MainWindow(QMainWindow):
         from ..core import rules as rules_mod
         self.tabs.setCurrentWidget(self.code_view)
         self.code_view.open_file(rules_mod.ensure(self.orc.project.root))
+
+    def translate_game(self):
+        """Тексти рівнів → англійська (поля *_en); мову гравець вибирає в налаштуваннях гри."""
+        from ..core import ai_client, localize
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
+            return
+        ai = self.orc.connector("ai_model")
+        if ai.check().status != Status.READY:
+            QMessageBox.information(self, APP_NAME, "Підключіть ШІ-модель (мозок) — вона й перекладатиме.")
+            return
+        root = self.orc.project.root
+        n = localize.pending(root)
+        if n == 0:
+            QMessageBox.information(self, APP_NAME, "Перекладати нічого: тексти гри вже англійською або рівнів ще немає.")
+            return
+        values = (ai.value("provider"), ai.value("model"), ai.value("api_key"))
+
+        def ask_fn(system, prompt):
+            r = ai_client.ask(*values, system, [{"role": "user", "content": prompt}], max_tokens=8000, timeout=600)
+            return r.ok, r.text
+
+        self._append_log(f"🌐 Перекладаю гру англійською: {n} текстів…")
+        self.statusBar().showMessage("🌐 Перекладаю гру англійською…")
+
+        def done(res, err):
+            report = f"Переклад не вдався: {err}" if err else res[1]
+            self._append_log("🌐 " + report)
+            self.orc.corridor.log("ok" if not err and res[0] else "info", "🌐 " + report)
+            self.statusBar().showMessage(report, 10000)
+            QMessageBox.information(self, APP_NAME, report + "\n\nУ грі: Налаштування → «Мова: English». "
+                                    "Після нового кола агента запустіть переклад ще раз — він доперекладе нове.")
+            self.refresh_all()
+
+        run_bg(lambda: localize.translate(root, ask_fn), done)
+
+    def voice_game(self):
+        """Репліки персонажів і сценки → голоси ElevenLabs (mp3 у грі)."""
+        from ..core import voice
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
+            return
+        el = self.orc.connector("elevenlabs")
+        key = el.value("api_key")
+        if not key:
+            QMessageBox.information(self, APP_NAME, "Підключіть ElevenLabs: «Роз'єми» → ElevenLabs → вставте ключ API "
+                                    "(elevenlabs.io → профіль → API keys). Є безкоштовний план із невеликим лімітом.")
+            return
+        lang_label, ok = QInputDialog.getItem(self, APP_NAME, "Якою мовою озвучити?", ["Українська", "English"], 0, False)
+        if not ok:
+            return
+        lang = "en" if lang_label == "English" else "uk"
+        root = self.orc.project.root
+        n = voice.count_lines(root, lang)
+        if n == 0:
+            QMessageBox.information(self, APP_NAME, "Немає реплік чи сценок для озвучення"
+                                    + (" англійською — спершу «Перекласти гру англійською»." if lang == "en" else "."))
+            return
+        if QMessageBox.question(self, APP_NAME, f"Озвучити {n} рядків? Це витрачає кредити ElevenLabs "
+                                "(вже озвучені рядки повторно не генеруються).") != QMessageBox.Yes:
+            return
+        self._append_log(f"🎙 Озвучую {n} рядків через ElevenLabs…")
+        self.statusBar().showMessage("🎙 Озвучую репліки…")
+
+        def done(res, err):
+            report = f"Озвучення не вдалося: {err}" if err else res[1]
+            self._append_log("🎙 " + report)
+            self.orc.corridor.log("ok" if not err else "info", "🎙 " + report)
+            self.statusBar().showMessage(report, 10000)
+            QMessageBox.information(self, APP_NAME, report)
+            self.refresh_all()
+
+        run_bg(lambda: voice.voice_game(root, key, lang), done)
+
+    def download_web_templates(self):
+        from ..connectors import compiler as comp
+        from ..core import proc
+        exe = self.orc.connector("godot").value("godot_path")
+        if not exe or not Path(exe).is_file():
+            QMessageBox.information(self, APP_NAME, "Спершу підключіть рушій Godot.")
+            return
+        _c, out = proc.run([exe, "--version"], timeout=30)
+        ver = out.strip().splitlines()[0] if out.strip() else ""
+        if comp.find_web_template(ver):
+            QMessageBox.information(self, APP_NAME, f"Шаблони для веб-версії вже є (Godot {ver}). Увімкніть у "
+                                    "«Компілятор гри» → «Також веб-версія» → так.")
+            return
+        if QMessageBox.question(self, APP_NAME, f"Завантажити офіційні шаблони експорту Godot {ver} (~1,3 ГБ) з GitHub? "
+                                "Потрібні лише для веб-версії гри; Windows-версія збирається й без них.") != QMessageBox.Yes:
+            return
+        self._append_log("🌍 Завантажую шаблони Godot для веб-версії (~1,3 ГБ)…")
+
+        def done(res, err):
+            msg = f"Шаблони не завантажено: {err}" if err else f"Шаблони для веб-версії встановлено: {res}"
+            self._append_log("🌍 " + msg)
+            if not err:
+                self.orc.connector("compiler").values["web"] = "так"
+                self.orc.save_settings()
+            QMessageBox.information(self, APP_NAME, msg + ("" if err else "\n\nВеб-версію увімкнено: наступне «Зібрати гру» "
+                                                       "зробить і теку web з архівом для itch.io."))
+
+        run_bg(lambda: comp.download_web_templates(ver, lambda t: None), done)
 
     def open_feedback(self):
         if not self.orc.project:

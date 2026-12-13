@@ -114,6 +114,8 @@ class CompilerConnector(Connector):
         Setting("publisher", "Автор гри (для інсталятора)", default="haviton"),
         Setting("output_dir", "Тека для готових ігор (типово C:\\Мої ігри)", is_folder=True,
                 default=DEFAULT_OUTPUT),
+        Setting("web", "Також веб-версія для браузера / itch.io (так / ні; потрібні шаблони експорту Godot)",
+                default="ні"),
     ])
 
     def is_configured(self) -> bool:
@@ -258,8 +260,20 @@ class CompilerConnector(Connector):
                                                      "exe": _rel(exe, root),
                                                      "installer": _rel(Path(installer), root) if installer else ""})
         safe_io.write_json(meta_path, meta, backup=True)
-        return {"ok": True, "exe": str(exe), "installer": installer, "version": version, "folder": str(out_dir),
-                "report": f"Гру зібрано: версія {version}" + (" · є інсталятор" if installer else "")}
+        res = {"ok": True, "exe": str(exe), "installer": installer, "version": version, "folder": str(out_dir),
+               "report": f"Гру зібрано: версія {version}" + (" · є інсталятор" if installer else "")}
+        if self.value("web").strip().lower() in ("так", "yes", "1", "true"):
+            from ..core import proc
+            _c, vout = proc.run([godot_exe, "--version"], timeout=30)
+            web = build_web(godot_dir, godot_exe, vout.strip().splitlines()[0] if vout.strip() else "", out_dir, name,
+                            log, self.value("templates_dir"))
+            res["report"] += " · " + web["report"] if web["ok"] else ""
+            if web["ok"]:
+                res["web"], res["web_zip"] = web["web"], web["web_zip"]
+            else:
+                log("5/5 " + web["report"])
+                res["web_error"] = web["report"]
+        return res
 
     def _iss(self, title: str, name: str, version: str, game_dir: Path, out_dir: Path, info: dict | None = None) -> str:
         app_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"haviton-game:{name}")).upper()
@@ -314,3 +328,134 @@ def _rel(p: Path, root: Path) -> str:
         return str(Path(p).resolve().relative_to(Path(root).resolve()))
     except ValueError:
         return str(p)
+
+
+# ------------------------------------------------------------------ веб-версія гри (грати в браузері, itch.io)
+WEB_PRESET = """[preset.0]
+
+name="Web"
+platform="Web"
+runnable=true
+dedicated_server=false
+custom_features=""
+export_filter="all_resources"
+include_filter="{include}, *.hdr, *.exr"
+exclude_filter="haviton/scene.json"
+export_path="web/index.html"
+encryption_include_filters=""
+encryption_exclude_filters=""
+encrypt_pck=false
+encrypt_directory=false
+
+[preset.0.options]
+
+custom_template/debug=""
+custom_template/release=""
+variant/extensions_support=false
+variant/thread_support=false
+vram_texture_compression/for_desktop=true
+vram_texture_compression/for_mobile=false
+html/export_icon=true
+html/custom_html_shell=""
+html/head_include=""
+html/canvas_resize_policy=2
+html/focus_canvas_on_start=true
+html/experimental_virtual_keyboard=false
+progressive_web_app/enabled=false
+"""
+WEB_TEMPLATES = ("web_nothreads_release.zip", "web_release.zip")
+
+
+def templates_dirs(godot_version: str, base: str = "") -> list[Path]:
+    """Де Godot тримає шаблони експорту цієї версії (4.7.2.stable)."""
+    ver = ".".join(godot_version.split(".")[:4]) if godot_version else ""
+    roots = [base] if base else []
+    roots += [os.environ.get("APPDATA", ""), str(Path.home() / "AppData" / "Roaming"), str(Path.home() / ".local" / "share")]
+    out = []
+    for r in roots:
+        if not r:
+            continue
+        if r == base:
+            out.append(Path(r))
+        else:
+            out += [Path(r) / "Godot" / "export_templates" / ver, Path(r) / "godot" / "export_templates" / ver]
+    return out
+
+
+def find_web_template(godot_version: str, base: str = "") -> str:
+    for d in templates_dirs(godot_version, base):
+        for name in WEB_TEMPLATES:
+            if (d / name).is_file():
+                return str(d / name)
+    return ""
+
+
+def build_web(godot_dir: Path, godot_exe: str, godot_version: str, out_dir: Path, name: str, log=print,
+              base: str = "") -> dict:
+    """Веб-версія: index.html + .wasm + .pck у теці web і архів для itch.io. Потрібні шаблони експорту Godot."""
+    import zipfile
+    if not find_web_template(godot_version, base):
+        return {"ok": False, "report": "Для веб-версії потрібні шаблони експорту Godot " + (godot_version or "")
+                + ": Godot → Редактор → «Керувати шаблонами експорту» → «Завантажити й установити» "
+                "(або кнопка «Завантажити шаблони» в Haviton). Версія для Windows зібрана й без них."}
+    web_dir = Path(out_dir) / "web"
+    web_dir.mkdir(parents=True, exist_ok=True)
+    presets = Path(godot_dir) / "export_presets.cfg"
+    old = presets.read_text(encoding="utf-8") if presets.exists() else None
+    presets.write_text(WEB_PRESET.format(include=INCLUDE), encoding="utf-8")
+    log("5/5 Веб-версія: Godot експортує гру для браузера…")
+    try:
+        code, out = _run([godot_exe, "--headless", "--path", str(godot_dir), "--export-release", "Web",
+                          str((web_dir / "index.html").resolve())], timeout=900)
+    finally:
+        if old is None:
+            presets.unlink(missing_ok=True)
+        else:
+            presets.write_text(old, encoding="utf-8")
+    if not (web_dir / "index.html").exists() or not list(web_dir.glob("*.wasm")):
+        tail = " ".join(out.strip().splitlines()[-3:])[:300]
+        return {"ok": False, "report": f"Веб-версію не зібрано: {tail or f'код {code}'}"}
+    archive = Path(out_dir) / f"{name}_web.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in web_dir.rglob("*"):
+            if f.is_file():
+                z.write(f, f.relative_to(web_dir).as_posix())
+    size = sum(f.stat().st_size for f in web_dir.rglob("*") if f.is_file()) / 1e6
+    log(f"5/5 Веб-версія: {web_dir} ({size:.1f} МБ) · архів для itch.io: {archive.name}")
+    return {"ok": True, "web": str(web_dir / "index.html"), "web_zip": str(archive), "report": "є веб-версія"}
+
+
+def download_web_templates(godot_version: str, progress=lambda _t: None) -> str:
+    """Завантажує офіційні шаблони експорту Godot (~1,3 ГБ) і кладе з них лише веб-шаблони туди, де їх шукає Godot."""
+    import tempfile
+    import urllib.request
+    import zipfile
+    parts = godot_version.split(".")                    # 4.7.2.stable.official.xxx
+    if len(parts) < 3:
+        raise RuntimeError(f"незрозуміла версія Godot: {godot_version}")
+    nums = [p for p in parts if p.isdigit()]
+    flavor = next((p for p in parts if not p.isdigit()), "stable")
+    tag = f"{'.'.join(nums)}-{flavor}"
+    url = f"https://github.com/godotengine/godot/releases/download/{tag}/Godot_v{tag}_export_templates.tpz"
+    dest_dir = templates_dirs(godot_version)[0 if os.environ.get("APPDATA") else 2]
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        tpz = Path(tmp) / "templates.tpz"
+        req = urllib.request.Request(url, headers={"User-Agent": "Haviton"})
+        with urllib.request.urlopen(req, timeout=60) as r, open(tpz, "wb") as f:
+            total = int(r.headers.get("Content-Length") or 0)
+            got = 0
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                f.write(chunk)
+                got += len(chunk)
+                if got % (50 << 20) < (1 << 20):
+                    progress(f"Шаблони Godot: {got / 1e6:.0f} з {total / 1e6:.0f} МБ")
+        with zipfile.ZipFile(tpz) as z:
+            for n in z.namelist():
+                base = Path(n).name
+                if base in WEB_TEMPLATES or base == "version.txt":
+                    (dest_dir / base).write_bytes(z.read(n))
+    return str(dest_dir)
