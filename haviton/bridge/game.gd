@@ -2912,6 +2912,7 @@ func _change_volume(it: Dictionary, step: float) -> void:
 		lang = "en" if lang == "uk" else "uk"
 		settings["lang"] = lang
 		_save_settings()
+		_send({"type": "game", "event": "lang", "lang": lang})
 		_show_screen("settings")          # перемалювати меню новою мовою
 		_select(menu_items.size() - 2)
 		return

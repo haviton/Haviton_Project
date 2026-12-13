@@ -457,13 +457,14 @@ if godot_exe:
     press("pause")
     assert wait_screen("settings"), f"Esc мав повернути в налаштування: {screens()}"
     assert goto(5), "не вдалося дійти до пункту «Мова»"
-    n_before = len([m for m in gm if m.get("event") == "screen"])
     press("right", 300)                           # Мова → English: екран перемальовується англійською
-    for _ in range(20):
-        if len([m for m in gm if m.get("event") == "screen"]) > n_before:
+    for _ in range(30):
+        if any(m.get("event") == "lang" for m in gm):
             break
         QTest.qWait(250)
-    QTest.qWait(1500)
+    langs = [m.get("lang") for m in gm if m.get("event") == "lang"]
+    assert langs[-1:] == ["en"], f"мова мала стати англійською: {langs}"
+    QTest.qWait(2500)
     shot(win.game_tab, "40_english.png")
     press("right", 300)                           # назад українською
     QTest.qWait(1200)
