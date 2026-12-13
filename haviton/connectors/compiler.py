@@ -152,6 +152,8 @@ class CompilerConnector(Connector):
     def check(self) -> CheckResult:
         if not self.enabled:
             return CheckResult(Status.OFF, "Вимкнено в каталозі роз'ємів")
+        if sys.platform == "darwin":
+            return CheckResult(Status.READY, "Збирає гру для Mac (.app) і, за бажання, веб-версію")
         if not self.find_iscc():
             return CheckResult(Status.NOT_CONFIGURED, "Inno Setup не знайдено — встановіть з jrsoftware.org")
         return CheckResult(Status.READY, "Inno Setup знайдено")
@@ -216,9 +218,13 @@ class CompilerConnector(Connector):
             return {"ok": False, "report": "Godot не створив пакет гри: " + " ".join(out.strip().splitlines()[-4:])[:400]}
         log(f"1/4 Пакет гри: {pck.name} ({pck.stat().st_size / 1e6:.1f} МБ)")
 
-        exe = game_dir / f"{name}.exe"
-        shutil.copy2(gui_exe, exe)
-        log(f"2/4 Запуск гри: {exe.name} (рушій Godot) + {pck.name}")
+        if sys.platform == "darwin" and ".app/Contents/MacOS/" in godot_exe:
+            exe = self._mac_app(godot_exe, game_dir, name, title, pck)
+            log(f"2/4 Гра для Mac: {exe.parents[2].name} (рушій Godot з пакетом гри всередині)")
+        else:
+            exe = game_dir / f"{name}.exe"
+            shutil.copy2(gui_exe, exe)
+            log(f"2/4 Запуск гри: {exe.name} (рушій Godot) + {pck.name}")
 
         try:
             n_levels = max(1, len(json.loads((godot_dir / "haviton" / "level.json").read_text(encoding="utf-8"))
@@ -274,6 +280,27 @@ class CompilerConnector(Connector):
                 log("5/5 " + web["report"])
                 res["web_error"] = web["report"]
         return res
+
+    @staticmethod
+    def _mac_app(godot_exe: str, game_dir: Path, name: str, title: str, pck: Path) -> Path:
+        """Гра для macOS: копія Godot.app з назвою гри, пакет гри — у Contents/Resources (Godot сам його знаходить)."""
+        import plistlib
+        src = Path(godot_exe).parents[2]                       # …/Godot.app
+        app = game_dir / f"{name}.app"
+        if app.exists():
+            shutil.rmtree(app)
+        shutil.copytree(src, app, symlinks=True)
+        binary = app / "Contents" / "MacOS" / Path(godot_exe).name
+        shutil.copy2(pck, app / "Contents" / "Resources" / f"{binary.name}.pck")
+        info_plist = app / "Contents" / "Info.plist"
+        if info_plist.exists():
+            with open(info_plist, "rb") as f:
+                pl = plistlib.load(f)
+            pl.update({"CFBundleName": title[:15], "CFBundleDisplayName": title,
+                       "CFBundleIdentifier": f"io.haviton.game.{name.lower()}"})
+            with open(info_plist, "wb") as f:
+                plistlib.dump(pl, f)
+        return binary
 
     def _iss(self, title: str, name: str, version: str, game_dir: Path, out_dir: Path, info: dict | None = None) -> str:
         app_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"haviton-game:{name}")).upper()

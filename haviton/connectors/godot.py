@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 
 from ..core.connector import CheckResult, Connector, Kind, Setting, Status
@@ -19,8 +20,9 @@ class GodotConnector(Connector):
     website: str = "https://godotengine.org"
     core: bool = True
     settings: list[Setting] = field(default_factory=lambda: [
-        Setting("godot_path", "Шлях до Godot (.exe)", is_path=True,
-                default=r"C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe"),
+        Setting("godot_path", "Шлях до Godot (.exe; на Mac — Godot.app)", is_path=True,
+                default=("/Applications/Godot.app/Contents/MacOS/Godot" if sys.platform == "darwin"
+                         else r"C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe")),
         Setting("hide_window", "Ховати вікно Godot (картинка у вкладці «Сцена»): так/ні", default="так"),
         Setting("render_driver", "Драйвер графіки (порожньо — автоматично)", default=""),
     ])
@@ -31,6 +33,9 @@ class GodotConnector(Connector):
 
     def check(self) -> CheckResult:
         path = self.value("godot_path")
+        if path.endswith(".app") and os.path.isdir(path):      # на Mac вибрали саму програму Godot.app
+            path = os.path.join(path, "Contents", "MacOS", "Godot")
+            self.values["godot_path"] = path
         if not path:
             return CheckResult(Status.NOT_CONFIGURED, "Вкажіть шлях до Godot")
         if not os.path.isfile(path):

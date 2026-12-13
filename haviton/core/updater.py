@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 
 from .. import APP_NAME, BUILD, REPO, VERSION
 
-ASSET = "HavitonSetup.exe"
+ASSET = "Haviton.dmg" if sys.platform == "darwin" else "HavitonSetup.exe"     # на Mac — диск із Haviton.app
 
 
 @dataclass
@@ -90,7 +90,7 @@ def newer(update: Update | None, current: int = BUILD) -> bool:
 def download(update: Update, progress=lambda done, total: None, folder: Path | None = None) -> Path:
     folder = Path(folder or tempfile.gettempdir()) / "HavitonUpdate"
     folder.mkdir(parents=True, exist_ok=True)
-    dest = folder / f"HavitonSetup_{update.tag}.exe"
+    dest = folder / (f"Haviton_{update.tag}.dmg" if sys.platform == "darwin" else f"HavitonSetup_{update.tag}.exe")
     if dest.exists() and update.size and dest.stat().st_size == update.size and _sha_ok(dest, update.sha256):
         return dest                       # уже завантажено раніше
     part = dest.with_suffix(".part")
@@ -131,8 +131,11 @@ def _sha_ok(path: Path, expected: str) -> bool:
 
 def install(installer: Path) -> None:
     """Тихе встановлення поверх поточного; Haviton має закритися одразу після виклику."""
+    if sys.platform == "darwin":            # Mac: відкриваємо диск — Haviton.app перетягується в «Програми»
+        subprocess.Popen(["open", str(installer)])  # noqa: S603,S607
+        return
     if not sys.platform.startswith("win"):
-        raise RuntimeError("автоматичне встановлення працює лише на Windows")
+        raise RuntimeError("автоматичне встановлення працює лише на Windows і Mac")
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     subprocess.Popen([str(installer), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],  # noqa: S603
                      creationflags=flags, close_fds=True, cwd=os.path.dirname(str(installer)))

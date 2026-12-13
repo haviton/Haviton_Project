@@ -940,7 +940,10 @@ class MainWindow(QMainWindow):
             QLineEdit.Password, "")
         if not ok:
             return
-        data["update_token"] = text.strip()
+        from ..core import secrets
+        tok = text.strip()
+        secrets.put("update_token", tok)
+        data["update_token"] = secrets.MARK if tok and secrets.get("update_token") == tok else tok
         config.save(data)
         self._append_log("🔑 Ключ доступу до оновлень " + ("збережено" if text.strip() else "прибрано"))
         if text.strip():
@@ -949,7 +952,9 @@ class MainWindow(QMainWindow):
     def _check_update(self, manual: bool = False):
         from .. import BUILD
         from ..core import config, updater
-        updater.TOKEN = str(config.load().get("update_token", "") or "")
+        from ..core import secrets
+        tok = str(config.load().get("update_token", "") or "")
+        updater.TOKEN = secrets.get("update_token") if tok == secrets.MARK else tok
         if not BUILD:
             if manual:
                 QMessageBox.information(self, APP_NAME, "Це запуск із вихідного коду — оновлення приходять лише "

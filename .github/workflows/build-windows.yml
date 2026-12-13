@@ -48,6 +48,19 @@ jobs:
             if (-not (Get-ChildItem dist\Haviton -Recurse -Filter $f)) { Write-Host "::error::У збірці немає $f"; exit 1 }
           }
 
+      - name: Підписати Haviton.exe (якщо в сховищі є сертифікат)
+        if: ${{ env.CERT_PFX != '' }}
+        env:
+          CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        shell: pwsh
+        run: |
+          [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:CERT_PFX))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool.FullName sign /f cert.pfx /p $env:CERT_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 dist\Haviton\Haviton.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "SIGN_READY=1" >> $env:GITHUB_ENV
+
       - name: Зібрати інсталятор
         shell: pwsh
         run: |
@@ -56,6 +69,17 @@ jobs:
           $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Select-Object -First 1
           & $iscc.FullName "/DMyAppVersion=$version" installer\haviton.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Підписати інсталятор (якщо є сертифікат)
+        if: ${{ env.SIGN_READY == '1' }}
+        env:
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool.FullName sign /f cert.pfx /p $env:CERT_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 Output\HavitonSetup.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item cert.pfx
 
       - name: Зберегти інсталятор у збірці
         uses: actions/upload-artifact@v4
@@ -75,6 +99,55 @@ jobs:
             Інсталятор станції Haviton, версія ${{ env.HAVITON_VERSION }}.
             Завантажте HavitonSetup.exe, перенесіть на комп'ютер з Windows і запустіть.
 
+
+  # 1б) Haviton для macOS: програма .app у диску .dmg (без підпису Apple — перший запуск через «Відкрити»).
+  build-macos:
+    runs-on: macos-latest
+    needs: build
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Встановити залежності
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Перевірити ядро на macOS
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python tests/test_core.py
+
+      - name: Зібрати Haviton.app
+        run: |
+          echo "BUILD = ${{ github.run_number }}" > haviton/_build.py
+          pyinstaller --noconfirm --windowed --name Haviton --osx-bundle-identifier io.haviton.station \
+            --add-data "haviton/bridge/*.gd:haviton/bridge" run_haviton.py
+          for f in viewer.gd game.gd props.gd; do
+            find dist/Haviton.app -name "$f" | grep -q . || { echo "::error::У збірці немає $f"; exit 1; }
+          done
+
+      - name: Перевірити, що Haviton.app запускається
+        env:
+          QT_QPA_PLATFORM: offscreen
+          HAVITON_SELFTEST: "1"
+        run: |
+          ./dist/Haviton.app/Contents/MacOS/Haviton --selftest || { echo "::error::Haviton.app не запустився"; exit 1; }
+
+      - name: Зібрати Haviton.dmg
+        run: |
+          mkdir -p dmg && cp -R dist/Haviton.app dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname Haviton -srcfolder dmg -ov -format UDZO Haviton.dmg
+
+      - name: Додати Haviton.dmg до випуску
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          files: Haviton.dmg
 
   # 2) Перевірка вікон, агента й компілятора зі справжнім Godot — на окремій машині.
   test:

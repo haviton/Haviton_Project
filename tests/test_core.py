@@ -768,4 +768,25 @@ with _tf.TemporaryDirectory() as _d:
     ok(key_obj["position"] == [3.3, 0.5, -2.2], f"ручну позицію збережено: {key_obj['position']}")
     _agent_mod.ask = old_ask
 
+# --- пакет 5: ключі API у сховищі паролів системи ---
+from haviton.core import secrets as _sec
+_store = {}
+class _FakeKeyring:
+    priority = 1
+    def set_password(self, s, n, v): _store[(s, n)] = v
+    def get_password(self, s, n): return _store.get((s, n))
+    def delete_password(self, s, n): _store.pop((s, n), None)
+_fk = _FakeKeyring()
+_old_kr = _sec._keyring
+_sec._keyring = type("KR", (), {"get_keyring": staticmethod(lambda: _fk), "set_password": staticmethod(_fk.set_password),
+                                "get_password": staticmethod(_fk.get_password),
+                                "delete_password": staticmethod(_fk.delete_password)})
+saved = _sec.protect({"api_key": "sk-ant-123", "model": "x"}, ["api_key"], "ai_model")
+ok(saved["api_key"] == _sec.MARK and saved["model"] == "x" and _store[("Haviton", "ai_model.api_key")] == "sk-ant-123",
+   "ключ API пішов у сховище системи, у файлі лише позначка")
+ok(_sec.reveal(dict(saved), ["api_key"], "ai_model")["api_key"] == "sk-ant-123", "ключ повертається зі сховища")
+_sec._keyring = None
+ok(_sec.protect({"api_key": "k"}, ["api_key"], "x")["api_key"] == "k", "без сховища системи — як раніше, у файлі")
+_sec._keyring = _old_kr
+
 print(f"ЯДРО OK: перевірок {checks}")

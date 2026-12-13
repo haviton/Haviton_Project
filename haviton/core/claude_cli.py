@@ -14,8 +14,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-HINT = ("Встановіть Claude Code і увійдіть у свій акаунт Claude: PowerShell → "
-        "irm https://claude.ai/install.ps1 | iex → потім команда claude → вхід через браузер.")
+HINT = ("Встановіть Claude Code і увійдіть у свій акаунт Claude: "
+        + ("Термінал → curl -fsSL https://claude.ai/install.sh | bash" if sys.platform == "darwin"
+           else "PowerShell → irm https://claude.ai/install.ps1 | iex")
+        + " → потім команда claude → вхід через браузер.")
 
 
 def find_claude() -> str | None:

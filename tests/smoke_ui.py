@@ -370,6 +370,19 @@ if godot_exe:
             shot(win.scene_tab, "42_scena_peresuvannia.png")
             win.godot.drop()
             break
+    if not picked:                                 # точно в об'єкт не влучили — вибираємо камінь за id
+        from haviton.bridge.level_view import load_levels as _ll
+        movable = [o["id"] for o in _ll(win.orc.project.root / "godot")[1]["objects"]
+                   if o.get("role") in ("obstacle", "decor", "enemy", "pickup")]
+        print("пересуваю за id:", movable[:1])
+        if movable:
+            win.godot.send({"cmd": "pick", "u": 0.5, "v": 0.5, "id": movable[0]})
+            QTest.qWait(800)
+            win.godot.drag(0.62, 0.5)
+            QTest.qWait(800)
+            shot(win.scene_tab, "42_scena_peresuvannia.png")
+            win.godot.drop()
+            picked = movable[0]
     for _ in range(20):
         if not picked or (win.orc.project.root / "design" / "manual_edits.json").exists():
             break

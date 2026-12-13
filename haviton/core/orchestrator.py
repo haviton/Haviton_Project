@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Callable
 
 from ..connectors import default_connectors
-from . import config
+from . import config, secrets
 from .connector import Connector, Status
 from . import rules
 from .feedback import Feedback
@@ -51,7 +51,7 @@ class Orchestrator:
     def load_settings(self) -> None:
         data = config.load().get("connectors", {})
         for c in self.connectors:
-            c.values.update(data.get(c.id, {}))
+            c.values.update(secrets.reveal(dict(data.get(c.id, {})), [x.key for x in c.settings if x.secret], c.id))
         self._sync_ollama()
 
     def _sync_ollama(self) -> None:
@@ -63,7 +63,9 @@ class Orchestrator:
     def save_settings(self) -> None:
         self._sync_ollama()
         data = config.load()
-        data["connectors"] = {c.id: dict(c.values) for c in self.connectors}
+        # ключі API — у сховище паролів системи; у файлі налаштувань лише позначка 🔒
+        data["connectors"] = {c.id: secrets.protect(dict(c.values), [x.key for x in c.settings if x.secret], c.id)
+                              for c in self.connectors}
         config.save(data)
 
     # --- перевірки ------------------------------------------------------

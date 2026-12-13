@@ -9,7 +9,7 @@ import sys
 import threading
 import traceback
 
-from PySide6.QtCore import QLockFile, QSettings, QThreadPool
+from PySide6.QtCore import QLockFile, QSettings, QThreadPool, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import APP_NAME, VERSION
@@ -81,6 +81,12 @@ def main() -> int:
     pool.setMaxThreadCount(max(8, pool.maxThreadCount()))
     win = MainWindow()
     win.show()
+    if "--selftest" in sys.argv:            # перевірка збірки: вікно відкрилося — і вийти (CI, macOS)
+        QTimer.singleShot(3000, app.quit)
+        app.exec()
+        print("HAVITON_SELFTEST_OK", flush=True)
+        lock.unlock()
+        os._exit(0)
     code = app.exec()
     lock.unlock()
     if QThreadPool.globalInstance().activeThreadCount():

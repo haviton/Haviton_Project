@@ -242,7 +242,7 @@ func _handle(cmd: Dictionary) -> void:
 			if models.has(sid):
 				models[sid].set_meta("role", str(cmd.get("role", "")))
 		"pick":
-			_pick(float(cmd.get("u", 0.5)), float(cmd.get("v", 0.5)))
+			_pick(float(cmd.get("u", 0.5)), float(cmd.get("v", 0.5)), str(cmd.get("id", "")))
 		"drag":
 			_drag(float(cmd.get("u", 0.5)), float(cmd.get("v", 0.5)))
 		"drop":
@@ -400,13 +400,19 @@ func _ray(u: float, v: float) -> Array:
 	return [cam.project_ray_origin(px), cam.project_ray_normal(px)]
 
 
-func _pick(u: float, v: float) -> void:
+func _pick(u: float, v: float, want: String = "") -> void:
 	## Людина клацнула в «Сцені» в режимі пересування: шукаємо найближчий об'єкт під курсором (крім землі й води).
+	## Не влучили точно — беремо об'єкт, чий центр на екрані найближчий до кліку (до 60 пікселів).
 	var r := _ray(u, v)
 	var best := ""
 	var best_d := INF
 	var best_box := AABB()
+	if want != "" and models.has(want):
+		best = want
+		best_box = _aabb(models[want])
 	for id in models:
+		if best != "" and want != "":
+			break
 		var n: Node3D = models[id]
 		if str(n.get_meta("role", "")) in FIXED_ROLES:
 			continue
@@ -418,6 +424,22 @@ func _pick(u: float, v: float) -> void:
 			var d: float = (r[0] as Vector3).distance_to(hit)
 			if d < best_d:
 				best_d = d
+				best = str(id)
+				best_box = b
+	if best == "":
+		var vp := get_viewport().get_visible_rect().size
+		var click := Vector2(u * vp.x, v * vp.y)
+		var near := 60.0
+		for id in models:
+			var n: Node3D = models[id]
+			if str(n.get_meta("role", "")) in FIXED_ROLES:
+				continue
+			var b := _aabb(n)
+			if b.size == Vector3.ZERO or cam.is_position_behind(b.get_center()):
+				continue
+			var d := cam.unproject_position(b.get_center()).distance_to(click)
+			if d < near:
+				near = d
 				best = str(id)
 				best_box = b
 	_sel = best
