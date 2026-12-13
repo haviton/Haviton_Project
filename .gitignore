@@ -7,3 +7,4 @@ Output/
 .venv/
 screenshots/
 haviton/_build.py
+installer/art/

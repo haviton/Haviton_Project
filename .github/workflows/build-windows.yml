@@ -23,7 +23,7 @@ jobs:
       - name: Встановити залежності
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install -r requirements.txt pyinstaller pillow
 
       - name: Перевірити код
         run: python -m compileall -q haviton
@@ -41,7 +41,8 @@ jobs:
         shell: pwsh
         run: |
           "BUILD = ${{ github.run_number }}" | Out-File -Encoding utf8 haviton\_build.py
-          pyinstaller --noconfirm --windowed --name Haviton --add-data "haviton/bridge/*.gd;haviton/bridge" run_haviton.py
+          python tools/installer_art.py installer/art
+          pyinstaller --noconfirm --windowed --name Haviton --icon installer/art/haviton.ico --add-data "haviton/bridge/*.gd;haviton/bridge" --add-data "haviton/ui/haviton.png;haviton/ui" run_haviton.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # у програмі мають бути всі файли Godot (без них сцена й гра не запустяться)
           foreach ($f in "viewer.gd", "game.gd", "props.gd") {
@@ -115,7 +116,7 @@ jobs:
       - name: Встановити залежності
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install -r requirements.txt pyinstaller pillow
 
       - name: Перевірити ядро на macOS
         env:
@@ -125,7 +126,9 @@ jobs:
       - name: Зібрати Haviton.app
         run: |
           echo "BUILD = ${{ github.run_number }}" > haviton/_build.py
+          python tools/installer_art.py installer/art
           pyinstaller --noconfirm --windowed --name Haviton --osx-bundle-identifier io.haviton.station \
+            --icon installer/art/haviton.png --add-data "haviton/ui/haviton.png:haviton/ui" \
             --add-data "haviton/bridge/*.gd:haviton/bridge" run_haviton.py
           for f in viewer.gd game.gd props.gd; do
             find dist/Haviton.app -name "$f" | grep -q . || { echo "::error::У збірці немає $f"; exit 1; }
@@ -164,7 +167,7 @@ jobs:
       - name: Встановити залежності
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install -r requirements.txt pyinstaller pillow
 
       - name: Перевірити код
         run: python -m compileall -q haviton run_haviton.py

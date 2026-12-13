@@ -8,8 +8,10 @@ import os
 import sys
 import threading
 import traceback
+from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QSettings, QThreadPool, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import APP_NAME, VERSION
@@ -66,6 +68,9 @@ def main() -> int:
     install_crash_handlers()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    icon_path = Path(__file__).resolve().parent / "ui" / "haviton.png"
+    if icon_path.is_file():                 # логотип Haviton у заголовку вікна й на панелі завдань
+        app.setWindowIcon(QIcon(str(icon_path)))
     theme.apply(app, QSettings("haviton", "Haviton").value("theme", "light"))
 
     # Одна копія Haviton: дві копії писали б той самий проєкт і Git одночасно.
