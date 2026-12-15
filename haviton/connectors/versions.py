@@ -40,6 +40,20 @@ def _run(args: list[str], cwd: Path, timeout: int = 60) -> tuple[int, str]:
     return code, out.strip()
 
 
+def _git_places() -> list[Path]:
+    out = []
+    for env in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        base = os.environ.get(env)
+        if base:
+            sub = Path(base) / ("Programs/Git" if env == "LOCALAPPDATA" else "Git")
+            out += [sub / "cmd" / "git.exe", sub / "bin" / "git.exe"]
+    out += [Path("/usr/bin/git"), Path("/opt/homebrew/bin/git"), Path("/usr/local/bin/git")]
+    return out
+
+
+_GIT_PLACES = _git_places()
+
+
 @dataclass
 class GitConnector(Connector):
     id: str = "git"
@@ -61,12 +75,20 @@ class GitConnector(Connector):
         return True
 
     def _git(self) -> str:
-        return self.value("git_path") or "git"
+        val = (self.value("git_path") or "git").strip().strip('"')
+        if shutil.which(val) or Path(val).is_file():
+            return val
+        # Git щойно встановили, а PATH цього процесу ще старий — шукаємо у стандартних місцях
+        for cand in _GIT_PLACES:
+            if cand.is_file():
+                return str(cand)
+        return val
 
     def check(self) -> CheckResult:
         if not self.enabled:
             return CheckResult(Status.OFF, "Вимкнено в каталозі роз'ємів")
-        exe = shutil.which(self._git()) or (self._git() if Path(self._git()).is_file() else None)
+        g = self._git()
+        exe = shutil.which(g) or (g if Path(g).is_file() else None)
         if not exe:
             return CheckResult(Status.ERROR, "Git не знайдено — встановіть з git-scm.com")
         return CheckResult(Status.READY, "Git готовий" + (" · є GitHub" if self.value("remote") else ""))
