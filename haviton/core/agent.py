@@ -1027,19 +1027,22 @@ class Agent:
         return f"res://assets/sounds/{src.name}"
 
     def _floor_ref(self, s: dict, godot_dir: Path, name: str, objects: list) -> str:
-        """Текстура підлоги рівня: названа ШІ або, якщо не назвав, та, що в «## Текстури» позначена як
-        підлога чи земля. На рівні з ландшафтом (terrain) підлоги не видно — нічого не ставимо."""
-        if any(isinstance(o, dict) and o.get("role") == "terrain" for o in objects):
-            return ""
-        if name.startswith("res://"):
-            return name
+        """Текстура землі рівня: названа ШІ або, якщо не назвав, та, що в «## Текстури» позначена як
+        підлога чи земля. Є ландшафт (terrain) — текстура лягає на нього (якщо ШІ не дав свою), а не на підлогу."""
         if not name:
             notes = s.get("texture_notes") or {}
             have = {Path(t).parent.name for t in s.get("textures", [])}
             name = next((f for f, info in notes.items() if f in have and re.search(
                 r"підлог|земл|ґрунт|floor|ground|grass|трав|пісок|sand|сніг|snow", str(info.get("why", "")) + " "
                 + str(info.get("query", "")), re.I)), "")
-        return self._texture_ref(s, godot_dir, name) if name else ""
+        ref = name if name.startswith("res://") else (self._texture_ref(s, godot_dir, name) if name else "")
+        terrains = [o for o in objects if isinstance(o, dict) and o.get("role") == "terrain"]
+        if terrains:
+            for o in terrains:
+                if ref and not o.get("texture"):
+                    o["texture"] = ref
+            return ""
+        return ref
 
     def _sky_ref(self, s: dict, godot_dir: Path, name: str) -> str:
         """Небо з бібліотеки (HDRI у assets/textures/sky) → res://assets/sky/файл."""

@@ -1367,7 +1367,7 @@ class MainWindow(QMainWindow):
         box.setPlainText((old + "\n\n" if old else "") + text)
         self._pending_feedback = entries
         self.tabs.setCurrentWidget(self.overview)
-        if self.overview.decision.mode != "review":
+        if self.overview.decision.mode not in ("review", "done"):
             self._append_log("💬 Побажання з відгуків готові — вони підуть агенту, коли розділ чекатиме оцінки")
 
     def _game_message(self, m: dict):

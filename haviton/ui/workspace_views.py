@@ -343,7 +343,7 @@ class DecisionCard(QFrame):
         self.hide()
 
     def show_for(self, run, new_feedback: int = 0, resume: bool = False) -> None:
-        from ..core.corridor import BUDGET, PAUSED, STUCK, WAITING
+        from ..core.corridor import BUDGET, DONE, PAUSED, STUCK, WAITING
         c = theme.C
         stage = run.current()
         mode = ""
@@ -357,6 +357,8 @@ class DecisionCard(QFrame):
             mode = "budget"
         elif run.status == PAUSED and resume and stage is not None:
             mode = "resume"
+        elif run.status == DONE:
+            mode = "done"
         if mode != self.mode:
             self.feedback.clear()
             self.from_idea.setChecked(False)
@@ -369,7 +371,8 @@ class DecisionCard(QFrame):
         tip = scope.review_tip(run) if mode == "review" else ""
         self.tip.setText(tip)
         self.tip.setVisible(bool(tip))
-        self.b3.setVisible(mode == "review" and new_feedback > 0)
+        self.b3.setVisible(mode in ("review", "done") and new_feedback > 0)
+        self.b2.setVisible(mode != "done")
         self.b3.setText(f"💬 З відгуків гравців ({new_feedback})")
         self.setStyleSheet(f"QFrame#decision {{ background: {c['panel_2']}; border: 2px solid {border}; border-radius: 10px; }}")
         if mode == "idea":
@@ -379,6 +382,15 @@ class DecisionCard(QFrame):
             self.from_idea.hide()
             self.b1.setText("Відкрити паспорт")
             self.b2.setText("✓ Затвердити як є")
+        elif mode == "done":
+            self.title.setText("✓  Гру завершено — можна покращувати")
+            self.text.setText("Пограйте у вкладці «Гра». Щоб покращити гру, напишіть, що змінити, і натисніть "
+                              "«↺ Нове коло» — агент перебудує останній розділ (нові моделі й текстури підтягне сам).")
+            self.feedback.show()
+            self.feedback.setPlaceholderText("Що змінити? Наприклад: «Додай текстури: трава, дерев'яні містки, "
+                                             "камінь», «Ціль ближче»…")
+            self.from_idea.show()
+            self.b1.setText("↺ Нове коло з побажаннями")
         elif mode == "review":
             self.title.setText(f"👤  Оцінка: розділ {run.version + 1} з {run.chapter_count} «{run.version_title}» · коло {run.lap}")
             last = run.version + 1 >= run.chapter_count
@@ -429,6 +441,12 @@ class DecisionCard(QFrame):
             self.raise_budget.emit()
         elif self.mode == "resume":
             self.resume.emit()
+        elif self.mode == "done":
+            if txt:
+                self.send_back.emit(txt, self.from_idea.isChecked())
+            else:
+                self.feedback.setFocus()
+                self.feedback.setPlaceholderText("Напишіть, що змінити, — і натисніть ще раз")
 
     def _b2(self):
         txt = self.feedback.toPlainText().strip()

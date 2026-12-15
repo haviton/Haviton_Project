@@ -662,7 +662,12 @@ with _tf.TemporaryDirectory() as _d:
     ref = ag._floor_ref(st2, g, "", [])
     ok(ref == "res://assets/textures/Tiles001.jpg" and (g / "assets" / "textures" / "Tiles001.jpg").is_file(),
        "підлога рівня сама отримала текстуру, позначену як підлога")
-    ok(ag._floor_ref(st2, g, "", [{"role": "terrain"}]) == "", "на рівні з ландшафтом підлогу не чіпаємо")
+    _ter = [{"role": "terrain"}]
+    ok(ag._floor_ref(st2, g, "", _ter) == "" and _ter[0]["texture"] == "res://assets/textures/Tiles001.jpg",
+       "на рівні з ландшафтом текстура землі лягає на ландшафт, а не на підлогу")
+    _ter2 = [{"role": "terrain", "texture": "res://x.jpg"}]
+    ag._floor_ref(st2, g, "", _ter2)
+    ok(_ter2[0]["texture"] == "res://x.jpg", "текстуру ландшафту, яку дав ШІ, не перебиваємо")
     ok("плитка — підлога кухні" in ag._build_prompt(dict(st2, assets=[], sounds=[], design_text="")),
        "ШІ бачить, для чого кожна текстура")
     ok(any("вимкнені" in m for _, m in ag._fetch_textures({"root": str(root), "textures": [], "texture_libs": [],
