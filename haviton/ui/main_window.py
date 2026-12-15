@@ -407,6 +407,8 @@ class MainWindow(QMainWindow):
 
     # ================================================================ розкладка панелей
     def _restore_layout(self):
+        for d in (self.dock_project, self.dock_inspector, self.dock_chat, self.dock_console):
+            d.visibilityChanged.connect(lambda *_: QTimer.singleShot(0, self._keep_on_screen))
         self._default_state = self.saveState()
         s = QSettings("haviton", "Haviton")
         if s.value("geometry"):
@@ -434,6 +436,15 @@ class MainWindow(QMainWindow):
         x = min(max(g.x(), av.x()), av.right() - g.width())
         y = min(max(g.y(), av.y()), av.bottom() - g.height())
         self.move(max(x, av.x()), max(y, av.y()))
+
+    def _keep_on_screen(self, *_):
+        """Панель відкрили чи закрили — якщо вікно вилізло за край екрана, повертаємо його."""
+        scr = self.screen() or QApplication.primaryScreen()
+        if scr is None or self.isMinimized():
+            return
+        av = scr.availableGeometry().adjusted(-10, -10, 10, 10)    # рамка розгорнутого вікна трохи за краєм
+        if not av.contains(self.frameGeometry()):
+            self.fit_to_screen()
 
     def _reset_layout(self):
         for d in (self.dock_project, self.dock_inspector, self.dock_chat, self.dock_console):

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QLayout, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
+    QWidget,
 )
 
 from ..core.ai_client import AIReply, ask
@@ -98,6 +99,65 @@ class Toggle(QPushButton):
                                f"border-radius: 11px; padding: 2px 9px; font-size: 8.5pt; color: {c['muted']}; }}")
 
 
+class FlowRow(QLayout):
+    """Кнопки в рядок, що переноситься на новий рядок, коли панель вузька
+    (інакше ряд кнопок робив панель ширшою за екран планшета)."""
+
+    def __init__(self, parent=None, spacing: int = 6):
+        super().__init__(parent)
+        self._items = []
+        self._space = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, i):
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._place(QRect(0, 0, width, 0), True)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._place(rect, False)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        size = QSize()
+        for it in self._items:
+            size = size.expandedTo(it.minimumSize())
+        m = self.contentsMargins()
+        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    def _place(self, rect, test: bool) -> int:
+        x, y, line = rect.x(), rect.y(), 0
+        for it in self._items:
+            hint = it.sizeHint()
+            nx = x + hint.width() + self._space
+            if nx - self._space > rect.right() + 1 and line > 0:
+                x, y = rect.x(), y + line + self._space
+                nx, line = x + hint.width() + self._space, 0
+            if not test:
+                it.setGeometry(QRect(QPoint(x, y), hint))
+            x, line = nx, max(line, hint.height())
+        return y + line - rect.y()
+
+
 class ChatPanel(QWidget):
     """Розмова з ШІ. Потребує orchestrator (для ключа й контексту) та функцію, що дає відкритий файл."""
 
@@ -122,6 +182,7 @@ class ChatPanel(QWidget):
         tl = QHBoxLayout(top)
         tl.setContentsMargins(12, 6, 6, 6)
         self.model_label = QLabel()
+        self.model_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # довга назва не розпирає панель
         self.tokens_label = QLabel()
         self.tokens_label.setObjectName("muted")
         btn_clear = QPushButton("Очистити")
@@ -158,19 +219,16 @@ class ChatPanel(QWidget):
         bl = QVBoxLayout(bottom)
         bl.setContentsMargins(10, 6, 10, 10)
         bl.setSpacing(6)
-        quick = QHBoxLayout()
-        quick.setSpacing(6)
+        quick = FlowRow()
         for label, prompt in QUICK_PROMPTS:
             b = QPushButton(label)
             b.setObjectName("flat")
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _=False, t=prompt: self._quick(t))
             quick.addWidget(b)
-        quick.addStretch()
         bl.addLayout(quick)
 
-        ctx = QHBoxLayout()
-        ctx.setSpacing(6)
+        ctx = FlowRow()
         hint = QLabel("ШІ бачить:")
         hint.setObjectName("muted")
         self.ctx_passport = Toggle("📋 Паспорт", True)
@@ -180,7 +238,6 @@ class ChatPanel(QWidget):
         self.ctx_game.setToolTip("Рівні, сюжет, правила, відгуки й стан агента")
         for w in (hint, self.ctx_passport, self.ctx_game, self.ctx_file, self.ctx_issues):
             ctx.addWidget(w)
-        ctx.addStretch()
         bl.addLayout(ctx)
 
         row = QHBoxLayout()
