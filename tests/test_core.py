@@ -625,6 +625,50 @@ with _tf.TemporaryDirectory() as _d:
     st2 = {"root": str(root), "assets": [], "model_libs": [], "design_text": "## Моделі\n- hare | заєць\n"}
     ok(any("намалює тварину" in m for _, m in ag._fetch_models(st2)), "без бібліотек — тварину намалює гра")
 
+# --- текстури, які Haviton сам шукає в бібліотеках ---
+_wt = _ag.wanted_textures("## Рівні\n1. Кухня\n\n## Текстури\n- tiles | плитка — підлога кухні\n- wood: дерево — шафи\n")
+ok(_wt == [("tiles", "плитка — підлога кухні"), ("wood", "дерево — шафи")], "список текстур із дизайн-документа")
+ok([q for q, _ in _ag.wanted_textures("## Рівні\n1. Кіт ловить мишу на кухні\n")][:1] == ["tiles"],
+   "старий дизайн без «## Текстури» — текстури підібрано за словами (кухня → плитка)")
+ok(_ag.wanted_textures("") == [], "без дизайну — нічого не шукаємо")
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    class _FakeTex:
+        name = "ambientCG"
+        def __init__(self): self.calls = []
+        def search(self, q, kind="textures", limit=8):
+            self.calls.append((q, kind))
+            from haviton.connectors.library import Asset
+            return [] if q == "lava" else [Asset(q.title() + "001", q.title() + "001", "textures", "ambientCG", "CC0")]
+        def download(self, asset, project_root):
+            f = _P(project_root) / "assets" / "textures" / asset.id / (asset.id + "_Color.jpg")
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"jpg")
+            return [f]
+    tl = _FakeTex()
+    ag = _ag.Agent.__new__(_ag.Agent)
+    ag._say = lambda *_a, **_k: None
+    st = {"root": str(root), "textures": [], "texture_libs": [tl],
+          "design_text": "## Текстури\n- tiles | плитка — підлога кухні\n- wood | дерево — шафи\n- lava | лава\n"}
+    lg = ag._fetch_textures(st)
+    ok(len(st["textures"]) == 2 and [c[0] for c in tl.calls] == ["tiles", "wood", "lava"]
+       and all(c[1] == "textures" for c in tl.calls), "текстури знайдено й завантажено самі")
+    ok(st["texture_notes"]["Tiles001"]["why"] == "плитка — підлога кухні"
+       and (root / "design" / "textures.json").is_file(), "записано, яка текстура для чого")
+    ok(any("lava" in m and "одноколірн" in m for _, m in lg), "якщо текстури немає — сказано, що буде замість неї")
+    tl.calls.clear(); st2 = dict(st, textures=_ag.texture_files(root), texture_notes=_ag.texture_notes(root))
+    ag._fetch_textures(st2)
+    ok([c[0] for c in tl.calls] == ["lava"], "повторне будівництво не качає текстури вдруге")
+    g = root / "godot"
+    ref = ag._floor_ref(st2, g, "", [])
+    ok(ref == "res://assets/textures/Tiles001.jpg" and (g / "assets" / "textures" / "Tiles001.jpg").is_file(),
+       "підлога рівня сама отримала текстуру, позначену як підлога")
+    ok(ag._floor_ref(st2, g, "", [{"role": "terrain"}]) == "", "на рівні з ландшафтом підлогу не чіпаємо")
+    ok("плитка — підлога кухні" in ag._build_prompt(dict(st2, assets=[], sounds=[], design_text="")),
+       "ШІ бачить, для чого кожна текстура")
+    ok(any("вимкнені" in m for _, m in ag._fetch_textures({"root": str(root), "textures": [], "texture_libs": [],
+                                                          "design_text": "## Текстури\n- sand | пісок\n"})),
+       "бібліотеки текстур вимкнені — сказано про це")
+
 # --- аудит 4: розділи без джерел, рівні в один рядок, ліцензії моделей ---
 from haviton.core import story as _st
 _ch = _st.chapters("", "1. Нора 2. Поле 3. Темний ліс")

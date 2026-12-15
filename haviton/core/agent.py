@@ -54,6 +54,24 @@ MAX_FETCH = 6        # скільки моделей Haviton сам шукає �
 MAX_FACES = 150_000  # важчі моделі гальмуватимуть гру на звичайному комп'ютері
 MODEL_LIBS = ("polypizza", "sketchfab", "polyhaven")   # у такому порядку: спершу низькополігональні
 MODEL_MAKERS = ("tripo", "meshy")       # платні генератори 3D-моделей — коли в бібліотеках не знайшлося
+TEXTURE_LIBS = ("ambientcg", "polyhaven")   # безкоштовні текстури (CC0): спершу ambientCG — у нього більше матеріалів
+MAX_TEX_FETCH = 6    # скільки текстур Haviton сам шукає й завантажує за одне будівництво
+TEXTURE_NOTES = "design/textures.json"    # що є що: «Tiles074» → «tiles · підлога кухні»
+# Якщо в дизайні немає «## Текстури» (старі ігри) — підбираємо за словами з опису рівнів.
+TEXTURE_HINTS = [
+    (("кухн", "ванн", "плитк", "kitchen", "tiles"), "tiles", "плитка — підлога"),
+    (("кімнат", "будин", "хат", "підлог", "паркет", "room", "house", "floor"), "wood floor", "дерев'яна підлога"),
+    (("стін", "кімнат", "будин", "wall"), "plaster", "стіни"),
+    (("трав", "луг", "поле", "галяв", "сад", "парк", "grass", "meadow"), "grass", "трава — земля"),
+    (("ліс", "стежк", "forest", "path"), "ground", "лісова земля"),
+    (("камін", "скел", "гор", "печер", "rock", "cave", "mountain"), "rock", "камінь"),
+    (("пісок", "пляж", "пустел", "берег", "sand", "beach", "desert"), "sand", "пісок"),
+    (("сніг", "зим", "snow", "winter"), "snow", "сніг"),
+    (("цегл", "замок", "фортец", "brick", "castle"), "bricks", "цегла — стіни"),
+    (("міст", "вулиц", "дорог", "асфальт", "city", "street", "road"), "asphalt", "дорога"),
+    (("ящик", "скрин", "дерев'ян", "дошк", "crate", "chest", "wood"), "wood", "дерево — ящики, меблі"),
+    (("метал", "завод", "космос", "корабл", "metal", "factory", "space"), "metal", "метал"),
+]
 MAX_GENERATE = 2                        # не більше стількох згенерованих моделей за одне будівництво (кредити)
 ROLES = {"player", "enemy", "goal", "pickup", "hazard", "ground", "obstacle", "decor", "terrain", "water", "npc",
          "item", "checkpoint", "boss", "critter"}
@@ -98,6 +116,47 @@ def wanted_models(design_text: str) -> list[tuple[str, str]]:
             if q not in {x[0] for x in out}:
                 out.append((q, mm.group(2).strip()[:80]))
     return out[:12]
+
+
+def wanted_textures(design_text: str) -> list[tuple[str, str]]:
+    """Розділ «## Текстури»: «- tiles | підлога кухні» → [("tiles", "підлога кухні")].
+    Немає розділу (гра, задумана до цієї версії) — підбираємо текстури за словами з дизайну."""
+    m = re.search(r"^#{2,3}\s*Текстури[^\n]*\n(.*?)(?=^#{1,3}\s|\Z)", design_text or "", re.M | re.S)
+    out: list[tuple[str, str]] = []
+    for line in (m.group(1) if m else "").splitlines():
+        mm = re.match(r"\s*[-*•]\s*`?([A-Za-z][A-Za-z0-9 \-]{1,30}?)`?\s*[|—:-]\s*(.+)$", line)
+        if mm:
+            q = mm.group(1).strip().lower()
+            if q not in {x[0] for x in out}:
+                out.append((q, mm.group(2).strip()[:60]))
+    if out or not (design_text or "").strip():
+        return out[:8]
+    low = design_text.lower()
+    for words, q, why in TEXTURE_HINTS:
+        if any(w in low for w in words) and q not in {x[0] for x in out}:
+            out.append((q, why))
+    return out[:4]
+
+
+def have_texture(textures: list[str], notes: dict, query: str) -> str:
+    """Чи є вже в грі текстура для запиту: за записом у design/textures.json або за назвою теки."""
+    for folder, info in (notes or {}).items():
+        if str(info.get("query", "")).lower() == query and any(Path(t).parent.name == folder for t in textures):
+            return folder
+    words = [w for w in re.split(r"[\s_\-]+", query.lower()) if len(w) > 2]
+    for t in textures:
+        name = Path(t).parent.name.lower().replace("_", " ").replace("-", " ")
+        if words and all(w in name for w in words):
+            return Path(t).parent.name
+    return ""
+
+
+def texture_notes(root: Path) -> dict:
+    try:
+        data = json.loads((Path(root) / TEXTURE_NOTES).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def have_model(assets: list[str], query: str) -> str:
@@ -264,6 +323,8 @@ class Agent:
             "model_makers": self._model_libs(MODEL_MAKERS, "generate"),
             "vision": sees_images(str(ai.value("provider"))),
             "textures": texture_files(root),
+            "texture_notes": texture_notes(root),
+            "texture_libs": self._model_libs(TEXTURE_LIBS),
             "skies": sorted(p.relative_to(root).as_posix() for p in (root / "assets" / "textures" / "sky").rglob("*")
                             if p.suffix.lower() in (".hdr", ".exr")) if (root / "assets" / "textures" / "sky").exists()
             else [], "root": str(root), "title": orc.project.name,
@@ -465,7 +526,11 @@ class Agent:
                   "Додай ще розділ «## Моделі»: хто й що з'являється в рівнях — герой, вороги, персонажі, важливі "
                   "предмети — по одному рядку «- англійська назва для пошуку | хто це», напр. «- rabbit | заєць — "
                   "герой», «- fox | лисиця — ворог», «- carrot | морква — предмет». Haviton сам знайде ці 3D-моделі в "
-                  "безкоштовних бібліотеках; героя й ворогів-тварин гра вміє намалювати й без моделей.")
+                  "безкоштовних бібліотеках; героя й ворогів-тварин гра вміє намалювати й без моделей.\n"
+                  "Додай розділ «## Текстури»: 2–5 поверхонь рівнів (земля чи підлога, стіни, ящики…) — по одному "
+                  "рядку «- англійське слово для пошуку | що це», напр. «- grass | трава — земля лісу», «- tiles | "
+                  "плитка — підлога кухні», «- bricks | цегла — стіни замку», «- wood | дерево — ящики». Haviton сам "
+                  "завантажить ці текстури (ambientCG, Poly Haven) і дасть їх для будівництва.")
         if n > 1:
             prompt += ("\nМеню, налаштування, власник, попередження й загальні правила гри вже зроблені в розділі 1 — "
                        "не проєктуй їх. Продовжуй історію з того місця, де скінчився попередній розділ; герой, керування "
@@ -495,10 +560,15 @@ class Agent:
     def _build_prompt(self, s: dict) -> str:
         assets_txt = "\n".join(f"- {Path(a).parent.name}: {a}" for a in s["assets"]) or "(немає)"
         sounds_txt = "\n".join(f"- {Path(a).stem}" for a in s.get("sounds", [])) or "(немає — гра синтезує звуки сама)"
-        textures_txt = "\n".join(f"- {Path(a).parent.name}" for a in s.get("textures", [])) or "(немає)"
+        notes = s.get("texture_notes") or {}
+        textures_txt = "\n".join(
+            f"- {Path(a).parent.name}" + (f" — {notes[Path(a).parent.name].get('why', '')}"
+                                          if Path(a).parent.name in notes else "")
+            for a in s.get("textures", [])) or "(немає)"
         return (
             "Збудуй грабельний рівень для Godot 4 за дизайн-документом. Відповідай ЛИШЕ JSON:\n"
             '{"title": "назва рівня", "quest": "завдання рівня", "sky": "day|evening|night|fog або назва неба з бібліотеки", '
+            '"floor": "назва текстури з бібліотеки гри для підлоги/землі рівня (необов’язково)", '
             '"music": "calm|happy|tense|mystery|epic або '
             'назва музики з бібліотеки", "sounds": {"coin": "назва звуку з бібліотеки", ...} (необов’язково), '
             '"cutscene": ["кадр історії 1", "кадр 2"] (лише для ПЕРШОГО рівня розділу), "outro": "чим закінчився розділ" '
@@ -639,6 +709,60 @@ class Agent:
         s["assets"].sort()
         return log
 
+    def _fetch_textures(self, s: dict) -> list[tuple[str, str]]:
+        """Шукає й завантажує текстури з «## Текстури» (ambientCG, Poly Haven). Оновлює s["textures"]."""
+        libs = s.get("texture_libs") or []
+        want = wanted_textures(s.get("design_text", ""))
+        log: list[tuple[str, str]] = []
+        if not want:
+            return log
+        root = Path(s["root"])
+        notes = s.setdefault("texture_notes", {})
+        if not libs:
+            log.append(("info", "Текстури: бібліотеки ambientCG і Poly Haven вимкнені — поверхні будуть одноколірні"))
+            return log
+        from ..connectors.library import license_ok
+        got = 0
+        for query, why in want:
+            if have_texture(s.get("textures", []), notes, query):
+                continue
+            if got >= MAX_TEX_FETCH:
+                break
+            done = False
+            for lib in libs:
+                self._say(f"Будівництво · шукаю текстуру «{query}» у {lib.name}")
+                try:
+                    found = [a for a in lib.search(query, "textures", 8) if license_ok(a.license)]
+                except Exception as exc:  # noqa: BLE001
+                    log.append(("warn", f"{lib.name}: пошук текстури «{query}» не вдався ({exc})"))
+                    continue
+                for asset in found[:2]:
+                    try:
+                        lib.download(asset, root)
+                    except Exception as exc:  # noqa: BLE001
+                        log.append(("warn", f"{lib.name}: текстура «{asset.name}» не завантажилась ({exc})"))
+                        continue
+                    before = set(s.get("textures", []))
+                    s["textures"] = texture_files(root)
+                    new = [x for x in s["textures"] if x not in before]
+                    if not new:
+                        continue
+                    folder = Path(new[0]).parent.name
+                    notes[folder] = {"query": query, "why": why, "source": lib.name, "name": asset.name}
+                    log.append(("ok", f"Текстура «{query}» ({why}) — «{asset.name}» з {lib.name}, CC0"))
+                    got += 1
+                    done = True
+                    break
+                if done:
+                    break
+            if not done:
+                log.append(("info", f"Текстуру «{query}» не знайдено — ця поверхня буде одноколірною"))
+        if got:
+            path = root / TEXTURE_NOTES
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
+        return log
+
     def _build(self, s: dict) -> StepResult:
         root = Path(s["root"])
         godot_dir = root / "godot"
@@ -661,6 +785,7 @@ class Agent:
             if bad:
                 rebuild = bad & rebuild or rebuild
         fetch_log = self._fetch_models(s)          # моделі з «## Моделі» — самі з бібліотек, до запиту до ШІ
+        fetch_log += self._fetch_textures(s)       # текстури з «## Текстури» — так само, самі
         try:
             manual = json.loads((Path(s["root"]) / "design" / "manual_edits.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -751,6 +876,10 @@ class Agent:
                 hdri = self._sky_ref(s, godot_dir, sky_raw)
                 if hdri:
                     lvl["sky"] = hdri
+            floor_ref = self._floor_ref(s, godot_dir, str(data.get("floor", "") or (old or {}).get("floor", "")),
+                                        objects)
+            if floor_ref:
+                lvl["floor"] = floor_ref
             cs = data.get("cutscene") or (old or {}).get("cutscene")
             if isinstance(cs, str):
                 cs = [cs]
@@ -896,6 +1025,21 @@ class Agent:
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
         return f"res://assets/sounds/{src.name}"
+
+    def _floor_ref(self, s: dict, godot_dir: Path, name: str, objects: list) -> str:
+        """Текстура підлоги рівня: названа ШІ або, якщо не назвав, та, що в «## Текстури» позначена як
+        підлога чи земля. На рівні з ландшафтом (terrain) підлоги не видно — нічого не ставимо."""
+        if any(isinstance(o, dict) and o.get("role") == "terrain" for o in objects):
+            return ""
+        if name.startswith("res://"):
+            return name
+        if not name:
+            notes = s.get("texture_notes") or {}
+            have = {Path(t).parent.name for t in s.get("textures", [])}
+            name = next((f for f, info in notes.items() if f in have and re.search(
+                r"підлог|земл|ґрунт|floor|ground|grass|трав|пісок|sand|сніг|snow", str(info.get("why", "")) + " "
+                + str(info.get("query", "")), re.I)), "")
+        return self._texture_ref(s, godot_dir, name) if name else ""
 
     def _sky_ref(self, s: dict, godot_dir: Path, name: str) -> str:
         """Небо з бібліотеки (HDRI у assets/textures/sky) → res://assets/sky/файл."""

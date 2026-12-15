@@ -529,6 +529,21 @@ func _mesh_for(o: Dictionary) -> Node3D:
 var _textures := {}
 
 
+func _apply_floor(path: String) -> void:
+	## Текстура великої підлоги рівня (плитка кухні, трава, пісок…); без неї — звичайний колір.
+	if not floor_mesh:
+		return
+	var m := floor_mesh.material_override as StandardMaterial3D
+	if not m:
+		return
+	var tex := _texture(path)
+	m.albedo_texture = tex
+	m.albedo_color = Color.WHITE if tex else Color(0.32, 0.36, 0.30)
+	m.uv1_triplanar = tex != null
+	m.uv1_world_triplanar = tex != null
+	m.uv1_scale = Vector3(0.5, 0.5, 0.5)
+
+
 func _texture(path: String) -> Texture2D:
 	if not path.begins_with("res://") or not FileAccess.file_exists(path):
 		return null
@@ -633,6 +648,7 @@ func _build_level() -> bool:
 		day_cycle = 240.0
 	_weather_kind = str(lv.get("weather", ""))
 	_apply_sky(str(lv.get("sky", "day")))
+	_apply_floor(str(lv.get("floor", "")))
 	var objects := []
 	for o in lv.get("objects", []):
 		if typeof(o) == TYPE_DICTIONARY:

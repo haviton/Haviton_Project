@@ -123,6 +123,10 @@ def answer(system: str, prompt: str) -> str:
 ## Моделі
 - rabbit | кролик на березі — декор
 - treasure chest | скриня — ціль
+
+## Текстури
+- sand | пісок — земля біля маяка
+- wood | дерево — ящики
 {extra}"""
 
     level = _tag(text, "level", "1")
