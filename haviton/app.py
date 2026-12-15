@@ -96,6 +96,10 @@ def main() -> int:
     lock.unlock()
     if QThreadPool.globalInstance().activeThreadCount():
         # фоновий запит до ШІ ще йде — не чекаємо його (стан уже збережено при закритті)
-        sys.stdout.flush()
+        try:                                # у Haviton.exe без консолі sys.stdout = None
+            if sys.stdout:
+                sys.stdout.flush()
+        except Exception:  # noqa: BLE001
+            pass
         os._exit(code)
     return code
