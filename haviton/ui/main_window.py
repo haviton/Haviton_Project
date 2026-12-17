@@ -239,6 +239,7 @@ class MainWindow(QMainWindow):
         self.overview.card_connectors.button.setText("Каталог роз'ємів")
         self.overview.card_rules.clicked.connect(self._open_rules)
         self.overview.card_feedback.clicked.connect(self.open_feedback)
+        self.overview.card_resources.clicked.connect(self.open_game_resources)
         d.take_feedback.connect(self._take_feedback)
         d.resume.connect(self._resume)
         d.keep_paused.connect(self._keep_paused)
@@ -366,6 +367,7 @@ class MainWindow(QMainWindow):
             self._res_mode_actions[key] = a
         res_menu.addSeparator()
         act(res_menu, "Відкрити вибір ресурсів…", self.open_resources)
+        act(res_menu, "Ресурси гри: що в грі й звідки…", self.open_game_resources)
         act(res_menu, "Вибрати ресурси заново (на наступному будівництві)", self._reset_resources)
         res_menu.aboutToShow.connect(self._sync_res_menu)
         game.addSeparator()
@@ -604,8 +606,16 @@ class MainWindow(QMainWindow):
             s = orc.feedback.summary(fb_all)
             ov.card_feedback.value.setText(f"{len(fb_all)}" + (f" · ★{s['avg']:g}" if s["avg"] else ""))
             ov.card_feedback.detail.setText(f"нових: {len(fb_new)} · підуть у побажання для нового кола")
+            from ..core import resources as res_mod
+            try:
+                items = res_mod.game_items(orc.project.root)
+            except Exception:  # noqa: BLE001
+                items = []
+            ov.card_resources.value.setText(str(len(items)))
+            ov.card_resources.detail.setText(f"текстури, моделі, звуки, музика, небо · вибирає: "
+                                             f"{res_mod.MODES[res_mod.mode(orc.project.root)]}")
         else:
-            for card in (ov.card_rules, ov.card_feedback):
+            for card in (ov.card_rules, ov.card_feedback, ov.card_resources):
                 card.value.setText("—")
                 card.detail.setText("спершу виберіть гру")
         active = orc.active_connectors()
@@ -1513,6 +1523,14 @@ class MainWindow(QMainWindow):
         dlg = ResourceDialog(self.orc, parent=self)
         if dlg.exec():
             self._resume_after_resources("👤 Ресурси вибрано — агент будує")
+
+    def open_game_resources(self):
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу відкрийте гру.")
+            return
+        from .resource_dialog import GameResourcesDialog
+        GameResourcesDialog(self.orc, log=self._append_log, parent=self).exec()
+        self.refresh_all()
 
     def auto_resources(self):
         if not self.orc.project:

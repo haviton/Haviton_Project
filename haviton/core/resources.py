@@ -157,3 +157,110 @@ def chosen(root: Path | None, key: str) -> dict | None:
         return None
     val = load(root)["choices"].get(key)
     return val if isinstance(val, dict) and val.get("lib") else None
+
+
+# ------------------------------------------------------------------ що вже є в грі
+CONNECTOR_USE = {
+    "ai_model": "🤖 мозок агента", "ollama": "🤖 мозок агента (якщо вибрано в «ШІ-модель»)",
+    "godot": "✅ працює сам", "storage": "✅ працює сам", "git": "✅ сам: версії гри при «Прийняти»",
+    "compiler": "🔘 кнопкою: «Зібрати гру» (Ctrl+B)",
+    "polyhaven": "✅ сам: моделі, текстури, небо", "ambientcg": "✅ сам: текстури",
+    "polypizza": "✅ сам: моделі й анімовані персонажі", "sketchfab": "✅ сам: моделі",
+    "freesound": "✅ сам: звуки й музика", "openverse": "✅ сам: музика й звуки (картинки — вручну)",
+    "elevenlabs": "✅ сам: звуки, яких немає в бібліотеках · озвучка реплік — меню «Гра»",
+    "tripo": "✅ сам: моделі, яких немає в бібліотеках", "meshy": "✅ сам: моделі, яких немає в бібліотеках",
+    "openai_images": "✅ сам: текстури, яких немає в бібліотеках",
+    "stability": "✅ сам: текстури, яких немає в бібліотеках",
+    "blender": "✅ сам: спрощує важкі моделі, FBX/OBJ → .glb",
+    "itch": "🔘 кнопкою: «Гра → Опублікувати гру на itch.io»",
+}
+
+
+def game_items(root: Path) -> list[dict]:
+    """Усі ресурси гри з титрів (assets/credits.json) з поясненням, для чого кожен і який ключ потреби."""
+    from .agent import SKY_NOTES, SOUND_NOTES, TEXTURE_NOTES
+    root = Path(root)
+    credits, _n = safe_io.read_json(root / "assets" / "credits.json", default=None)
+    credits = credits if isinstance(credits, list) else []
+
+    def jl(rel):
+        d, _x = safe_io.read_json(root / rel, default=None)
+        return d if isinstance(d, dict) else {}
+
+    tex, snd, sky = jl(TEXTURE_NOTES), jl(SOUND_NOTES), jl(SKY_NOTES)
+    picked = {v.get("applied"): k for k, v in load(root)["choices"].items() if isinstance(v, dict) and v.get("applied")}
+    out = []
+    for c in credits:
+        f = str(c.get("file", ""))
+        if not f or not (root / f).exists():
+            continue
+        parts = Path(f).parts
+        item = {"file": f, "name": c.get("name", ""), "source": c.get("source", ""), "author": c.get("author", ""),
+                "license": c.get("license", ""), "url": c.get("url", ""), "why": "", "key": "", "kind": ""}
+        if "sky" in parts:
+            item.update(kind="sky", why=sky.get("why") or "небо", key="sky")
+        elif "textures" in parts:
+            folder = parts[parts.index("textures") + 1] if len(parts) > parts.index("textures") + 1 else ""
+            info = tex.get(folder) or {}
+            item.update(kind="texture", why=info.get("why", "текстура"),
+                        key=f"texture:{info['query']}" if info.get("query") else "")
+        elif "sounds" in parts:
+            ev = next((e for e, v in snd.items() if isinstance(v, dict) and v.get("file") == f), "")
+            item.update(kind="music" if ev == "music" else "sound",
+                        why=(snd.get(ev) or {}).get("why") or ev or "звук", key=f"sound:{ev}" if ev else "")
+        elif "models" in parts:
+            key = next((k for a, k in picked.items() if a and Path(a).parent == Path(f).parent), "")
+            item.update(kind="model", why=key.split(":", 1)[1] if key else "модель", key=key)
+        if picked.get(f) or any(a and Path(a).parent == Path(f).parent for a in picked if item["kind"] != "sound"):
+            item["by_person"] = True
+        out.append(item)
+    order = {"texture": 0, "model": 1, "music": 2, "sound": 3, "sky": 4}
+    return sorted(out, key=lambda x: (order.get(x["kind"], 9), x["why"]))
+
+
+def replace_later(root: Path, item: dict) -> str:
+    """«Замінити»: забути вибір для цієї потреби й попросити варіанти на наступному будівництві."""
+    data = load(root)
+    if item.get("key"):
+        data["choices"].pop(item["key"], None)
+    if data["mode"] == "agent":
+        data["mode"] = "main" if item.get("kind") in ("music", "sky") else "me"
+    save(root, data)
+    _forget_note(root, item)
+    return data["mode"]
+
+
+def remove(root: Path, item: dict) -> None:
+    """«Прибрати»: файл іде в agent/removed (можна повернути), гра на його місці візьме фігуру чи синтез."""
+    import shutil
+    root = Path(root)
+    src = root / item["file"]
+    target = src.parent if src.parent.name not in ("sounds", "textures", "models", "sky") else src
+    dest = root / "agent" / "removed" / target.name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        shutil.rmtree(dest, ignore_errors=True) if dest.is_dir() else dest.unlink()
+    shutil.move(str(target), str(dest))
+    _forget_note(root, item)
+    data = load(root)
+    if item.get("key") in data["choices"]:
+        data["choices"][item["key"]] = AUTO
+        save(root, data)
+
+
+def _forget_note(root: Path, item: dict) -> None:
+    from .agent import SKY_NOTES, SOUND_NOTES, TEXTURE_NOTES
+    root = Path(root)
+    for rel in (TEXTURE_NOTES, SOUND_NOTES, SKY_NOTES):
+        d, _x = safe_io.read_json(root / rel, default=None)
+        if not isinstance(d, dict):
+            continue
+        if rel == SKY_NOTES:
+            if item.get("kind") == "sky":
+                (root / rel).unlink(missing_ok=True)
+            continue
+        new = {k: v for k, v in d.items()
+               if not (isinstance(v, dict) and (v.get("file") == item["file"]
+                                                or (rel == TEXTURE_NOTES and k in Path(item["file"]).parts)))}
+        if new != d:
+            (root / rel).write_text(json.dumps(new, ensure_ascii=False, indent=1), encoding="utf-8")

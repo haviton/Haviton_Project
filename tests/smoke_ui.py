@@ -264,6 +264,13 @@ assert _res.chosen(win.orc.project.root, "texture:grass")["id"] == "Grass002"
 assert _res.chosen(win.orc.project.root, "sound:music") is None
 _res.reset_choices(win.orc.project.root)
 _res.set_mode(win.orc.project.root, "agent")
+from haviton.ui.resource_dialog import GameResourcesDialog  # noqa: E402
+grd = GameResourcesDialog(win.orc, parent=win)
+grd.show()
+QTest.qWait(400)
+print("ресурси гри:", grd.summary.text())
+shot(grd, "42_resursy_hry.png")
+grd.accept()
 
 print("версія:", win.orc.save_version("Перша версія з ресурсами"))
 hist = win.orc.connector("git").history(win.orc.project.root)

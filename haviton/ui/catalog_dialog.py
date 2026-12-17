@@ -51,6 +51,12 @@ class ConnectorCard(QFrame):
         desc.setWordWrap(True)
         desc.setObjectName("muted")
         lay.addWidget(desc, 1)
+        from ..core.resources import CONNECTOR_USE
+        if CONNECTOR_USE.get(connector.id):
+            use = QLabel(CONNECTOR_USE[connector.id])
+            use.setWordWrap(True)
+            use.setToolTip("Як Haviton використовує цей роз'єм, коли він підключений")
+            lay.addWidget(use)
 
         status = connector.check()
         color = STATUS_COLOR.get(status.status)

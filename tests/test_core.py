@@ -892,6 +892,29 @@ with _tf.TemporaryDirectory() as _d:
     _res.reset_choices(root)
     ok(len(_res.pending(root, design)) == 7, "«Вибрати ресурси заново» — агент знову покаже варіанти")
 
+# --- «Ресурси гри»: що в грі, звідки, замінити чи прибрати ---
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    from haviton.connectors.library import add_credit as _cred
+    for rel, src in (("assets/textures/Grass001/Grass001_Color.jpg", "ambientCG"), ("assets/sounds/forest.mp3", "Openverse"),
+                     ("assets/models/rabbit/rabbit.glb", "Poly Pizza"), ("assets/textures/sky/meadow/meadow_1k.hdr", "Poly Haven")):
+        f = root / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"x")
+        _cred(root, {"file": rel, "name": _P(rel).stem, "source": src, "author": "a", "license": "CC0"})
+    (root / "design").mkdir(exist_ok=True)
+    (root / "design" / "textures.json").write_text('{"Grass001": {"query": "grass", "why": "трава — земля"}}', encoding="utf-8")
+    (root / "design" / "sounds.json").write_text('{"music": {"file": "assets/sounds/forest.mp3", "why": "музика лісу"}}',
+                                                 encoding="utf-8")
+    (root / "design" / "sky.json").write_text('{"query": "meadow", "folder": "meadow", "why": "ясний день"}', encoding="utf-8")
+    items = _res.game_items(root)
+    ok([i["kind"] for i in items] == ["texture", "model", "music", "sky"] and items[0]["key"] == "texture:grass"
+       and items[2]["why"] == "музика лісу", "ресурси гри: для чого кожен і звідки")
+    ok(_res.replace_later(root, items[0]) == "me" and "Grass001" not in _ag.texture_notes(root),
+       "«Замінити» — агент покаже варіанти на наступному будівництві")
+    _res.remove(root, items[2])
+    ok(not (root / "assets/sounds/forest.mp3").exists() and (root / "agent/removed/forest.mp3").exists()
+       and "music" not in _ag.sound_notes(root), "«Прибрати» — файл у agent/removed, гра візьме синтез")
+    ok("polypizza" in _res.CONNECTOR_USE and "itch" in _res.CONNECTOR_USE, "на картках роз'ємів — як вони працюють")
+
 # --- аудит 4: розділи без джерел, рівні в один рядок, ліцензії моделей ---
 from haviton.core import story as _st
 _ch = _st.chapters("", "1. Нора 2. Поле 3. Темний ліс")

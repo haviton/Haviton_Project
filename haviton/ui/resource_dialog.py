@@ -197,3 +197,92 @@ class ResourceDialog(QDialog):
         picks = {r.row["key"]: r.pick() for r in self.rows}
         resources.choose(self.root, picks, self.mode.currentData())
         self.accept()
+
+
+class GameResourcesDialog(QDialog):
+    """«Ресурси гри»: що в грі, для чого, звідки, автор і ліцензія; замінити чи прибрати."""
+
+    def __init__(self, orchestrator, log=lambda _t: None, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget
+        self.orc = orchestrator
+        self.root = orchestrator.project.root
+        self.log = log
+        self.setWindowTitle("🎨 Ресурси гри")
+        self.resize(1000, 600)
+        lay = QVBoxLayout(self)
+        intro = QLabel("Усе, що агент чи ви взяли в гру з роз'ємів. ✋ — вибрали ви. «Замінити» — на наступному "
+                       "будівництві агент покаже нові варіанти; «Прибрати» — гра візьме просту фігуру чи свій звук "
+                       "(файл переноситься в agent/removed, його можна повернути). Зміни видно після нового кола.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["Для чого", "Назва", "Звідки", "Автор", "Ліцензія", "Файл"])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        lay.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        self.summary = QLabel("")
+        self.summary.setObjectName("muted")
+        row.addWidget(self.summary, 1)
+        b_rep = QPushButton("↺ Замінити")
+        b_rep.clicked.connect(self._replace)
+        b_rem = QPushButton("🗑 Прибрати")
+        b_rem.clicked.connect(self._remove)
+        b_close = QPushButton("Закрити")
+        b_close.clicked.connect(self.accept)
+        for b in (b_rep, b_rem, b_close):
+            row.addWidget(b)
+        lay.addLayout(row)
+        self.fill()
+
+    def fill(self) -> None:
+        from PySide6.QtWidgets import QTableWidgetItem
+        self.items = resources.game_items(self.root)
+        self.table.setRowCount(len(self.items))
+        for r, it in enumerate(self.items):
+            title = resources.KIND_TITLE.get(it["kind"], "📦 Ресурс")
+            vals = [f"{'✋ ' if it.get('by_person') else ''}{title} — {it['why']}", it["name"], it["source"],
+                    it["author"] or "—", it["license"] or "—", it["file"]]
+            for c, v in enumerate(vals):
+                cell = QTableWidgetItem(str(v))
+                cell.setToolTip(str(v) + (f"\n{it['url']}" if it.get("url") else ""))
+                self.table.setItem(r, c, cell)
+        self.table.resizeColumnsToContents()
+        counts: dict[str, int] = {}
+        for it in self.items:
+            counts[it["kind"] or "інше"] = counts.get(it["kind"] or "інше", 0) + 1
+        names = {"texture": "текстур", "model": "моделей", "music": "музика", "sound": "звуків", "sky": "небо"}
+        self.summary.setText(" · ".join(f"{names.get(k, k)}: {v}" for k, v in counts.items()) or "ресурсів поки немає")
+
+    def _current(self):
+        r = self.table.currentRow()
+        return self.items[r] if 0 <= r < len(self.items) else None
+
+    def _replace(self) -> None:
+        it = self._current()
+        if not it:
+            return
+        mode = resources.replace_later(self.root, it)
+        self.log(f"🎨 «{it['name']}» ({it['why']}) — на наступному будівництві агент покаже нові варіанти "
+                 f"(ресурси: {resources.MODES[mode]})")
+        self.fill()
+
+    def _remove(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+        it = self._current()
+        if not it:
+            return
+        if QMessageBox.question(self, "Прибрати ресурс", f"Прибрати «{it['name']}» ({it['why']}) з гри?\n"
+                                "Файл перенесеться в agent/removed — його можна повернути.") != QMessageBox.Yes:
+            return
+        try:
+            resources.remove(self.root, it)
+            self.log(f"🗑 «{it['name']}» прибрано з гри (файл — в agent/removed)")
+        except OSError as exc:
+            QMessageBox.warning(self, "Прибрати ресурс", f"Не вдалося: {exc}")
+        self.fill()

@@ -557,10 +557,12 @@ class OverviewView(QScrollArea):
         self.card_connectors = Card("🔌", "Роз'єми", "Перевірити")
         self.card_rules = Card("📏", "Правила агента", "Відкрити правила")
         self.card_feedback = Card("💬", "Відгуки гравців", "Дати пограти")
+        self.card_resources = Card("🎨", "Ресурси гри", "Що в грі й звідки")
         for i, c in enumerate((self.card_passport, self.card_sources, self.card_connectors)):
             grid.addWidget(c, 0, i)
         grid.addWidget(self.card_rules, 1, 0)
         grid.addWidget(self.card_feedback, 1, 1)
+        grid.addWidget(self.card_resources, 1, 2)
         lay.addLayout(grid)
         lay.addStretch()
         self.setWidget(body)
