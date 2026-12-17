@@ -620,6 +620,9 @@ with _tf.TemporaryDirectory() as _d:
     lg = ag._fetch_models(st)
     ok(len(st["assets"]) == 2 and lib.calls == ["rabbit", "fox", "carrot"], "моделі знайдено й завантажено самі")
     ok(any("carrot" in m and "не знайдено" in m for _, m in lg), "якщо моделі немає — сказано, що буде замість неї")
+    import json as _json
+    _mn = _json.loads((root / "design" / "models.json").read_text(encoding="utf-8"))
+    ok(_mn["Rabbit_Low_Poly"]["why"] == "заєць — герой", "записано, для чого кожна модель")
     lib.calls.clear(); ag._fetch_models(st)
     ok(lib.calls == ["carrot"], "повторне будівництво не качає моделі вдруге")
     st2 = {"root": str(root), "assets": [], "model_libs": [], "design_text": "## Моделі\n- hare | заєць\n"}

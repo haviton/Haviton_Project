@@ -178,7 +178,7 @@ CONNECTOR_USE = {
 
 def game_items(root: Path) -> list[dict]:
     """Усі ресурси гри з титрів (assets/credits.json) з поясненням, для чого кожен і який ключ потреби."""
-    from .agent import SKY_NOTES, SOUND_NOTES, TEXTURE_NOTES
+    from .agent import MODEL_NOTES, SKY_NOTES, SOUND_NOTES, TEXTURE_NOTES
     root = Path(root)
     credits, _n = safe_io.read_json(root / "assets" / "credits.json", default=None)
     credits = credits if isinstance(credits, list) else []
@@ -187,7 +187,7 @@ def game_items(root: Path) -> list[dict]:
         d, _x = safe_io.read_json(root / rel, default=None)
         return d if isinstance(d, dict) else {}
 
-    tex, snd, sky = jl(TEXTURE_NOTES), jl(SOUND_NOTES), jl(SKY_NOTES)
+    tex, snd, sky, mdl = jl(TEXTURE_NOTES), jl(SOUND_NOTES), jl(SKY_NOTES), jl(MODEL_NOTES)
     picked = {v.get("applied"): k for k, v in load(root)["choices"].items() if isinstance(v, dict) and v.get("applied")}
     out = []
     for c in credits:
@@ -209,8 +209,11 @@ def game_items(root: Path) -> list[dict]:
             item.update(kind="music" if ev == "music" else "sound",
                         why=(snd.get(ev) or {}).get("why") or ev or "звук", key=f"sound:{ev}" if ev else "")
         elif "models" in parts:
-            key = next((k for a, k in picked.items() if a and Path(a).parent == Path(f).parent), "")
-            item.update(kind="model", why=key.split(":", 1)[1] if key else "модель", key=key)
+            folder = parts[parts.index("models") + 1] if len(parts) > parts.index("models") + 1 else ""
+            info = mdl.get(folder) or {}
+            key = next((k for a, k in picked.items() if a and Path(a).parent == Path(f).parent), "") \
+                or (f"model:{info['query']}" if info.get("query") else "")
+            item.update(kind="model", why=info.get("why") or (key.split(":", 1)[1] if key else "модель"), key=key)
         if picked.get(f) or any(a and Path(a).parent == Path(f).parent for a in picked if item["kind"] != "sound"):
             item["by_person"] = True
         out.append(item)
@@ -249,9 +252,9 @@ def remove(root: Path, item: dict) -> None:
 
 
 def _forget_note(root: Path, item: dict) -> None:
-    from .agent import SKY_NOTES, SOUND_NOTES, TEXTURE_NOTES
+    from .agent import MODEL_NOTES, SKY_NOTES, SOUND_NOTES, TEXTURE_NOTES
     root = Path(root)
-    for rel in (TEXTURE_NOTES, SOUND_NOTES, SKY_NOTES):
+    for rel in (TEXTURE_NOTES, SOUND_NOTES, SKY_NOTES, MODEL_NOTES):
         d, _x = safe_io.read_json(root / rel, default=None)
         if not isinstance(d, dict):
             continue
@@ -261,6 +264,7 @@ def _forget_note(root: Path, item: dict) -> None:
             continue
         new = {k: v for k, v in d.items()
                if not (isinstance(v, dict) and (v.get("file") == item["file"]
-                                                or (rel == TEXTURE_NOTES and k in Path(item["file"]).parts)))}
+                                                or (rel in (TEXTURE_NOTES, MODEL_NOTES)
+                                                    and k in Path(item["file"]).parts)))}
         if new != d:
             (root / rel).write_text(json.dumps(new, ensure_ascii=False, indent=1), encoding="utf-8")

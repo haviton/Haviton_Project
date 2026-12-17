@@ -58,6 +58,7 @@ TEXTURE_LIBS = ("ambientcg", "polyhaven")   # безкоштовні текст�
 TEXTURE_MAKERS = ("openai_images", "stability")   # генерують текстуру з опису, коли в бібліотеках немає
 MAX_TEX_GENERATE = 2     # скільки текстур можна згенерувати за одне будівництво (кредити сервісу)
 MAX_TEX_FETCH = 6    # скільки текстур Haviton сам шукає й завантажує за одне будівництво
+MODEL_NOTES = "design/models.json"          # тека моделі → для чого: «Rabbit_low» → «rabbit · заєць — герой»
 SKY_NOTES = "design/sky.json"              # небо з бібліотеки: запит → тека HDRI
 SOUND_LIBS = ("freesound", "openverse")     # звуки: спершу Freesound (CC0), для музики — спершу Openverse (Jamendo)
 SOUND_MAKERS = ("elevenlabs",)              # генерує звук з опису, коли в бібліотеках не знайшлося (не музику)
@@ -946,6 +947,15 @@ class Agent:
                             s["assets"].append(rel)
                         if pre is not None:
                             self._mark_applied(s, key, rel)
+                        try:
+                            mnotes = json.loads((root / MODEL_NOTES).read_text(encoding="utf-8"))
+                        except (OSError, ValueError):
+                            mnotes = {}
+                        mnotes[Path(rel).parent.name] = {"query": query, "why": why, "source": lib.name,
+                                                         "name": asset.name}
+                        (root / MODEL_NOTES).parent.mkdir(parents=True, exist_ok=True)
+                        (root / MODEL_NOTES).write_text(json.dumps(mnotes, ensure_ascii=False, indent=1),
+                                                        encoding="utf-8")
                         log.append(("ok", f"Модель «{query}» ({why}) — «{asset.name}» з {lib.name}, автор "
                                           f"{asset.author or 'невідомий'}, {asset.license or 'ліцензія у титрах'}"))
                         got += 1
