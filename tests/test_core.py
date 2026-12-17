@@ -804,6 +804,30 @@ with _tf.TemporaryDirectory() as _d:
     ag._fetch_models(st_nb)
     ok(not st_nb["assets"], "без Blender надто важку модель не беремо, як і раніше")
 
+# --- текстуру, якої немає в бібліотеках, генерує OpenAI/Stability (з лімітом) ---
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    class _NoTex:
+        name = "ambientCG"
+        def search(self, q, kind="textures", limit=8): return []
+    class _GenTex:
+        name = "Stability AI"
+        def __init__(self): self.n = 0
+        def generate(self, prompt, project_root, texture=True, **_k):
+            self.n += 1
+            name = f"gen{self.n}"
+            f = _P(project_root) / "assets" / "textures" / name / f"{name}.png"
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"png")
+            return [f]
+    gt = _GenTex()
+    ag = _ag.Agent.__new__(_ag.Agent)
+    ag._say = lambda *_a, **_k: None
+    st = {"root": str(root), "textures": [], "texture_libs": [_NoTex()], "texture_makers": [gt],
+          "design_text": "## Текстури\n- lava | лава\n- moss | мох\n- crystal | кристал\n"}
+    lg = ag._fetch_textures(st)
+    ok(gt.n == 2 and len(st["textures"]) == 2 and st["texture_notes"]["gen1"]["why"] == "лава"
+       and any("crystal" in m and "одноколірн" in m for _, m in lg), "згенеровано не більше 2 текстур, решта — колір")
+
 # --- аудит 4: розділи без джерел, рівні в один рядок, ліцензії моделей ---
 from haviton.core import story as _st
 _ch = _st.chapters("", "1. Нора 2. Поле 3. Темний ліс")

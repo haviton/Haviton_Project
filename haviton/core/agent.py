@@ -55,6 +55,8 @@ MAX_FACES = 150_000  # важчі моделі гальмуватимуть гр
 MODEL_LIBS = ("polypizza", "sketchfab", "polyhaven")   # у такому порядку: спершу низькополігональні
 MODEL_MAKERS = ("tripo", "meshy")       # платні генератори 3D-моделей — коли в бібліотеках не знайшлося
 TEXTURE_LIBS = ("ambientcg", "polyhaven")   # безкоштовні текстури (CC0): спершу ambientCG — у нього більше матеріалів
+TEXTURE_MAKERS = ("openai_images", "stability")   # генерують текстуру з опису, коли в бібліотеках немає
+MAX_TEX_GENERATE = 2     # скільки текстур можна згенерувати за одне будівництво (кредити сервісу)
 MAX_TEX_FETCH = 6    # скільки текстур Haviton сам шукає й завантажує за одне будівництво
 SKY_NOTES = "design/sky.json"              # небо з бібліотеки: запит → тека HDRI
 SOUND_LIBS = ("freesound", "openverse")     # звуки: спершу Freesound (CC0), для музики — спершу Openverse (Jamendo)
@@ -423,6 +425,7 @@ class Agent:
             "textures": texture_files(root),
             "texture_notes": texture_notes(root),
             "texture_libs": self._model_libs(TEXTURE_LIBS),
+            "texture_makers": self._model_libs(TEXTURE_MAKERS, "generate"),
             "sound_notes": sound_notes(root),
             "sky_note": sky_notes(root),
             "sound_libs": self._model_libs(SOUND_LIBS),
@@ -1006,9 +1009,11 @@ class Agent:
             return log
         root = Path(s["root"])
         notes = s.setdefault("texture_notes", {})
-        if not libs:
+        makers = s.get("texture_makers") or []
+        if not libs and not makers:
             log.append(("info", "Текстури: бібліотеки ambientCG і Poly Haven вимкнені — поверхні будуть одноколірні"))
             return log
+        generated = 0
         from ..connectors.library import license_ok
         got = 0
         for query, why in want:
@@ -1043,6 +1048,25 @@ class Agent:
                     break
                 if done:
                     break
+            if not done and makers and generated < MAX_TEX_GENERATE:
+                maker = makers[0]
+                self._say(f"Будівництво · генерую текстуру «{query}» у {maker.name}")
+                before = set(s.get("textures", []))
+                try:
+                    maker.generate(f"{query}, {why}, seamless tileable texture, flat top-down view, game asset",
+                                   root, texture=True)
+                    s["textures"] = texture_files(root)
+                    new = [x for x in s["textures"] if x not in before]
+                    if new:
+                        folder = Path(new[0]).parent.name
+                        notes[folder] = {"query": query, "why": why, "source": maker.name, "name": query}
+                        generated += 1
+                        got += 1
+                        done = True
+                        log.append(("ok", f"Текстуру «{query}» ({why}) згенеровано в {maker.name} — витрачено кредити "
+                                          f"сервісу ({generated} з {MAX_TEX_GENERATE} за це будівництво)"))
+                except Exception as exc:  # noqa: BLE001
+                    log.append(("warn", f"{maker.name}: текстура «{query}» не згенерувалась ({exc})"))
             if not done:
                 log.append(("info", f"Текстуру «{query}» не знайдено — ця поверхня буде одноколірною"))
         if got:
