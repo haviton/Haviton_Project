@@ -181,7 +181,6 @@ class Orchestrator:
             "site": (v.get("owner_site") or "").strip(),
             "contact": (v.get("owner_contact") or "").strip(),
             "rights": (v.get("rights_text") or "").strip() or "Усі права захищено.",
-            "epilepsy_warning": (v.get("epilepsy_warning") or "Показувати") != "Не показувати",
             "splash": (v.get("splash") or "Показувати") != "Не показувати",
             "made_with": "Haviton",
         }

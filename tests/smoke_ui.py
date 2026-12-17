@@ -593,7 +593,7 @@ if godot_exe:
         else:
             QTest.qWait(500)                       # заставка сама переходить у меню за 3 с
     print("екрани гри:", screens())
-    assert {"epilepsy", "splash"} & set(screens()), "мали бути попередження або заставка"
+    assert "splash" in screens() and "epilepsy" not in screens(), "заставка є, попередження про епілепсію знято"
     assert screens()[-1] == "menu", "гра мала дійти до головного меню"
     shot(win.game_tab, "20_menu_holovne.png")
     assert choose(1, "levels"), f"екран рівнів не відкрився: {screens()}"     # Рівні

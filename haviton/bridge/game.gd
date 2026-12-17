@@ -354,8 +354,6 @@ func _ready() -> void:
 		_send({"type": "game", "event": "screen", "screen": "play"})
 	elif Engine.has_meta("hv_intro_done"):     # попередження й заставку показуємо раз за запуск гри
 		_show_screen("menu")
-	elif bool(info.get("epilepsy_warning", true)):
-		_show_screen("epilepsy")
 	elif bool(info.get("splash", true)):
 		_show_screen("splash")
 	else:
