@@ -109,8 +109,11 @@ def compose(ag, s: dict, pdir: Path) -> tuple[dict, list[dict]]:
                       "on_frame": "земля — звичайний колір"})
     # --- інші текстури: кубики з текстурою, підписані
     have_tex = {Path(t).parent.name: t for t in s.get("textures", [])}
-    x = -3.0
-    for query, why in wanted_tex:
+    x = -4.5
+    lift = 0.0
+    for ti, (query, why) in enumerate(wanted_tex):
+        if ti == 0 and not floor:
+            continue                       # ця текстура вже в списку як «земля — звичайний колір»
         folder = next((f for f, inf in notes.items() if isinstance(inf, dict) and inf.get("query") == query
                        and f in have_tex), "")
         if folder == ground_folder and floor:
@@ -118,25 +121,26 @@ def compose(ag, s: dict, pdir: Path) -> tuple[dict, list[dict]]:
         if folder:
             ref = ag._texture_ref(s, pdir, folder)
             info = notes.get(folder) or {}
-            objects.append({"id": f"tex_{folder}"[:40], "role": "decor", "shape": "box", "size": [1.2, 1.2, 1.2],
-                            "position": [x, 0.6, -1.5], "texture": ref, "color": "#ffffff",
+            objects.append({"id": f"tex_{folder}"[:40], "role": "decor", "shape": "box", "size": [1.2, 1.2 + lift, 1.2],
+                            "position": [x, (1.2 + lift) * 0.5, 0.0], "texture": ref, "color": "#ffffff",
                             "label": f"{why or query}"[:40]})
             items.append({"kind": "texture", "what": why or query, "name": info.get("name") or folder,
                           "source": info.get("source", ""), "file": have_tex[folder], "ok": True,
                           "on_frame": "кубик з текстурою"})
         else:
-            objects.append({"id": f"tex_miss_{len(objects)}", "role": "decor", "shape": "box", "size": [1.0, 1.0, 1.0],
-                            "position": [x, 0.5, -1.5], "color": MISSING_COLOR,
+            objects.append({"id": f"tex_miss_{len(objects)}", "role": "decor", "shape": "box",
+                            "size": [1.0, 1.0 + lift, 1.0], "position": [x, (1.0 + lift) * 0.5, 0.0], "color": MISSING_COLOR,
                             "label": f"НЕ ЗАВАНТАЖЕНО: {query}"[:48], "label_color": "#ff8080"})
             items.append({"kind": "texture", "what": why or query, "name": query, "ok": False,
                           "on_frame": "червоний кубик"})
-        x += 2.0
+        x += 3.0
+        lift = 0.8 - lift                  # підписи сусідів на різній висоті — не налазять
     # --- моделі: герой — гравець, решта — дугою перед ним
     mnotes, _n = safe_io.read_json(root / MODEL_NOTES, default=None)
     mnotes = mnotes if isinstance(mnotes, dict) else {}
     player = {"id": "player", "role": "player", "shape": "capsule", "size": [0.6, 1.6, 0.6],
               "position": [0.0, 0.8, 3.0], "color": "#f08a2c"}
-    slots_low = [[-2.4, -4.0], [2.4, -4.0], [-4.8, -3.0], [4.8, -3.0], [0.0, -5.5], [-1.2, -7.0], [1.2, -7.0]]
+    slots_low = [[-3.0, -4.0], [3.0, -4.5], [-6.0, -6.5], [6.0, -7.0], [0.0, -8.0], [-3.0, -10.5], [3.0, -11.0]]
     slots_tall = [[-6.0, -9.0], [6.0, -9.0], [-3.0, -11.0], [3.0, -11.0], [0.0, -13.0], [-8.0, -6.0], [8.0, -6.0]]
     hero_done = False
     for query, why in wanted_models(design):
@@ -162,6 +166,11 @@ def compose(ag, s: dict, pdir: Path) -> tuple[dict, list[dict]]:
             objects.append({"id": f"m_{folder}"[:40], "role": "decor", "asset": ref, "fit": True,
                             "size": [h * 0.6, h, h * 0.6], "position": [pos[0], h * 0.5, pos[1]],
                             "label": f"{why or query}"[:40]})
+        elif is_hero:                      # героя гра покаже простою фігурою — так і на кадрі, з підписом
+            player.update(label=f"НЕ ЗАВАНТАЖЕНО: {query} — герой фігурою"[:52], label_color="#ff8080")
+            hero_done = True
+            items.append({"kind": "model", "what": why or query, "name": query, "ok": False,
+                          "on_frame": "герой — проста фігура"})
         else:
             pos = slots_low.pop(0) if slots_low else [len(objects) * 1.5 - 6.0, -8.0]
             objects.append({"id": f"miss_{len(objects)}", "role": "decor", "shape": "box", "size": [1.0, 1.0, 1.0],

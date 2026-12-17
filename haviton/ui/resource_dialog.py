@@ -42,7 +42,7 @@ class _Row(QFrame):
         self.btn_listen.clicked.connect(self._listen)
         self.btn_listen.setVisible(row["kind"] in ("music", "sound"))
         head.addWidget(self.btn_listen)
-        btn_change = QPushButton("✎ Що змінити")
+        btn_change = QPushButton("💬 Що змінити")
         btn_change.setToolTip("Напишіть своїми словами («спокійніше», «без барабанів», «темніша трава») — "
                               "агент знайде нові 3 варіанти")
         btn_change.clicked.connect(self._change)
@@ -185,7 +185,7 @@ class _Row(QFrame):
             self.btn_listen.setText("■ Стоп" if playing else "▶ Послухати")
 
     def _change(self) -> None:
-        text, ok = QInputDialog.getText(self, "✎ Що змінити", "Що змінити? (своїми словами)")
+        text, ok = QInputDialog.getText(self, "💬 Що змінити", "Що змінити? (своїми словами)")
         if ok and text.strip():
             self.dialog.change(self, text.strip())
 
@@ -248,10 +248,10 @@ class ResourceDialog(QDialog):
         lay.addLayout(bottom)
 
     def change(self, row_widget: _Row, text: str) -> None:
-        """«✎ Що змінити»: слова людини → ШІ дає англійські слова пошуку → нові 3 варіанти з роз'ємів."""
+        """«💬 Що змінити»: слова людини → ШІ дає англійські слова пошуку → нові 3 варіанти з роз'ємів."""
         row = row_widget.row
         ai = self.orc.connector("ai_model")
-        self.status.setText("✎ Агент розуміє правку…")
+        self.status.setText("💬 Агент розуміє правку…")
 
         def work():
             from ..core.ai_client import ask

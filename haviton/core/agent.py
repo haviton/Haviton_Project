@@ -1003,7 +1003,7 @@ class Agent:
             return [("warn", "Правки до кадру: ШІ відповів не тим форматом — кадр без змін")], tokens
         log: list[tuple[str, str]] = []
         if str(data.get("note", "")).strip():
-            log.append(("ai", "✎ Правки: " + str(data["note"])[:200]))
+            log.append(("ai", "💬 Правки: " + str(data["note"])[:200]))
         by_key = {n["key"]: n for n in needs}
         for ch in data.get("changes") or []:
             key, query = str(ch.get("key", "")), str(ch.get("query", "")).strip()
