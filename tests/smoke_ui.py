@@ -371,7 +371,7 @@ if godot_exe:
     print(f"[{time.monotonic() - _T0:6.0f} с] крок: покажчик Poly Haven")
     from haviton.core import asset_index as _ai  # noqa: E402
     _ph = win.orc.connector("polyhaven")
-    _ph.enabled = True
+    _ph.set_enabled(True)
     try:
         print("покажчик:", _ai.refresh(_ph))
         _fa = _agm.Agent.__new__(_agm.Agent)
