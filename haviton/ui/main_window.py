@@ -234,6 +234,8 @@ class MainWindow(QMainWindow):
         d.unstick.connect(self.unstick)
         d.open_resources.connect(self.open_resources)
         d.auto_resources.connect(self.auto_resources)
+        d.open_preview.connect(self.open_preview)
+        d.approve_preview.connect(self.approve_preview)
         d.raise_budget.connect(self.raise_budget)
         d.open_settings.connect(lambda: self._edit_connector_id("ai_model"))
         self.overview.card_connectors.button.setText("Каталог роз'ємів")
@@ -367,6 +369,7 @@ class MainWindow(QMainWindow):
             self._res_mode_actions[key] = a
         res_menu.addSeparator()
         act(res_menu, "Відкрити вибір ресурсів…", self.open_resources)
+        act(res_menu, "👁 Пробний кадр світу…", self._open_preview_any)
         act(res_menu, "Ресурси гри: що в грі й звідки…", self.open_game_resources)
         act(res_menu, "Вибрати ресурси заново (на наступному будівництві)", self._reset_resources)
         res_menu.aboutToShow.connect(self._sync_res_menu)
@@ -1531,6 +1534,49 @@ class MainWindow(QMainWindow):
         from .resource_dialog import GameResourcesDialog
         GameResourcesDialog(self.orc, log=self._append_log, parent=self).exec()
         self.refresh_all()
+
+    def open_preview(self):
+        if not self.orc.project:
+            return
+        from ..core import world_preview as wp
+        from .preview_dialog import PreviewDialog
+        dlg = PreviewDialog(self.orc.project.root, parent=self)
+        if not dlg.exec():
+            return
+        if dlg.result_kind == "approve":
+            self.approve_preview()
+        elif dlg.result_kind == "change":
+            wp.ask_changes(self.orc.project.root, dlg.feedback)
+            self._resume_after_resources(f"👤 Правки до кадру: «{dlg.feedback[:80]}» — агент шукає й знімає новий кадр")
+        elif dlg.result_kind == "choose":
+            from ..core import resources
+            from .resource_dialog import ResourceDialog
+            if not resources.load_candidates(self.orc.project.root):
+                QMessageBox.information(self, APP_NAME, "Варіантів ще немає — напишіть правки під кадром.")
+                return
+            if ResourceDialog(self.orc, parent=self).exec():
+                st = wp.load_state(self.orc.project.root)
+                st["status"] = "new_pick"       # вибір змінено — агент зніме новий кадр
+                wp.save_state(self.orc.project.root, st)
+                self._resume_after_resources("👤 Ресурси вибрано вручну — агент знімає новий кадр")
+
+    def _open_preview_any(self):
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу відкрийте гру.")
+            return
+        from ..core import world_preview as wp
+        if not wp.load_state(self.orc.project.root).get("rounds"):
+            QMessageBox.information(self, APP_NAME, "Кадру ще немає. Увімкніть «Ресурси: вибираю я» чи «лише головне» — "
+                                                    "перед будівництвом агент зніме світ на затвердження.")
+            return
+        self.open_preview()
+
+    def approve_preview(self):
+        if not self.orc.project:
+            return
+        from ..core import world_preview as wp
+        wp.approve(self.orc.project.root)
+        self._resume_after_resources("👤 Пробний кадр світу підтверджено — агент будує гру")
 
     def auto_resources(self):
         if not self.orc.project:

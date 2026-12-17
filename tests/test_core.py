@@ -1134,4 +1134,67 @@ with _tf.TemporaryDirectory() as _d:
     ok(_res.chosen(_root, "sky")["lib"] == _res.LOCAL and _res.chosen(_root, "model:hare") is None,
        "вибір свого файлу запам'ятовано")
 
+# --- пробний кадр світу: склад із фактичних файлів, правки, підтвердження ---
+from haviton.core import world_preview as _wp, live_check as _lc
+from haviton.core import agent as _agm
+with _tf.TemporaryDirectory() as _d:
+    _root = Path(_d)
+
+    class _PM:
+        id, name = "polypizza", "Poly Pizza"
+        def search(self, q, kind="models", limit=6):
+            return {"pine tree": [_A("t1", "Pine Tree", "models", "A", "CC0")],
+                    "birch tree": [_A("t2", "Birch Tree", "models", "A", "CC0")]}.get(q, [_A("w", "Wicker Basket", "models", "A", "CC0")])
+        def download(self, a, r):
+            from haviton.connectors.library import add_credit
+            d = Path(r) / "assets" / "models" / a.name.replace(" ", "_")
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "m.glb").write_bytes(b"glTF")
+            add_credit(r, {"file": (d / "m.glb").relative_to(r).as_posix(), "name": a.name, "source": "Poly Pizza",
+                           "author": "A", "license": "CC0"})
+            return [d / "m.glb"]
+    _design = "## Рівні\n1. Ліс\n\n## Моделі\n- pine tree | ялинка — ліс\n- kitchen table | стіл\n"
+    _ag2 = _agm.Agent.__new__(_agm.Agent)
+    _ag2._say = lambda t: None
+    _ag2._ask = lambda s_, p_, **k: (True, '{"changes": [{"key": "model:pine tree", "query": "birch tree"}], '
+                                          '"note": "береза замість ялинки"}', (3, 4))
+    _res.set_mode(_root, "me")
+    _res.choose(_root, {n["key"]: _res.AUTO for n in _res.needs(_design)})
+    _s = {"root": str(_root), "title": "Ліс", "design_text": _design, "design_file": "design/d.md", "chapter": 1,
+          "lap": 1, "assets": [], "textures": [], "sounds": [], "skies": [], "texture_notes": {}, "sound_notes": {},
+          "sky_note": {}, "model_libs": [_PM()], "texture_libs": [], "sound_libs": [], "godot_exe": ""}
+    _r = _ag2._preview_wait(_s)
+    _st = _wp.load_state(_root)
+    _items = {i["what"]: i for i in _st["rounds"][-1]["items"]}
+    ok(_r.then == "wait" and _st["status"] == "pending", "кадр світу чекає на людину перед будівництвом")
+    ok(_items["ялинка — ліс"]["ok"] and _items["ялинка — ліс"]["name"] == "Pine Tree", "на кадрі — справжня модель")
+    ok(not _items["стіл"]["ok"], "чого не завантажено (кошик ≠ стіл) — позначено як відсутнє")
+    _lvl = json.loads((_root / _wp.PREVIEW_DIR / "godot" / "haviton" / "level.json").read_text(encoding="utf-8"))
+    ok(any("НЕ ЗАВАНТАЖЕНО: kitchen table" in str(o.get("label", "")) for o in _lvl["levels"][0]["objects"]),
+       "на кадрі червоний куб «НЕ ЗАВАНТАЖЕНО» замість стола")
+    ok(any(str(o.get("asset", "")).endswith("m.glb") for o in _lvl["levels"][0]["objects"]),
+       "модель скопійовано в пробний проєкт Godot")
+    ok("Godot" in _st["rounds"][-1]["why"], "без Godot кадр не знято — сказано чому, список файлів є")
+    ok(_ag2._preview_wait(_s).then == "wait" and len(_wp.load_state(_root)["rounds"]) == 1,
+       "поки людина не вирішила — кадр не перезнімається")
+    _wp.ask_changes(_root, "заміни ялинку на березу")
+    _ag2._refresh_files(_s)
+    _r2 = _ag2._preview_wait(_s)
+    _st = _wp.load_state(_root)
+    _items = {i["what"]: i for i in _st["rounds"][-1]["items"]}
+    ok(len(_st["rounds"]) == 2 and _items["ялинка — ліс"]["name"] == "Birch Tree", "правки → новий кадр з березою")
+    ok(not (_root / "assets" / "models" / "Pine_Tree").exists() and (_root / "agent" / "removed" / "Pine_Tree").exists(),
+       "стара модель — в agent/removed, у гру не потрапить")
+    ok(_st["rounds"][-1]["feedback"] == "заміни ялинку на березу", "правки записано до кадру")
+    _wp.approve(_root)
+    ok(_ag2._preview_wait(_s) is None, "після «Підтвердити» агент будує гру")
+    _s2 = dict(_s, lap=2)
+    ok(_ag2._preview_wait(_s2) is not None, "нове коло — новий кадр на затвердження")
+    _res.set_mode(_root, "agent")
+    ok(_ag2._preview_wait(dict(_s, lap=3)) is None, "повний автомат — без кадру, як раніше")
+    _lr = _lc.run(None, _PM())
+    ok(_lr.ok and "chair" in _lr.text, f"перевірка наживо бібліотеки: {_lr.text}")
+    ok(_lc.costs_credits(type("C", (), {"id": "elevenlabs"})()) and not _lc.costs_credits(_PM()),
+       "платна перевірка попереджає про кредити, безкоштовна — ні")
+
 print(f"ЯДРО OK: перевірок {checks}")

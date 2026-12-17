@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QThreadPool, QUrl
-from PySide6.QtGui import QDesktopServices, QIcon, QImage, QPixmap
+from PySide6.QtCore import QSize, Qt, QThreadPool
+from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem,
     QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget,
@@ -38,10 +38,15 @@ class _Row(QFrame):
         title.setWordWrap(True)
         head.addWidget(title, 1)
         self.btn_listen = QPushButton("▶ Послухати")
-        self.btn_listen.setToolTip("Відкриє вибраний звук у браузері")
+        self.btn_listen.setToolTip("Грає вибраний варіант прямо тут; ще раз — стоп. Подвійний клік по варіанту — теж")
         self.btn_listen.clicked.connect(self._listen)
         self.btn_listen.setVisible(row["kind"] in ("music", "sound"))
         head.addWidget(self.btn_listen)
+        btn_change = QPushButton("✎ Що змінити")
+        btn_change.setToolTip("Напишіть своїми словами («спокійніше», «без барабанів», «темніша трава») — "
+                              "агент знайде нові 3 варіанти")
+        btn_change.clicked.connect(self._change)
+        head.addWidget(btn_change)
         btn_other = QPushButton("Інше слово…")
         btn_other.setToolTip("Пошукати інші варіанти за своїм словом (англійською)")
         btn_other.clicked.connect(self._other)
@@ -70,7 +75,12 @@ class _Row(QFrame):
         self.list.setFixedHeight(170)
         self.list.setWordWrap(True)
         self.list.setMovement(QListWidget.Static)
+        self.list.itemDoubleClicked.connect(lambda _it: self._listen())
+        self.list.currentRowChanged.connect(lambda _r: self._show_pick())
         lay.addWidget(self.list)
+        self.picked = QLabel("")
+        self.picked.setObjectName("muted")
+        lay.addWidget(self.picked)
         self.fill()
 
     def fill(self) -> None:
@@ -102,6 +112,7 @@ class _Row(QFrame):
                 self.dialog.run(lambda url=o["thumb_url"]: _get(url, timeout=20, raw=True),
                                 lambda data, err, item=it: self._thumb(item, data, err))
         self.list.setCurrentRow(star + 2 if isinstance(star, int) else 0)
+        self._show_pick()
 
     def _thumb(self, item, data, err) -> None:
         if err or not data:
@@ -148,11 +159,35 @@ class _Row(QFrame):
         if ok and q.strip():
             self.dialog.generate(self, self.maker, q.strip())
 
-    def _listen(self) -> None:
+    def _show_pick(self) -> None:
         p = self.pick()
-        url = p.get("preview_url") if isinstance(p, dict) else ""
-        if url:
-            QDesktopServices.openUrl(QUrl(url))
+        if p == resources.SKIP:
+            text = "Вибрано: обійтися без цього"
+        elif isinstance(p, dict):
+            text = f"Вибрано: «{p.get('name', '')}»" + (f" · {p['author']}" if p.get("author") else "") \
+                + (f" · {p['license']}" if p.get("license") else "")
+        else:
+            text = "Вибере агент"
+        self.picked.setText(text)
+
+    def _listen(self) -> None:
+        if self.row["kind"] not in ("music", "sound"):
+            return
+        p = self.pick()
+        if not isinstance(p, dict):
+            return
+        src = p.get("preview_url") or ""
+        if p.get("lib") == resources.LOCAL:
+            own = self.dialog.root / resources.OWN_DIR / p.get("id", "")
+            src = str(next((f for f in sorted(own.glob("*")) if f.is_file()), "")) if own.is_dir() else ""
+        if src:
+            playing = self.dialog.player.toggle(src)
+            self.btn_listen.setText("■ Стоп" if playing else "▶ Послухати")
+
+    def _change(self) -> None:
+        text, ok = QInputDialog.getText(self, "✎ Що змінити", "Що змінити? (своїми словами)")
+        if ok and text.strip():
+            self.dialog.change(self, text.strip())
 
     def _other(self) -> None:
         word, ok = QInputDialog.getText(self, "Інше слово", "Що шукати (англійською)?", text=self.row["query"])
@@ -167,6 +202,8 @@ class ResourceDialog(QDialog):
         self.root = orchestrator.project.root
         self.pool = QThreadPool.globalInstance()
         self.jobs: list[_Job] = []
+        from .audio import Player
+        self.player = Player(self)
         self.setWindowTitle("🎨 Вибір ресурсів гри")
         self.resize(980, 720)
         lay = QVBoxLayout(self)
@@ -203,12 +240,40 @@ class ResourceDialog(QDialog):
         bottom.addWidget(self.status)
         btn_cancel = QPushButton("Скасувати")
         btn_cancel.clicked.connect(self.reject)
-        btn_ok = QPushButton("✓ Готово — будувати")
+        btn_ok = QPushButton("✓ Затвердити вибране")
         btn_ok.setObjectName("primary")
         btn_ok.clicked.connect(self._done)
         bottom.addWidget(btn_cancel)
         bottom.addWidget(btn_ok)
         lay.addLayout(bottom)
+
+    def change(self, row_widget: _Row, text: str) -> None:
+        """«✎ Що змінити»: слова людини → ШІ дає англійські слова пошуку → нові 3 варіанти з роз'ємів."""
+        row = row_widget.row
+        ai = self.orc.connector("ai_model")
+        self.status.setText("✎ Агент розуміє правку…")
+
+        def work():
+            from ..core.ai_client import ask
+            prompt = (f"Ресурс гри: {resources.KIND_TITLE.get(row['kind'], row['kind'])} — {row.get('why', '')}. "
+                      f"Шукали «{row['query']}». Людина хоче змінити: «{text}». Дай нові слова для пошуку в "
+                      "бібліотеках ресурсів — англійською, 1–5 слів, лише їх, без лапок і пояснень.")
+            try:
+                r = ask(ai.value("provider"), ai.value("model"), ai.value("api_key"),
+                        "Ти підбираєш ресурси для гри.", [{"role": "user", "content": prompt}], max_tokens=40,
+                        timeout=90)
+                words = r.text.strip().strip('"«»').splitlines()[0][:60] if r.ok and r.text.strip() else ""
+            except Exception:  # noqa: BLE001
+                words = ""
+            return words or text
+
+        def done(words, err):
+            self.status.setText("")
+            if err or not words:
+                return
+            self.research(row_widget, words)
+
+        self.run(work, done)
 
     def maker_for(self, kind: str):
         """Перший підключений роз'єм, що вміє створити ресурс цього типу (або None)."""
@@ -299,6 +364,10 @@ class ResourceDialog(QDialog):
             row_widget.list.setCurrentRow(2)
 
         self.run(work, done)
+
+    def done(self, r) -> None:      # noqa: D401 — зупинити звук, коли вікно закривається
+        self.player.stop()
+        super().done(r)
 
     def _done(self) -> None:
         picks = {r.row["key"]: r.pick() for r in self.rows}

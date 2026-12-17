@@ -258,6 +258,8 @@ rd = ResourceDialog(win.orc, parent=win)
 rd.show()
 QTest.qWait(2500)
 assert len(rd.rows) == 3 and rd.rows[0].list.count() == 5, "у вітрині мали бути рядки й варіанти"
+shot_rows = rd.rows[1].picked.text()
+assert "Forest Morning" in shot_rows, f"під рядком видно, що вибрано: {shot_rows}"
 assert rd.rows[0].pick()["id"] == "Grass002", "за замовчуванням вибрано ★ агента"
 assert "Нічого схожого" in rd.rows[2].empty.text(), "порожній рядок чесно каже, що нічого не знайдено"
 shot(rd, "41_vybir_resursiv.png")
@@ -328,6 +330,42 @@ if godot_exe:
     win.console.setCurrentWidget(win.godot_log)
     shot(win, "0_scena_godot.png")
     shot(win.scene_tab, "10_scena_zblyzka.png")
+
+    # --- пробний кадр світу: Godot знімає сцену з фактичних файлів, вікно з правками й підтвердженням ---
+    print(f"[{time.monotonic() - _T0:6.0f} с] крок: пробний кадр світу")
+    from haviton.core import agent as _agm, world_preview as _wp  # noqa: E402
+    from haviton.ui.preview_dialog import PreviewDialog  # noqa: E402
+    _pa = _agm.Agent.__new__(_agm.Agent)
+    _pa._say = lambda t: None
+    _proot = win.orc.project.root
+    _pdesign = ("## Рівні\n1. Галявина\n\n## Моделі\n- hare | заєць — герой\n- pine tree | ялинка\n"
+                "- kitchen table | стіл\n")
+    _ps = {"root": str(_proot), "title": "Тест", "design_text": _pdesign, "chapter": 1, "lap": 1,
+           "assets": [], "textures": [], "sounds": [], "skies": [], "texture_notes": {}, "sound_notes": {}, "sky_note": {},
+           "godot_exe": godot_exe}
+    _pa._refresh_files(_ps)
+    _rnd = _pa._preview_render(_ps, 1)
+    _wp.save_state(_proot, {"stamp": "smoke", "status": "pending", "rounds": [_rnd]})
+    print("пробний кадр:", _rnd["images"], _rnd["why"])
+    pdlg = PreviewDialog(_proot, parent=win)
+    pdlg.edit.setPlainText("трава темніша, замість ялинок берези")
+    pdlg.show()
+    QTest.qWait(800)
+    shot(pdlg, "43_probnyi_kadr.png")
+    assert pdlg.table.rowCount() == len(_rnd["items"]) and pdlg.rounds.count() == 1, "у вікні кадру — список ресурсів"
+    pdlg._change()
+    assert pdlg.result_kind == "change" and "берези" in pdlg.feedback
+    from haviton.ui.connector_dialog import ConnectorDialog  # noqa: E402
+    cdlg = ConnectorDialog(win.orc.connector("godot"), win)
+    cdlg.show()
+    cdlg._live()
+    for _ in range(240):
+        QTest.qWait(500)
+        if cdlg.btn_live.isEnabled():
+            break
+    print("перевірка наживо:", cdlg.live_text.text()[:120])
+    shot(cdlg, "44_rozyem_nazhyvo.png")
+    cdlg._cancel()
 
     # --- агент проходить коридор-спіраль (тестовий режим моделі, справжній Godot) ---
     print(f"[{time.monotonic() - _T0:6.0f} с] крок: агент проходить коридор-спіраль (тестовий режим моделі, справжній Godot)")

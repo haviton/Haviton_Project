@@ -784,7 +784,7 @@ class Agent:
 
     # ---------------------------------------------------------------- вітрина ресурсів
     def _gather(self, s: dict, todo: list[dict]) -> list[dict]:
-        """Для кожної потреби — до 4 варіантів з підключених бібліотек (без завантаження)."""
+        """Для кожної потреби — до 3 варіантів з підключених бібліотек (без завантаження)."""
         from ..connectors.library import license_ok
         rows = []
         for need in todo:
@@ -818,7 +818,8 @@ class Agent:
                              and not (kind == "model" and getattr(a, "faces", 0) >
                                       (MAX_FACES * 10 if s.get("blender") else MAX_FACES))
                              and not (lib_kind == "sounds" and getattr(a, "seconds", 0)
-                                      and not lo <= a.seconds <= hi)]
+                                      and not lo <= a.seconds <= hi)
+                             and not (kind == "model" and not name_matches(q, a))]    # лише схожі моделі
                     seen = {(o["lib"], o["id"]) for o in options}
                     for a in found:
                         if (lib.id, a.id) not in seen and len(options) < resources.PER_NEED:
@@ -893,6 +894,156 @@ class Agent:
                                              "музика, звуки, небо) і позначив ★ свої поради. Виберіть ресурси — "
                                              "кнопка «Відкрити вибір ресурсів» на «Огляді».")],
                           tokens=tuple(tokens))
+
+    # ---------------------------------------------------------------- пробний кадр світу
+    def _refresh_files(self, s: dict) -> None:
+        """Після заміни ресурсів — заново прочитати, що лежить у assets (як на початку кроку)."""
+        root = Path(s["root"])
+        a = root / "assets"
+        s["assets"] = sorted(str(p.relative_to(root)).replace("\\", "/") for p in a.rglob("*")
+                             if p.suffix.lower() in (".gltf", ".glb")
+                             and not p.with_name(p.stem + "_opt.glb").exists()) if a.exists() else []
+        s["sounds"] = sorted(str(p.relative_to(root)).replace("\\", "/") for p in a.rglob("*")
+                             if p.suffix.lower() in SOUND_EXT) if a.exists() else []
+        s["textures"] = texture_files(root)
+        s["texture_notes"] = texture_notes(root)
+        s["sound_notes"] = sound_notes(root)
+        s["sky_note"] = sky_notes(root)
+        sky = a / "textures" / "sky"
+        s["skies"] = sorted(p.relative_to(root).as_posix() for p in sky.rglob("*")
+                            if p.suffix.lower() in (".hdr", ".exr")) if sky.exists() else []
+
+    def _preview_wait(self, s: dict) -> StepResult | None:
+        """Режими «вибираю я» / «лише головне»: перед будівництвом — кадр світу з фактичних файлів, на затвердження.
+        Правки людини → агент шукає справжні ресурси → новий кадр, доки людина не підтвердить."""
+        from . import world_preview as wp
+        root = Path(s["root"])
+        if resources.mode(root) == "agent" or not (wanted_models(s.get("design_text", ""))
+                                                   or wanted_textures(s.get("design_text", ""))
+                                                   or wanted_sky(s.get("design_text", ""))[0]):
+            return None
+        st = wp.load_state(root)
+        if st.get("stamp") != wp.stamp(s):
+            st = {"stamp": wp.stamp(s), "status": "new", "rounds": []}
+        if st.get("status") == "approved":
+            return None
+        if st.get("status") == "pending" and st.get("rounds"):
+            return StepResult("wait", [("human", "👁 Пробний кадр світу чекає на вас — «Відкрити кадр» на «Огляді»")])
+        log: list[tuple[str, str]] = []
+        tokens = (0, 0)
+        if st.get("status") == "feedback" and st.get("feedback"):
+            more, tokens = self._preview_feedback(s, st["feedback"])
+            log += more
+        self._say("Пробний кадр · завантажую вибрані ресурси")
+        log += self._fetch_models(s) + self._fetch_textures(s) + self._fetch_sounds(s) + self._fetch_sky(s)
+        self._refresh_files(s)
+        n = len(st.get("rounds") or []) + 1
+        rnd = self._preview_render(s, n)
+        rnd["feedback"] = st.get("feedback", "") if st.get("status") == "feedback" else ""
+        st.setdefault("rounds", []).append(rnd)
+        st["status"] = "pending"
+        st["feedback"] = ""
+        wp.save_state(root, st)
+        missing = [i for i in rnd["items"] if not i["ok"]]
+        text = (f"👁 Пробний кадр світу №{n} готовий: {sum(1 for i in rnd['items'] if i['ok'])} ресурсів є"
+                + (f", не завантажено {len(missing)} ({', '.join(i['name'] for i in missing[:4])})" if missing else "")
+                + ". Подивіться й підтвердьте або напишіть, що змінити, — кнопка «Відкрити кадр» на «Огляді».")
+        if not rnd["images"]:
+            text += " (Знімок не вдався — " + (rnd.get("why") or "немає Godot") + "; список файлів — у вікні.)"
+        return StepResult("wait", log + [("human", text)], tokens=tokens)
+
+    def _preview_render(self, s: dict, n: int) -> dict:
+        """Збирає пробну сцену в agent/preview/godot і просить Godot зняти її (очима героя й згори)."""
+        from . import world_preview as wp
+        root = Path(s["root"])
+        pdir = root / wp.PREVIEW_DIR / "godot"
+        wp.clean_assets(pdir)
+        pdir.mkdir(parents=True, exist_ok=True)
+        level, items = wp.compose(self, s, pdir)
+        wp.write_project(pdir, s.get("title", "Гра"), level)
+        hist = root / wp.HISTORY
+        hist.mkdir(parents=True, exist_ok=True)
+        base = hist / f"r{n}"
+        images: list[str] = []
+        why = ""
+        exe = wp.godot_binary(s.get("godot_exe") or "")
+        if exe and Path(exe).exists():
+            self._say("Пробний кадр · Godot знімає світ")
+            try:
+                images = [p.relative_to(root).as_posix() for p in wp.shoot(exe, pdir, base)]
+            except Exception as exc:  # noqa: BLE001
+                why = str(exc)[:120]
+            if not images and not why:
+                why = "Godot не зміг зняти (немає відеокарти чи вікна)"
+        else:
+            why = "роз'єм Godot не налаштовано"
+        return {"n": n, "images": images, "items": items, "why": why, "time": time.strftime("%d.%m %H:%M")}
+
+    def _preview_feedback(self, s: dict, text: str) -> tuple[list[tuple[str, str]], tuple[int, int]]:
+        """Правки людини до кадру → нові слова пошуку для потреб → справжні ресурси з роз'ємів замість старих."""
+        from ..connectors.library import license_ok
+        root = Path(s["root"])
+        needs = resources.needs(s.get("design_text", ""))
+        have = {it["key"]: it for it in resources.game_items(root) if it.get("key")}
+        lines = [f"- {n['key']} | {resources.KIND_TITLE.get(n['kind'], n['kind'])} | {n['why']} | шукали «{n['query']}»"
+                 + (f" | зараз: {have[n['key']]['name']}" if n["key"] in have else " | зараз: не завантажено")
+                 for n in needs]
+        prompt = ("Людина подивилася на пробний кадр світу гри «" + s.get("title", "") + "» і пише, що змінити:\n«"
+                  + text + "»\n\nРесурси гри (ключ | тип | для чого | пошук | що зараз):\n" + "\n".join(lines)
+                  + "\n\nДля кожного ресурсу, який людина хоче змінити, дай нові слова для пошуку в бібліотеках "
+                  "(англійською, 1–4 слова, конкретно: «birch tree», «dark grass», «sunset sky», «calm piano music»). "
+                  "Не вигадуй змін, яких людина не просила. Відповідай ЛИШЕ JSON: "
+                  '{"changes": [{"key": "ключ зі списку", "query": "нові слова"}], "note": "коротко, що зрозумів"}')
+        ok, reply, tokens = self._ask(s, prompt)
+        if not ok:
+            return [("warn", f"Правки до кадру: ШІ недоступний ({reply[:120]}) — кадр без змін")], tokens
+        try:
+            data = _json_from(reply)
+        except ValueError:
+            return [("warn", "Правки до кадру: ШІ відповів не тим форматом — кадр без змін")], tokens
+        log: list[tuple[str, str]] = []
+        if str(data.get("note", "")).strip():
+            log.append(("ai", "✎ Правки: " + str(data["note"])[:200]))
+        by_key = {n["key"]: n for n in needs}
+        for ch in data.get("changes") or []:
+            key, query = str(ch.get("key", "")), str(ch.get("query", "")).strip()
+            need = by_key.get(key)
+            if not need or not query:
+                continue
+            kind = need["kind"]
+            if kind == "model":
+                libs, lk = s.get("model_libs") or [], "models"
+            elif kind == "texture":
+                libs, lk = s.get("texture_libs") or [], "textures"
+            elif kind == "sky":
+                libs, lk = [c for c in s.get("texture_libs") or [] if getattr(c, "id", "") == "polyhaven"], "hdris"
+            else:
+                libs, lk = s.get("sound_libs") or [], "sounds"
+            pick = None
+            for lib in libs:
+                self._say(f"Правки · шукаю «{query}» у {lib.name}")
+                try:
+                    found = lib.search(query, lk, 8)
+                except Exception as exc:  # noqa: BLE001
+                    log.append(("warn", f"{lib.name}: пошук «{query}» не вдався ({exc})"))
+                    continue
+                found = [a for a in found if license_ok(a.license) and (kind != "model" or name_matches(query, a))
+                         and not (kind == "model" and getattr(a, "faces", 0) > (MAX_FACES * 10 if s.get("blender")
+                                                                                else MAX_FACES))]
+                if found:
+                    pick = resources.asset_to_dict(lib.id, found[0])
+                    break
+            if not pick:
+                log.append(("info", f"Правки: для «{need['why']}» за словами «{query}» нічого не знайшлося — лишаю як є"))
+                continue
+            old = have.get(key)
+            if old:
+                resources.remove(root, old)                # старий файл — в agent/removed (можна повернути)
+            resources.choose(root, {key: pick})
+            log.append(("ok", f"Правки: {need['why']} — «{pick.get('name', '')}» з {pick.get('lib', '')}"
+                              + (f" замість «{old['name']}»" if old else "")))
+        self._refresh_files(s)
+        return log, tokens
 
     # ---------------------------------------------------------------- вибір людини
     def _picked(self, s: dict, key: str, libs: list) -> list:
@@ -1291,6 +1442,9 @@ class Agent:
 
     def _build(self, s: dict) -> StepResult:
         waiting = self._resources_wait(s)        # людина хоче вибрати ресурси сама — спершу вітрина
+        if waiting is not None:
+            return waiting
+        waiting = self._preview_wait(s)          # потім — пробний кадр світу з цих самих файлів, на затвердження
         if waiting is not None:
             return waiting
         root = Path(s["root"])

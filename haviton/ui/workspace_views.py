@@ -307,6 +307,8 @@ class DecisionCard(QFrame):
     resume = Signal()                 # продовжити роботу з місця, де зупинилися
     open_resources = Signal()         # вітрина ресурсів перед будівництвом
     auto_resources = Signal()         # «хай вибере агент усе» (варіанти з ★)
+    open_preview = Signal()           # пробний кадр світу перед будівництвом
+    approve_preview = Signal()        # «підтвердити кадр як є»
     keep_paused = Signal()
 
     def __init__(self, parent=None):
@@ -355,6 +357,12 @@ class DecisionCard(QFrame):
             mode = "review"
         elif run.status == WAITING and stage and stage.id == "build":
             mode = "resources"
+            try:
+                from ..core import world_preview as wp
+                if getattr(run, "root", None) and wp.load_state(run.root).get("status") == "pending":
+                    mode = "preview"
+            except Exception:  # noqa: BLE001
+                pass
         elif run.status == STUCK:
             mode = "stuck"
         elif run.status == BUDGET:
@@ -394,6 +402,18 @@ class DecisionCard(QFrame):
             self.from_idea.hide()
             self.b1.setText("🎨 Відкрити вибір ресурсів")
             self.b2.setText("★ Хай вибере агент усе")
+        elif mode == "preview":
+            from ..core import world_preview as wp
+            r = wp.last_round(run.root)
+            miss = [i for i in r.get("items") or [] if not i.get("ok")]
+            self.title.setText(f"👁  Пробний кадр світу №{r.get('n', 1)} — подивіться перед будівництвом")
+            self.text.setText("Godot зняв світ гри з тих самих файлів, що підуть у гру"
+                              + (f"; не завантажено: {', '.join(i['name'] for i in miss[:4])}" if miss else "")
+                              + ". Підтвердьте або відкрийте кадр і напишіть, що змінити.")
+            self.feedback.hide()
+            self.from_idea.hide()
+            self.b1.setText("👁 Відкрити кадр")
+            self.b2.setText("✓ Підтвердити як є")
         elif mode == "done":
             self.title.setText("✓  Гру завершено — можна покращувати")
             self.text.setText("Пограйте у вкладці «Гра». Щоб покращити гру, напишіть, що змінити, і натисніть "
@@ -455,6 +475,8 @@ class DecisionCard(QFrame):
             self.resume.emit()
         elif self.mode == "resources":
             self.open_resources.emit()
+        elif self.mode == "preview":
+            self.open_preview.emit()
         elif self.mode == "done":
             if txt:
                 self.send_back.emit(txt, self.from_idea.isChecked())
@@ -478,6 +500,8 @@ class DecisionCard(QFrame):
             self.keep_paused.emit()
         elif self.mode == "resources":
             self.auto_resources.emit()
+        elif self.mode == "preview":
+            self.approve_preview.emit()
         else:
             self.open_passport.emit()
 

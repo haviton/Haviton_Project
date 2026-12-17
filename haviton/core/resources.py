@@ -28,7 +28,7 @@ OWN_DIR = "agent/own"  # тут чекають свої файли, поки б�
 LIB_KIND = {"texture": "textures", "model": "models", "music": "sounds", "sound": "sounds", "sky": "hdris"}
 FILE_TYPES = {"model": (".glb", ".gltf", ".fbx", ".obj"), "texture": (".png", ".jpg", ".jpeg", ".webp"),
               "music": (".mp3", ".ogg", ".wav"), "sound": (".mp3", ".ogg", ".wav"), "sky": (".hdr", ".exr")}
-PER_NEED = 4           # скільки варіантів показувати на одну потребу
+PER_NEED = 3           # скільки варіантів показувати на одну потребу (три найкращі)
 KIND_TITLE = {"texture": "🧱 Текстура", "model": "🧊 Модель", "music": "🎵 Музика", "sound": "🔊 Звук",
               "sky": "🌅 Небо"}
 

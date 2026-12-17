@@ -884,6 +884,15 @@ func _build_level() -> bool:
 			swayers.append({"n": sv, "p": randf() * TAU, "a": amp})
 		if node and o.has("script"):
 			_attach_script(node, str(o["script"]))
+		if node and str(o.get("label", "")) != "":     # підпис над об'єктом (пробний кадр світу)
+			var lb := Label3D.new()
+			lb.text = str(o["label"])
+			lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			lb.position = Vector3(0, _size(o).y * 0.5 + 0.5, 0)
+			lb.font_size = 72
+			lb.outline_size = 14
+			lb.modulate = Color(str(o.get("label_color", "#ffffff")))
+			node.add_child(lb)
 	var cp_key := "hv_cp_%d" % level_index
 	if player and Engine.has_meta(cp_key) and not autotest:     # «Спробувати знову» — з контрольної точки
 		var cpv = Engine.get_meta(cp_key)

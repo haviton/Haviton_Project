@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt, QThreadPool
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
+    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
@@ -68,12 +70,99 @@ class ConnectorDialog(QDialog):
             prov.currentTextChanged.connect(self._provider_changed)
             self._provider_changed(prov.currentText(), initial=True)
 
+        # «Перевірити наживо»: роз'єм робить маленьку справжню роботу — видно й чути, що він працює
+        self._backup = dict(connector.values)
+        live_row = QHBoxLayout()
+        self.btn_live = QPushButton("▶ Перевірити наживо")
+        self.btn_live.setToolTip("Роз'єм зробить справжню дрібницю: знайде модель чи звук, зніме кадр, відповість")
+        self.btn_live.clicked.connect(self._live)
+        live_row.addWidget(self.btn_live)
+        self.btn_play = QPushButton("▶ Послухати")
+        self.btn_play.hide()
+        self.btn_play.clicked.connect(self._play)
+        live_row.addWidget(self.btn_play)
+        live_row.addStretch()
+        layout.addLayout(live_row)
+        self.live_box = QFrame()
+        self.live_box.setObjectName("card")
+        lb = QHBoxLayout(self.live_box)
+        self.live_pic = QLabel()
+        self.live_pic.setFixedSize(240, 150)
+        self.live_pic.setAlignment(Qt.AlignCenter)
+        self.live_pic.hide()
+        self.live_text = QLabel("")
+        self.live_text.setWordWrap(True)
+        self.live_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lb.addWidget(self.live_pic)
+        lb.addWidget(self.live_text, 1)
+        self.live_box.hide()
+        layout.addWidget(self.live_box)
+        self._audio = ""
+        self._player = None
+        self._jobs = []
+
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText("Зберегти")
         buttons.button(QDialogButtonBox.Cancel).setText("Скасувати")
         buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
+        buttons.rejected.connect(self._cancel)
         layout.addWidget(buttons)
+
+    def _apply_fields(self) -> None:
+        for key, w in self.fields.items():
+            self.connector.values[key] = w.currentText() if isinstance(w, QComboBox) else w.text().strip()
+
+    def _cancel(self) -> None:
+        self.connector.values.clear()
+        self.connector.values.update(self._backup)     # перевірка наживо брала поля — повертаємо як було
+        if self._player:
+            self._player.stop()
+        self.reject()
+
+    def _live(self) -> None:
+        from ..core import live_check
+        from .library_dialog import _Job
+        self._apply_fields()
+        cost = live_check.costs_credits(self.connector)
+        if cost and QMessageBox.question(self, "Перевірити наживо", f"{self.connector.name} створить {cost} — це "
+                                         "витратить трохи кредитів вашого сервісу. Перевірити?") != QMessageBox.Yes:
+            return
+        self.btn_live.setEnabled(False)
+        self.btn_live.setText("⏳ Перевіряю…")
+        self.live_box.show()
+        self.live_text.setText("Роз'єм працює над перевіркою…")
+        job = _Job(live_check.run, None, self.connector)
+        job.sig.done.connect(self._live_done)
+        self._jobs.append(job)
+        QThreadPool.globalInstance().start(job)
+
+    def _live_done(self, res, err) -> None:
+        try:
+            self.btn_live.setEnabled(True)
+            self.btn_live.setText("▶ Перевірити ще раз")
+        except RuntimeError:            # вікно вже закрили
+            return
+        if err or res is None:
+            self.live_text.setText(f"✗ Перевірка не вдалася: {err}")
+            return
+        text = res.text + ("\n" + "\n".join(res.details) if res.details else "")
+        self.live_text.setText(text)
+        img = QImage.fromData(res.image) if res.image else QImage()
+        if not img.isNull():
+            self.live_pic.setPixmap(QPixmap.fromImage(img).scaled(240, 150, Qt.KeepAspectRatio,
+                                                                  Qt.SmoothTransformation))
+            self.live_pic.show()
+        else:
+            self.live_pic.hide()
+        self._audio = res.audio
+        self.btn_play.setVisible(bool(res.audio))
+
+    def _play(self) -> None:
+        from .audio import Player
+        if self._player is None:
+            self._player = Player(self)
+        playing = self._player.toggle(self._audio)
+        self.btn_play.setText("■ Стоп" if playing else "▶ Послухати")
 
     def _browse(self, edit: QLineEdit, folder: bool) -> None:
         if folder:
@@ -110,4 +199,6 @@ class ConnectorDialog(QDialog):
         for key, w in self.fields.items():
             value = w.currentText() if isinstance(w, QComboBox) else w.text().strip()
             self.connector.values[key] = value
+        if self._player:
+            self._player.stop()
         self.accept()
