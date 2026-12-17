@@ -515,13 +515,8 @@ func _mesh_for(o: Dictionary) -> Node3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color.from_string(str(o.get("color", "#9aa0aa")), Color(0.6, 0.62, 0.66))
 	mat.roughness = 0.85
-	var tex := _texture(str(o.get("texture", "")))
-	if tex:              # картинка поверх фігури, повторюється кожен метр (без розтягування)
-		mat.albedo_texture = tex
-		mat.albedo_color = Color.WHITE
-		mat.uv1_triplanar = true
-		mat.uv1_world_triplanar = true
-		mat.uv1_scale = Vector3(0.5, 0.5, 0.5)
+	# картинка поверх фігури, повторюється кожні 2 м (без розтягування)
+	_apply_tex(mat, str(o.get("texture", "")), 0.5)
 	mi.material_override = mat
 	return mi
 
@@ -536,12 +531,32 @@ func _apply_floor(path: String) -> void:
 	var m := floor_mesh.material_override as StandardMaterial3D
 	if not m:
 		return
+	if not _apply_tex(m, path, 0.25):
+		m.albedo_texture = null
+		m.normal_enabled = false
+		m.albedo_color = Color(0.32, 0.36, 0.30)
+		m.uv1_triplanar = false
+		m.uv1_world_triplanar = false
+
+
+func _apply_tex(m: StandardMaterial3D, path: String, scale: float) -> bool:
+	## Текстура з бібліотеки гри: колір без підфарбовування, чітка під кутом (анізотропна фільтрація),
+	## з рельєфом (карта нормалей), повторюється по світу, а не розтягується. scale 0.25 — плитка 4 м.
 	var tex := _texture(path)
+	if not tex:
+		return false
 	m.albedo_texture = tex
-	m.albedo_color = Color.WHITE if tex else Color(0.32, 0.36, 0.30)
-	m.uv1_triplanar = tex != null
-	m.uv1_world_triplanar = tex != null
-	m.uv1_scale = Vector3(0.5, 0.5, 0.5)
+	m.albedo_color = Color.WHITE
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	m.uv1_scale = Vector3(scale, scale, scale)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var nrm := _texture(path.get_basename() + "_normal." + path.get_extension())
+	m.normal_enabled = nrm != null
+	if nrm:
+		m.normal_texture = nrm
+		m.normal_scale = 0.9
+	return true
 
 
 func _texture(path: String) -> Texture2D:
@@ -676,13 +691,14 @@ func _build_level() -> bool:
 		match role:
 			"terrain":
 				node = _make_terrain(o, anchors, paths)
-				var ttex := _texture(str(o.get("texture", "")))
-				if ttex:                         # трава/камінь з бібліотеки поверх рельєфу
+				var tpath := str(o.get("texture", ""))
+				if _texture(tpath):              # трава/камінь з бібліотеки поверх рельєфу
 					for mi in node.find_children("*", "MeshInstance3D", true, false):
 						var tm: StandardMaterial3D = (mi as MeshInstance3D).material_override
-						tm.albedo_texture = ttex
-						tm.uv1_triplanar = true
-						tm.uv1_scale = Vector3(0.25, 0.25, 0.25)
+						if tm:
+							# без цього колір рельєфу (зелений) фарбував текстуру — і її не було видно
+							tm.vertex_color_use_as_albedo = false
+							_apply_tex(tm, tpath, 0.25)
 				add_child(node)
 				if floor_mesh:
 					floor_mesh.visible = false

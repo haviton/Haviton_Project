@@ -1072,6 +1072,14 @@ class Agent:
         if src.is_file() and not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
+        # карта нормалей поруч (ambientCG «NormalGL», Poly Haven «nor_gl») — гра додає рельєф поверхні
+        nrm = next((p for p in sorted(src.parent.rglob("*")) if p.suffix.lower() in IMAGE_EXT
+                    and re.search(r"normalgl|nor_gl|normal", p.stem, re.I) and not re.search(r"normaldx|nor_dx", p.stem, re.I)),
+                   None)
+        if nrm and nrm.suffix.lower() == src.suffix.lower():
+            ndst = dst.with_name(f"{dst.stem}_normal{dst.suffix}")
+            if not ndst.exists():
+                shutil.copy2(nrm, ndst)
         return f"res://assets/textures/{dst.name}"
 
     def _objects(self, s: dict, data: dict, godot_dir: Path, scripts: list[str]):

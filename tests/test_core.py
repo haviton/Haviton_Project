@@ -670,6 +670,11 @@ with _tf.TemporaryDirectory() as _d:
     ok(_ter2[0]["texture"] == "res://x.jpg", "текстуру ландшафту, яку дав ШІ, не перебиваємо")
     ok("плитка — підлога кухні" in ag._build_prompt(dict(st2, assets=[], sounds=[], design_text="")),
        "ШІ бачить, для чого кожна текстура")
+    _nf = root / "assets" / "textures" / "Tiles001" / "Tiles001_NormalGL.jpg"
+    _nf.write_bytes(b"jpg")
+    _g2 = root / "godot2"
+    ok(ag._texture_ref(st2, _g2, "Tiles001") == "res://assets/textures/Tiles001.jpg"
+       and (_g2 / "assets" / "textures" / "Tiles001_normal.jpg").is_file(), "карта нормалей іде в гру поруч із текстурою")
     ok(any("вимкнені" in m for _, m in ag._fetch_textures({"root": str(root), "textures": [], "texture_libs": [],
                                                           "design_text": "## Текстури\n- sand | пісок\n"})),
        "бібліотеки текстур вимкнені — сказано про це")
