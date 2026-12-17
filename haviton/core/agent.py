@@ -56,12 +56,13 @@ MODEL_LIBS = ("polypizza", "sketchfab", "polyhaven")   # у такому пор�
 MODEL_MAKERS = ("tripo", "meshy")       # платні генератори 3D-моделей — коли в бібліотеках не знайшлося
 TEXTURE_LIBS = ("ambientcg", "polyhaven")   # безкоштовні текстури (CC0): спершу ambientCG — у нього більше матеріалів
 MAX_TEX_FETCH = 6    # скільки текстур Haviton сам шукає й завантажує за одне будівництво
+SKY_NOTES = "design/sky.json"              # небо з бібліотеки: запит → тека HDRI
 SOUND_LIBS = ("freesound", "openverse")     # звуки: спершу Freesound (CC0), для музики — спершу Openverse (Jamendo)
 SOUND_MAKERS = ("elevenlabs",)              # генерує звук з опису, коли в бібліотеках не знайшлося (не музику)
 MAX_SOUND_FETCH = 8      # скільки звуків і музики Haviton сам шукає за одне будівництво
 MAX_SOUND_GENERATE = 3   # скільки звуків можна згенерувати в ElevenLabs за одне будівництво (кредити сервісу)
 SOUND_NOTES = "design/sounds.json"          # подія → файл: «step» → assets/sounds/footsteps_grass_123.mp3
-SOUND_TIME = {"music": (25, 300), "win": (0.3, 8), "lose": (0.3, 8)}    # секунди; решта — (0.05, 4)
+SOUND_TIME = {"music": (25, 420), "win": (0.3, 8), "lose": (0.3, 8)}    # секунди; решта — (0.05, 4)
 MUSIC_MAX_BYTES = 9_000_000
 TEXTURE_NOTES = "design/textures.json"    # що є що: «Tiles074» → «tiles · підлога кухні»
 # Якщо в дизайні немає «## Текстури» (старі ігри) — підбираємо за словами з опису рівнів.
@@ -198,6 +199,52 @@ def wanted_sounds(design_text: str) -> list[tuple[str, str, str]]:
     if re.search(r"вод|річк|озер|море|water|river", low):
         out.append(("splash", "water splash", "вода"))
     return out
+
+
+def wanted_sky(design_text: str) -> tuple[str, str]:
+    """Розділ «## Небо»: «- sunny meadow | ясний день над лугом» → ("sunny meadow", "ясний день над лугом").
+    Немає розділу — підбираємо за описом (ніч, захід сонця, туман, хмари, ясно)."""
+    m = re.search(r"^#{2,3}\s*Небо[^\n]*\n(.*?)(?=^#{1,3}\s|\Z)", design_text or "", re.M | re.S)
+    for line in (m.group(1) if m else "").splitlines():
+        parts = [x.strip(" `*") for x in re.sub(r"^\s*[-*•]\s*", "", line).split("|")]
+        if parts and re.match(r"[A-Za-z]", parts[0]):
+            return parts[0][:40].lower(), (parts[1] if len(parts) > 1 else "")[:60]
+    if m or not (design_text or "").strip():
+        return "", ""
+    low = design_text.lower()
+    for pat, q, why in ((r"ніч|night|зір", "night", "нічне небо"), (r"захід|вечір|sunset|сутін", "sunset", "захід сонця"),
+                        (r"туман|fog|мряк", "foggy", "туман"), (r"хмар|похмур|дощ|cloud|rain", "cloudy", "хмарно")):
+        if re.search(pat, low):
+            return q, why
+    return "clear sky", "ясне небо"
+
+
+def sky_notes(root: Path) -> dict:
+    try:
+        data = json.loads((Path(root) / SKY_NOTES).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def search_variants(query: str, music: bool = False) -> list[str]:
+    """Довгий запит рідко знаходить щось: «calm sea adventure music loop» → «calm sea adventure music loop»,
+    «calm sea music», «calm music», (для музики) «ambient music»."""
+    words = query.split()
+    core = [w for w in words if w not in ("loop", "game", "adventure", "sound", "effect", "music")]
+    out = [query]
+    if len(words) > 2:
+        out.append(" ".join(core[:2] + (["music"] if music else [])))
+    if core:
+        out.append(" ".join(core[:1] + (["music"] if music else [])))
+    if music:
+        out.append("ambient music")
+    seen: list[str] = []
+    for q in out:
+        q = q.strip()
+        if q and q not in seen:
+            seen.append(q)
+    return seen
 
 
 def sound_notes(root: Path) -> dict:
@@ -375,6 +422,7 @@ class Agent:
             "texture_notes": texture_notes(root),
             "texture_libs": self._model_libs(TEXTURE_LIBS),
             "sound_notes": sound_notes(root),
+            "sky_note": sky_notes(root),
             "sound_libs": self._model_libs(SOUND_LIBS),
             "sound_makers": self._model_libs(SOUND_MAKERS, "generate"),
             "skies": sorted(p.relative_to(root).as_posix() for p in (root / "assets" / "textures" / "sky").rglob("*")
@@ -587,7 +635,10 @@ class Agent:
                   "music (музика рівня, напр. «- music | calm forest adventure music loop | спокійна музика лісу»), "
                   + ", ".join(SFX) + " (напр. «- step | footsteps grass | кроки по траві», «- coin | magic chime "
                   "pickup | підбирання ромашки»). Лише ті події, що є в розділі. Haviton сам знайде звуки й музику "
-                  "(Freesound, Openverse) і підключить їх до гри.")
+                  "(Freesound, Openverse) і підключить їх до гри.\n"
+                  "Додай розділ «## Небо»: один рядок «- англійський запит | яке небо», напр. «- sunny meadow | ясний "
+                  "день над лугом», «- sunset | захід сонця», «- night | зоряна ніч». Haviton візьме справжнє небо-"
+                  "панораму з Poly Haven.")
         if n > 1:
             prompt += ("\nМеню, налаштування, власник, попередження й загальні правила гри вже зроблені в розділі 1 — "
                        "не проєктуй їх. Продовжуй історію з того місця, де скінчився попередній розділ; герой, керування "
@@ -798,13 +849,16 @@ class Agent:
             lo, hi = SOUND_TIME.get(ev, (0.05, 4))
             order = sorted(libs, key=lambda c: 0 if (c.id == "openverse") == (ev == "music") else 1)
             done = False
-            for lib in order:
-                self._say(f"Будівництво · шукаю {'музику' if ev == 'music' else 'звук'} «{query}» у {lib.name}")
+            tries = [(lib, q) for q in search_variants(query, ev == "music") for lib in order]
+            for lib, q in tries:
+                if done:
+                    break
+                self._say(f"Будівництво · шукаю {'музику' if ev == 'music' else 'звук'} «{q}» у {lib.name}")
                 try:
-                    found = lib.search(query, "sounds", 15, duration=(lo, hi)) if lib.id == "freesound" \
-                        else lib.search(query, "sounds", 15)
+                    found = lib.search(q, "sounds", 15, duration=(lo, hi)) if lib.id == "freesound" \
+                        else lib.search(q, "sounds", 15)
                 except Exception as exc:  # noqa: BLE001
-                    log.append(("warn", f"{lib.name}: пошук «{query}» не вдався ({exc})"))
+                    log.append(("warn", f"{lib.name}: пошук «{q}» не вдався ({exc})"))
                     continue
                 usable = [a for a in found if license_ok(a.license)
                           and (not getattr(a, "seconds", 0) or lo <= a.seconds <= hi)]
@@ -831,8 +885,6 @@ class Agent:
                     got += 1
                     done = True
                     break
-                if done:
-                    break
             if not done and ev != "music" and makers and generated < MAX_SOUND_GENERATE:
                 maker = makers[0]
                 self._say(f"Будівництво · генерую звук «{query}» у {maker.name}")
@@ -858,6 +910,43 @@ class Agent:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
         return log
+
+    def _fetch_sky(self, s: dict) -> list[tuple[str, str]]:
+        """Небо з «## Небо»: панорама HDRI з Poly Haven (у assets/textures/sky). Оновлює s["skies"]."""
+        query, why = wanted_sky(s.get("design_text", ""))
+        if not query:
+            return []
+        root = Path(s["root"])
+        note = s.get("sky_note") or {}
+        if note.get("query") == query and any(Path(x).parent.name == note.get("folder") for x in s.get("skies", [])):
+            return []
+        lib = next((c for c in s.get("texture_libs") or [] if getattr(c, "id", "") == "polyhaven"), None)
+        if lib is None:
+            return [("info", "Небо: Poly Haven вимкнено — небо буде вбудоване")]
+        self._say(f"Будівництво · шукаю небо «{query}» у {lib.name}")
+        try:
+            words = query.split()
+            found = lib.search(query, "hdris", 6) or (lib.search(words[-1], "hdris", 6) if len(words) > 1 else []) \
+                or lib.search(words[0], "hdris", 6)
+        except Exception as exc:  # noqa: BLE001
+            return [("warn", f"{lib.name}: пошук неба «{query}» не вдався ({exc})")]
+        for asset in found[:2]:
+            try:
+                files = lib.download(asset, root)
+            except Exception as exc:  # noqa: BLE001
+                return [("warn", f"{lib.name}: небо «{asset.name}» не завантажилось ({exc})")]
+            hdr = next((Path(f) for f in files if Path(f).suffix.lower() in (".hdr", ".exr")), None)
+            if not hdr:
+                continue
+            s["skies"] = sorted(p.relative_to(root).as_posix() for p in (root / "assets" / "textures" / "sky").rglob("*")
+                                if p.suffix.lower() in (".hdr", ".exr"))
+            s["sky_note"] = {"query": query, "why": why, "folder": hdr.parent.name, "name": asset.name,
+                             "author": asset.author, "license": asset.license}
+            path = root / SKY_NOTES
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(s["sky_note"], ensure_ascii=False, indent=1), encoding="utf-8")
+            return [("ok", f"Небо «{query}» ({why or query}) — «{asset.name}» з {lib.name}, CC0")]
+        return [("info", f"Небо «{query}» не знайдено — буде вбудоване")]
 
     def _auto_sounds(self, s: dict, godot_dir: Path, lvl: dict, sounds: dict) -> None:
         """Підключає знайдені звуки й музику там, де ШІ не назвав свої (музика-настрій → справжня музика)."""
@@ -952,6 +1041,7 @@ class Agent:
         fetch_log = self._fetch_models(s)          # моделі з «## Моделі» — самі з бібліотек, до запиту до ШІ
         fetch_log += self._fetch_textures(s)       # текстури з «## Текстури» — так само, самі
         fetch_log += self._fetch_sounds(s)         # музика й звуки з «## Звук і музика» — так само, самі
+        fetch_log += self._fetch_sky(s)            # небо-панорама з «## Небо»
         try:
             manual = json.loads((Path(s["root"]) / "design" / "manual_edits.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -1034,6 +1124,9 @@ class Agent:
             lvl = {"title": str(data.get("title") or (old or {}).get("title") or level_name(desc, li))[:60],
                    "chapter": chapter, "chapter_title": s.get("version_title", ""), "stamp": stamp, "objects": objects}
             sky_raw = str(data.get("sky", "") or (old or {}).get("sky", ""))
+            note_sky = (s.get("sky_note") or {}).get("folder", "")
+            if note_sky and sky_raw.lower() in ("", "day"):      # день чи нічого — справжнє небо з бібліотеки
+                sky_raw = note_sky
             if sky_raw.lower() in SKIES:
                 lvl["sky"] = sky_raw.lower()
             elif sky_raw.startswith("res://"):

@@ -1,7 +1,7 @@
 """Haviton — станція для створення 3D-ігор за допомогою ШІ."""
 
 # Формат версії проєкту: номер версії + дата ДДММРРРР без роздільників.
-VERSION_NUMBER = "48"
+VERSION_NUMBER = "49"
 VERSION_DATE = "17122026"
 VERSION = f"{VERSION_NUMBER}{VERSION_DATE}"
 

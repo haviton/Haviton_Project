@@ -131,6 +131,9 @@ def answer(system: str, prompt: str) -> str:
 ## Звук і музика
 - music | calm sea adventure music loop | спокійна музика моря
 - splash | water splash | вода
+
+## Небо
+- sunset | захід сонця над морем
 {extra}"""
 
     level = _tag(text, "level", "1")

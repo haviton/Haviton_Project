@@ -735,6 +735,34 @@ with _tf.TemporaryDirectory() as _d:
     ag._auto_sounds(st2, g, lvl2, {"step": "res://x.mp3"})
     ok(lvl2["music"] == "res://assets/sounds/my.mp3", "музику, яку вибрав ШІ, не перебиваємо")
 
+# --- небо-панорама з Poly Haven ---
+ok(_ag.wanted_sky("## Небо\n- sunny meadow | ясний день\n") == ("sunny meadow", "ясний день"), "небо з дизайну")
+ok(_ag.wanted_sky("## Рівні\n1. Нічний ліс\n")[0] == "night", "старий дизайн — небо за описом (ніч)")
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    from haviton.connectors.library import Asset as _A2
+    class _FakePH:
+        id, name = "polyhaven", "Poly Haven"
+        def __init__(self): self.calls = []
+        def search(self, q, kind="models", limit=6):
+            self.calls.append((q, kind))
+            return [] if q == "sunny meadow" else [_A2("meadow_2", "Meadow 2", "hdris", "Greg", "CC0")]
+        def download(self, asset, project_root):
+            f = _P(project_root) / "assets" / "textures" / "sky" / asset.id / (asset.id + "_1k.hdr")
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"#?RADIANCE")
+            return [f]
+    ph = _FakePH()
+    ag = _ag.Agent.__new__(_ag.Agent)
+    ag._say = lambda *_a, **_k: None
+    st = {"root": str(root), "skies": [], "texture_libs": [ph], "design_text": "## Небо\n- sunny meadow | ясний день\n"}
+    lg = ag._fetch_sky(st)
+    ok(ph.calls[0] == ("sunny meadow", "hdris") and ph.calls[1][0] == "meadow" and st["sky_note"]["folder"] == "meadow_2"
+       and st["skies"] and any(k == "ok" for k, _ in lg), "небо знайдено (запасне слово) і завантажено")
+    ph.calls.clear()
+    ag._fetch_sky(dict(st, sky_note=_ag.sky_notes(root)))
+    ok(not ph.calls, "повторне будівництво не качає небо вдруге")
+    ok(ag._fetch_sky(dict(st, texture_libs=[], sky_note={}, skies=[]))[0][0] == "info", "без Poly Haven — вбудоване небо")
+
 # --- аудит 4: розділи без джерел, рівні в один рядок, ліцензії моделей ---
 from haviton.core import story as _st
 _ch = _st.chapters("", "1. Нора 2. Поле 3. Темний ліс")
