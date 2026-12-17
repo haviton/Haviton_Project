@@ -828,6 +828,70 @@ with _tf.TemporaryDirectory() as _d:
     ok(gt.n == 2 and len(st["textures"]) == 2 and st["texture_notes"]["gen1"]["why"] == "лава"
        and any("crystal" in m and "одноколірн" in m for _, m in lg), "згенеровано не більше 2 текстур, решта — колір")
 
+# --- вибір ресурсів людиною: вітрина, ★ агента, запам'ятовування ---
+from haviton.core import resources as _res
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    design = ("## Текстури\n- grass | трава — земля\n- wood | дерево — ящики\n## Моделі\n- rabbit | заєць — герой\n"
+              "- fox | лисиця — ворог\n## Звук і музика\n- music | calm music loop | музика\n- coin | coin | монета\n"
+              "## Небо\n- sunset | захід\n")
+    ok(_res.pending(root, design) == [], "режим «агент» — нічого не питаємо")
+    _res.set_mode(root, "main")
+    ok({n["key"] for n in _res.pending(root, design)} == {"texture:grass", "model:rabbit", "sound:music", "sky"},
+       "режим «лише головне»: земля, герой, музика, небо")
+    _res.set_mode(root, "me")
+    ok(len(_res.pending(root, design)) == 7, "режим «вибираю я»: усе")
+    from haviton.connectors.library import Asset as _A4
+    class _Lib:
+        def __init__(self, cid, name): self.id, self.name, self.dl = cid, name, []
+        def search(self, q, kind="textures", limit=12, duration=None):
+            if q == "nothing":
+                return []
+            return [_A4(f"{q}_{i}", f"{q} {i}", kind, "a", "CC0", thumb_url="", seconds=60.0 if "music" in q else 1.0)
+                    for i in range(1, 4)]
+        def download(self, asset, project_root):
+            self.dl.append(asset.id)
+            if asset.kind == "textures":
+                f = _P(project_root) / "assets" / "textures" / asset.id / f"{asset.id}_Color.jpg"
+            elif asset.kind == "models":
+                f = _P(project_root) / "assets" / "models" / asset.id / f"{asset.id}.glb"
+            elif asset.kind == "hdris":
+                f = _P(project_root) / "assets" / "textures" / "sky" / asset.id / f"{asset.id}.hdr"
+            else:
+                f = _P(project_root) / "assets" / "sounds" / f"{asset.id}.mp3"
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"x")
+            return [f]
+    amb, ph, pp, fs = _Lib("ambientcg", "ambientCG"), _Lib("polyhaven", "Poly Haven"), _Lib("polypizza", "Poly Pizza"), \
+        _Lib("freesound", "Freesound")
+    ag = _ag.Agent.__new__(_ag.Agent)
+    ag._say = lambda *_a, **_k: None
+    _ag_asked = []
+    ag._ask = lambda s, prompt: (_ag_asked.append(prompt) or True, '{"Р1": 3, "Р2": 2}', (10, 5))
+    st = {"root": str(root), "title": "Заєць", "design_text": design, "vision": False, "textures": [], "assets": [],
+          "sounds": [], "skies": [], "texture_libs": [amb, ph], "model_libs": [pp], "sound_libs": [fs]}
+    w = ag._resources_wait(st)
+    rows = _res.load_candidates(root)
+    ok(w is not None and w.then == "wait" and len(rows) == 7 and all(len(r["options"]) >= 2 for r in rows),
+       "перед будівництвом — варіанти для кожної потреби, агент чекає людину")
+    ok(rows[0]["star"] == 2 and rows[1]["star"] == 1 and _ag_asked, "агент позначив ★ свої поради")
+    ok(not amb.dl and not pp.dl, "варіанти лише показано, нічого не завантажено")
+    picks = {r["key"]: r["options"][1] for r in rows if r["key"] in ("texture:grass", "model:rabbit")}
+    _res.choose(root, picks)
+    _res.accept_suggestions(root)            # решта — як радить агент
+    ok(_res.chosen(root, "texture:grass")["id"] == rows[0]["options"][1]["id"], "вибір людини не перебито порадами")
+    ok(ag._resources_wait(st) is None, "усе вибрано — будуємо без питань")
+    ag._fetch_textures(st)
+    ok(amb.dl[0] == rows[0]["options"][1]["id"] and _res.chosen(root, "texture:grass").get("applied"),
+       "будівництво бере саме вибрану текстуру")
+    ag._fetch_models(st)
+    ok(pp.dl[0] == rows[2]["options"][1]["id"] if rows[2]["key"] == "model:rabbit" else True,
+       "і саме вибрану модель")
+    n_before = len(amb.dl)
+    ag._fetch_textures(dict(st, texture_notes=_ag.texture_notes(root)))
+    ok(len(amb.dl) == n_before, "на новому колі вибране не качається вдруге")
+    _res.reset_choices(root)
+    ok(len(_res.pending(root, design)) == 7, "«Вибрати ресурси заново» — агент знову покаже варіанти")
+
 # --- аудит 4: розділи без джерел, рівні в один рядок, ліцензії моделей ---
 from haviton.core import story as _st
 _ch = _st.chapters("", "1. Нора 2. Поле 3. Темний ліс")

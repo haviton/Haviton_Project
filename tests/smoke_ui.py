@@ -237,6 +237,34 @@ shot(gen, "18_heneratsiia.png")
 gen.accept()
 print("Ollama:", win.orc.connector("ollama").check().message)
 
+print(f"[{time.monotonic() - _T0:6.0f} с] крок: вітрина ресурсів (вибір людиною, ★ агента)")
+from haviton.core import resources as _res  # noqa: E402
+from haviton.ui.resource_dialog import ResourceDialog  # noqa: E402
+_rows = [
+    {"key": "texture:grass", "kind": "texture", "query": "grass", "why": "трава — земля", "main": True, "star": 1,
+     "options": [{"lib": "ambientcg", "id": f"Grass00{i}", "name": f"Grass 00{i}", "kind": "textures", "license": "CC0",
+                  "thumb_url": f"https://acg-media.struffelproductions.com/file/ambientCG-Web/media/thumbnail/256-JPG-242424/Grass00{i}.jpg",
+                  "author": "ambientCG"} for i in range(1, 4)]},
+    {"key": "sound:music", "kind": "music", "event": "music", "query": "calm forest music", "why": "музика лісу",
+     "main": True, "star": 0,
+     "options": [{"lib": "openverse", "id": "m1", "name": "Forest Morning", "kind": "sounds", "license": "CC BY 4.0",
+                  "seconds": 142.0, "preview_url": "https://example.org/m1.mp3"},
+                 {"lib": "freesound", "id": "m2", "name": "Calm loop", "kind": "sounds", "license": "CC0", "seconds": 60.0}]},
+]
+_res.save_candidates(win.orc.project.root, _rows)
+rd = ResourceDialog(win.orc, parent=win)
+rd.show()
+QTest.qWait(2500)
+assert len(rd.rows) == 2 and rd.rows[0].list.count() == 4, "у вітрині мали бути рядки й варіанти"
+assert rd.rows[0].pick()["id"] == "Grass002", "за замовчуванням вибрано ★ агента"
+shot(rd, "41_vybir_resursiv.png")
+rd.rows[1].list.setCurrentRow(0)               # «хай вибере агент»
+rd._done()
+assert _res.chosen(win.orc.project.root, "texture:grass")["id"] == "Grass002"
+assert _res.chosen(win.orc.project.root, "sound:music") is None
+_res.reset_choices(win.orc.project.root)
+_res.set_mode(win.orc.project.root, "agent")
+
 print("версія:", win.orc.save_version("Перша версія з ресурсами"))
 hist = win.orc.connector("git").history(win.orc.project.root)
 assert hist, "Git не зберіг версію"

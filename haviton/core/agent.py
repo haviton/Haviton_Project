@@ -14,8 +14,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import proc, rules, safe_io, scope, script_guard, story
-from .ai_client import ask, sees_images
+from . import proc, resources, rules, safe_io, scope, script_guard, story
+from .ai_client import ask, ask_images, sees_images
 from .corridor import BUDGET, MAX_ATTEMPTS, STUCK, WAITING, Corridor
 from .passport import AUTO, FILE, SOURCE, all_fields
 
@@ -671,7 +671,16 @@ class Agent:
 
     # ---------------------------------------------------------------- Будівництво
     def _build_prompt(self, s: dict) -> str:
-        assets_txt = "\n".join(f"- {Path(a).parent.name}: {a}" for a in s["assets"]) or "(немає)"
+        picked = {}
+        try:
+            for k, v in resources.load(Path(s["root"]))["choices"].items():
+                if isinstance(v, dict) and v.get("applied") and k.startswith("model:"):
+                    picked[v["applied"]] = k.split(":", 1)[1]
+        except Exception:  # noqa: BLE001
+            picked = {}
+        assets_txt = "\n".join(f"- {Path(a).parent.name}: {a}"
+                               + (f" — ВИБРАЛА ЛЮДИНА для «{picked[a]}», бери саме її" if a in picked else "")
+                               for a in s["assets"]) or "(немає)"
         by_file = {str(v.get("file", "")): ev for ev, v in (s.get("sound_notes") or {}).items() if isinstance(v, dict)}
         sounds_txt = "\n".join(f"- {Path(a).stem}" + (f" — {by_file[a]} (уже підключено)" if a in by_file else "")
                                for a in s.get("sounds", [])) or "(немає — гра синтезує звуки сама)"
@@ -751,6 +760,141 @@ class Agent:
             f"Дизайн-документ:\n{s['design_text'][:8000]}"
         )
 
+    # ---------------------------------------------------------------- вітрина ресурсів
+    def _gather(self, s: dict, todo: list[dict]) -> list[dict]:
+        """Для кожної потреби — до 4 варіантів з підключених бібліотек (без завантаження)."""
+        from ..connectors.library import license_ok
+        rows = []
+        for need in todo:
+            kind = need["kind"]
+            if kind == "texture":
+                libs, lib_kind = s.get("texture_libs") or [], "textures"
+            elif kind == "model":
+                libs, lib_kind = s.get("model_libs") or [], "models"
+            elif kind == "sky":
+                libs, lib_kind = [c for c in s.get("texture_libs") or [] if getattr(c, "id", "") == "polyhaven"], "hdris"
+            else:
+                libs, lib_kind = s.get("sound_libs") or [], "sounds"
+                libs = sorted(libs, key=lambda c: 0 if (c.id == "openverse") == (kind == "music") else 1)
+            lo, hi = SOUND_TIME.get(need.get("event", ""), (0.05, 4))
+            options: list[dict] = []
+            queries = search_variants(need["query"], kind == "music") if lib_kind in ("sounds", "hdris") \
+                else [need["query"]]
+            if lib_kind == "hdris":
+                queries = [need["query"]] + need["query"].split()[::-1]
+            for q in queries:
+                for lib in libs:
+                    if len(options) >= resources.PER_NEED:
+                        break
+                    self._say(f"Ресурси · шукаю варіанти «{q}» у {lib.name}")
+                    try:
+                        found = lib.search(q, lib_kind, 12, duration=(lo, hi)) if lib_kind == "sounds" and \
+                            lib.id == "freesound" else lib.search(q, lib_kind, 12)
+                    except Exception:  # noqa: BLE001
+                        continue
+                    found = [a for a in found if license_ok(a.license)
+                             and not (kind == "model" and getattr(a, "faces", 0) >
+                                      (MAX_FACES * 10 if s.get("blender") else MAX_FACES))
+                             and not (lib_kind == "sounds" and getattr(a, "seconds", 0)
+                                      and not lo <= a.seconds <= hi)]
+                    seen = {(o["lib"], o["id"]) for o in options}
+                    for a in found:
+                        if (lib.id, a.id) not in seen and len(options) < resources.PER_NEED:
+                            options.append(resources.asset_to_dict(lib.id, a))
+                            if sum(1 for o in options if o["lib"] == lib.id) >= 2 and len(libs) > 1:
+                                break
+                if len(options) >= resources.PER_NEED:
+                    break
+            rows.append(dict(need, options=options, star=0 if options else None))
+        return rows
+
+    def _suggest(self, s: dict, rows: list[dict]) -> tuple[int, int]:
+        """Агент-дизайнер: дивиться на мініатюри й назви варіантів і позначає найкращий ★ для кожної потреби."""
+        rows_opt = [r for r in rows if len(r.get("options") or []) > 1]
+        if not rows_opt:
+            return 0, 0
+        root = Path(s["root"])
+        thumbs_dir = root / "agent" / "thumbs"
+        thumbs_dir.mkdir(parents=True, exist_ok=True)
+        images: list[str] = []
+        lines = []
+        from ..connectors.library import _get
+        for ri, r in enumerate(rows_opt, 1):
+            lines.append(f"Р{ri}. {resources.KIND_TITLE.get(r['kind'], r['kind'])}: {r['why']} (шукали «{r['query']}»)")
+            for oi, o in enumerate(r["options"], 1):
+                pic = ""
+                if s.get("vision") and o.get("thumb_url") and r["kind"] in ("texture", "model", "sky") and len(images) < 20:
+                    try:
+                        data = _get(o["thumb_url"], timeout=20, raw=True)
+                        f = thumbs_dir / f"r{ri}_{oi}.img"
+                        f.write_bytes(data)
+                        images.append(str(f))
+                        pic = f" [картинка №{len(images)}]"
+                    except Exception:  # noqa: BLE001
+                        pic = ""
+                secs = f", {o['seconds']:.0f} с" if o.get("seconds") else ""
+                lines.append(f"   {oi}) {o.get('name', '')} — {o.get('lib')}, {o.get('license', '')}{secs}; "
+                             f"{o.get('info', '')[:80]}{pic}")
+        prompt = ("Ти художник-дизайнер гри «" + s["title"] + "». Для кожної потреби вибери найкращий варіант — той, що "
+                  "найбільше пасує до задуму, стилю й інших ресурсів гри (для текстур — безшовність і читабельність "
+                  "зверху, для моделей — стиль low poly й відповідність ролі, для музики й звуків — настрій і "
+                  "тривалість). Відповідай ЛИШЕ JSON: {\"Р1\": номер, \"Р2\": номер, …}.\n\n" + "\n".join(lines))
+        try:
+            if images:
+                reply = ask_images(s["provider"], s["model"], s["api_key"], "Ти художник ігор. Пиши українською.",
+                                   prompt, images, max_tokens=400)
+                ok, text, tokens = reply.ok, reply.text, (reply.input_tokens, reply.output_tokens)
+            else:
+                ok, text, tokens = self._ask(s, prompt)
+        except Exception:  # noqa: BLE001
+            return 0, 0
+        data = _json_from(text) if ok else None
+        if isinstance(data, dict):
+            for ri, r in enumerate(rows_opt, 1):
+                v = data.get(f"Р{ri}", data.get(f"P{ri}"))
+                if isinstance(v, (int, float)) and 1 <= int(v) <= len(r["options"]):
+                    r["star"] = int(v) - 1
+        return tokens
+
+    def _resources_wait(self, s: dict) -> StepResult | None:
+        """Режим «вибираю я» / «лише головне»: перед будівництвом показати варіанти й чекати вибору людини."""
+        root = Path(s["root"])
+        todo = resources.pending(root, s.get("design_text", ""))
+        if not todo:
+            return None
+        rows = self._gather(s, todo)
+        resources.choose(root, {r["key"]: resources.AUTO for r in rows if not r["options"]})
+        rows = [r for r in rows if r["options"]]
+        if not rows:
+            return None
+        tokens = self._suggest(s, rows)
+        resources.save_candidates(root, rows)
+        return StepResult("wait", [("human", f"Агент знайшов варіанти для {len(rows)} потреб гри (текстури, моделі, "
+                                             "музика, звуки, небо) і позначив ★ свої поради. Виберіть ресурси — "
+                                             "кнопка «Відкрити вибір ресурсів» на «Огляді».")],
+                          tokens=tuple(tokens))
+
+    # ---------------------------------------------------------------- вибір людини
+    def _picked(self, s: dict, key: str, libs: list) -> list:
+        """Ресурс, який для цієї потреби вибрала людина: [(бібліотека, [ресурс])] — пробуємо першим."""
+        ch = resources.chosen(Path(s["root"]), key)
+        if not ch or ch.get("applied"):
+            return []
+        lib = next((c for c in libs if getattr(c, "id", "") == ch.get("lib")), None)
+        return [(lib, [resources.dict_to_asset(ch)])] if lib is not None else []
+
+    def _pending_pick(self, s: dict, key: str) -> bool:
+        ch = resources.chosen(Path(s["root"]), key)
+        return bool(ch and not ch.get("applied"))
+
+    def _mark_applied(self, s: dict, key: str, rel: str) -> None:
+        root = Path(s["root"])
+        data = resources.load(root)
+        ch = data["choices"].get(key)
+        if isinstance(ch, dict):
+            ch["applied"] = rel
+            resources.save(root, data)
+
     def _fetch_models(self, s: dict) -> list[tuple[str, str]]:
         """Шукає й завантажує моделі, яких бракує, у підключених бібліотеках. Оновлює s["assets"]."""
         libs = s.get("model_libs") or []
@@ -761,7 +905,8 @@ class Agent:
         root = Path(s["root"])
         got = 0
         for query, why in want:
-            if have_model(s["assets"], query):
+            key = f"model:{query}"
+            if have_model(s["assets"], query) and not self._pending_pick(s, key):
                 continue
             if got >= MAX_FETCH:
                 break
@@ -770,10 +915,10 @@ class Agent:
                     log.append(("info", f"Модель «{query}» ({why}): бібліотеки моделей не підключено — гра намалює тварину сама"))
                 continue
             done = False
-            for lib in libs:
-                self._say(f"Будівництво · шукаю модель «{query}» у {lib.name}")
+            for lib, pre in self._picked(s, key, libs) + [(c, None) for c in libs]:
+                self._say(f"Будівництво · {'беру вибрану' if pre else 'шукаю'} модель «{query}» у {lib.name}")
                 try:
-                    found = lib.search(query, "models", 6)
+                    found = pre if pre is not None else lib.search(query, "models", 6)
                 except Exception as exc:  # noqa: BLE001
                     log.append(("warn", f"{lib.name}: пошук «{query}» не вдався ({exc})"))
                     continue
@@ -799,6 +944,8 @@ class Agent:
                         rel = Path(main).resolve().relative_to(root.resolve()).as_posix()
                         if rel not in s["assets"]:
                             s["assets"].append(rel)
+                        if pre is not None:
+                            self._mark_applied(s, key, rel)
                         log.append(("ok", f"Модель «{query}» ({why}) — «{asset.name}» з {lib.name}, автор "
                                           f"{asset.author or 'невідомий'}, {asset.license or 'ліцензія у титрах'}"))
                         got += 1
@@ -878,27 +1025,32 @@ class Agent:
 
         got = generated = 0
         for ev, query, why in want:
+            key = f"sound:{ev}"
             have = notes.get(ev) if isinstance(notes.get(ev), dict) else None
-            if have and have.get("file") in s.get("sounds", []) and have.get("query") == query:
+            if have and have.get("file") in s.get("sounds", []) and have.get("query") == query \
+                    and not self._pending_pick(s, key):
                 continue
             if got >= MAX_SOUND_FETCH:
                 break
             lo, hi = SOUND_TIME.get(ev, (0.05, 4))
             order = sorted(libs, key=lambda c: 0 if (c.id == "openverse") == (ev == "music") else 1)
             done = False
-            tries = [(lib, q) for q in search_variants(query, ev == "music") for lib in order]
-            for lib, q in tries:
+            tries = [(lib, query, pre) for lib, pre in self._picked(s, key, libs)] + \
+                [(lib, q, None) for q in search_variants(query, ev == "music") for lib in order]
+            for lib, q, pre in tries:
                 if done:
                     break
-                self._say(f"Будівництво · шукаю {'музику' if ev == 'music' else 'звук'} «{q}» у {lib.name}")
+                self._say(f"Будівництво · {'беру вибрану' if pre else 'шукаю'} {'музику' if ev == 'music' else 'звук'} "
+                          f"«{q}» у {lib.name}")
                 try:
-                    found = lib.search(q, "sounds", 15, duration=(lo, hi)) if lib.id == "freesound" \
-                        else lib.search(q, "sounds", 15)
+                    found = pre if pre is not None else (
+                        lib.search(q, "sounds", 15, duration=(lo, hi)) if lib.id == "freesound"
+                        else lib.search(q, "sounds", 15))
                 except Exception as exc:  # noqa: BLE001
                     log.append(("warn", f"{lib.name}: пошук «{q}» не вдався ({exc})"))
                     continue
                 usable = [a for a in found if license_ok(a.license)
-                          and (not getattr(a, "seconds", 0) or lo <= a.seconds <= hi)]
+                          and (pre is not None or not getattr(a, "seconds", 0) or lo <= a.seconds <= hi)]
                 for asset in usable[:2]:
                     try:
                         files = lib.download(asset, root)
@@ -917,6 +1069,8 @@ class Agent:
                         continue
                     notes[ev] = {"file": rel, "query": query, "why": why, "source": lib.name, "name": asset.name,
                                  "author": asset.author, "license": asset.license}
+                    if pre is not None:
+                        self._mark_applied(s, key, rel)
                     log.append(("ok", f"{'Музика' if ev == 'music' else 'Звук «' + ev + '»'} ({why or query}) — "
                                       f"«{asset.name}» з {lib.name}, {asset.license or 'ліцензія у титрах'}"))
                     got += 1
@@ -955,16 +1109,19 @@ class Agent:
             return []
         root = Path(s["root"])
         note = s.get("sky_note") or {}
-        if note.get("query") == query and any(Path(x).parent.name == note.get("folder") for x in s.get("skies", [])):
+        if note.get("query") == query and any(Path(x).parent.name == note.get("folder") for x in s.get("skies", [])) \
+                and not self._pending_pick(s, "sky"):
             return []
         lib = next((c for c in s.get("texture_libs") or [] if getattr(c, "id", "") == "polyhaven"), None)
         if lib is None:
             return [("info", "Небо: Poly Haven вимкнено — небо буде вбудоване")]
-        self._say(f"Будівництво · шукаю небо «{query}» у {lib.name}")
+        picked = self._picked(s, "sky", [lib])
+        self._say(f"Будівництво · {'беру вибране' if picked else 'шукаю'} небо «{query}» у {lib.name}")
         try:
             words = query.split()
-            found = lib.search(query, "hdris", 6) or (lib.search(words[-1], "hdris", 6) if len(words) > 1 else []) \
-                or lib.search(words[0], "hdris", 6)
+            found = picked[0][1] if picked else (
+                lib.search(query, "hdris", 6) or (lib.search(words[-1], "hdris", 6) if len(words) > 1 else [])
+                or lib.search(words[0], "hdris", 6))
         except Exception as exc:  # noqa: BLE001
             return [("warn", f"{lib.name}: пошук неба «{query}» не вдався ({exc})")]
         for asset in found[:2]:
@@ -982,6 +1139,8 @@ class Agent:
             path = root / SKY_NOTES
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(s["sky_note"], ensure_ascii=False, indent=1), encoding="utf-8")
+            if picked:
+                self._mark_applied(s, "sky", hdr.parent.name)
             return [("ok", f"Небо «{query}» ({why or query}) — «{asset.name}» з {lib.name}, CC0")]
         return [("info", f"Небо «{query}» не знайдено — буде вбудоване")]
 
@@ -1017,15 +1176,17 @@ class Agent:
         from ..connectors.library import license_ok
         got = 0
         for query, why in want:
-            if have_texture(s.get("textures", []), notes, query):
+            key = f"texture:{query}"
+            if have_texture(s.get("textures", []), notes, query) and not self._pending_pick(s, key):
                 continue
             if got >= MAX_TEX_FETCH:
                 break
             done = False
-            for lib in libs:
-                self._say(f"Будівництво · шукаю текстуру «{query}» у {lib.name}")
+            for lib, pre in self._picked(s, key, libs) + [(c, None) for c in libs]:
+                self._say(f"Будівництво · {'беру вибрану' if pre else 'шукаю'} текстуру «{query}» у {lib.name}")
                 try:
-                    found = [a for a in lib.search(query, "textures", 8) if license_ok(a.license)]
+                    found = [a for a in (pre if pre is not None else lib.search(query, "textures", 8))
+                             if license_ok(a.license)]
                 except Exception as exc:  # noqa: BLE001
                     log.append(("warn", f"{lib.name}: пошук текстури «{query}» не вдався ({exc})"))
                     continue
@@ -1041,7 +1202,12 @@ class Agent:
                     if not new:
                         continue
                     folder = Path(new[0]).parent.name
+                    for f_old, info in list(notes.items()):      # вибір людини заміняє попередню текстуру
+                        if pre is not None and info.get("query") == query:
+                            notes.pop(f_old, None)
                     notes[folder] = {"query": query, "why": why, "source": lib.name, "name": asset.name}
+                    if pre is not None:
+                        self._mark_applied(s, key, new[0])
                     log.append(("ok", f"Текстура «{query}» ({why}) — «{asset.name}» з {lib.name}, CC0"))
                     got += 1
                     done = True
@@ -1076,6 +1242,9 @@ class Agent:
         return log
 
     def _build(self, s: dict) -> StepResult:
+        waiting = self._resources_wait(s)        # людина хоче вибрати ресурси сама — спершу вітрина
+        if waiting is not None:
+            return waiting
         root = Path(s["root"])
         godot_dir = root / "godot"
         from ..bridge.godot_files import ensure_viewer

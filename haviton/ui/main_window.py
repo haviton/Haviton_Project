@@ -232,6 +232,8 @@ class MainWindow(QMainWindow):
         d.accept_version.connect(self.accept_version)
         d.send_back.connect(self.send_back)
         d.unstick.connect(self.unstick)
+        d.open_resources.connect(self.open_resources)
+        d.auto_resources.connect(self.auto_resources)
         d.raise_budget.connect(self.raise_budget)
         d.open_settings.connect(lambda: self._edit_connector_id("ai_model"))
         self.overview.card_connectors.button.setText("Каталог роз'ємів")
@@ -351,6 +353,21 @@ class MainWindow(QMainWindow):
         act(game, "Джерела задуму…", self._open_sources, "Ctrl+D")
         act(game, "Паспорт гри…", self._open_passport, "Ctrl+P")
         act(game, "Бібліотека ресурсів…", lambda: self.open_library("polyhaven"), "Ctrl+L")
+        res_menu = game.addMenu("🎨 Ресурси гри (текстури, моделі, музика)")
+        self._res_mode_actions = {}
+        from PySide6.QtGui import QActionGroup
+        group = QActionGroup(self)
+        from ..core import resources as _res
+        for key, title in _res.MODES.items():
+            a = QAction(f"Ресурси: {title}", self, checkable=True)
+            a.triggered.connect(lambda _=False, k=key: self._set_res_mode(k))
+            group.addAction(a)
+            res_menu.addAction(a)
+            self._res_mode_actions[key] = a
+        res_menu.addSeparator()
+        act(res_menu, "Відкрити вибір ресурсів…", self.open_resources)
+        act(res_menu, "Вибрати ресурси заново (на наступному будівництві)", self._reset_resources)
+        res_menu.aboutToShow.connect(self._sync_res_menu)
         game.addSeparator()
         act(game, "Зберегти версію гри", self.save_version, "Ctrl+Shift+S")
         act(game, "Історія версій… (повернутися до будь-якої)", self.open_versions, "Ctrl+H")
@@ -1457,6 +1474,62 @@ class MainWindow(QMainWindow):
             box.setText("Гру не зібрано")
             box.setInformativeText(res.get("report", "") + "\n\nПодробиці — у консолі, вкладка «Godot».")
             box.exec()
+
+    # ---------------------------------------------------------------- ресурси гри
+    def _sync_res_menu(self):
+        from ..core import resources
+        cur = resources.mode(self.orc.project.root) if self.orc.project else "agent"
+        for k, a in self._res_mode_actions.items():
+            a.setChecked(k == cur)
+            a.setEnabled(bool(self.orc.project))
+
+    def _set_res_mode(self, key: str):
+        if not self.orc.project:
+            return
+        from ..core import resources
+        resources.set_mode(self.orc.project.root, key)
+        self._append_log(f"🎨 Ресурси гри: {resources.MODES[key]}")
+
+    def _reset_resources(self):
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу відкрийте гру.")
+            return
+        from ..core import resources
+        resources.reset_choices(self.orc.project.root)
+        if resources.mode(self.orc.project.root) == "agent":
+            resources.set_mode(self.orc.project.root, "me")
+        self._append_log("🎨 Вибір ресурсів скинуто — на наступному будівництві агент покаже варіанти знову")
+
+    def open_resources(self):
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу відкрийте гру.")
+            return
+        from ..core import resources
+        if not resources.load_candidates(self.orc.project.root):
+            QMessageBox.information(self, APP_NAME, "Варіантів ресурсів поки немає. Увімкніть «Гра → Ресурси гри → "
+                                                    "вибираю я», і перед будівництвом агент покаже варіанти.")
+            return
+        from .resource_dialog import ResourceDialog
+        dlg = ResourceDialog(self.orc, parent=self)
+        if dlg.exec():
+            self._resume_after_resources("👤 Ресурси вибрано — агент будує")
+
+    def auto_resources(self):
+        if not self.orc.project:
+            return
+        from ..core import resources
+        n = resources.accept_suggestions(self.orc.project.root)
+        self._resume_after_resources(f"👤 Ресурси доручено агенту ({n} потреб, з ★) — агент будує")
+
+    def _resume_after_resources(self, text: str):
+        from ..core.corridor import PAUSED, WAITING
+        run = self.orc.corridor
+        self.agent_log.appendPlainText(text)
+        if run.status == WAITING and run.current() and run.current().id == "build":
+            run.log("human", text.lstrip("👤 "))
+            run.set_status(PAUSED)
+            self.agent.start()
+        self.refresh_all()
 
     def unstick(self, hint: str):
         self.orc.corridor.unstick(hint)

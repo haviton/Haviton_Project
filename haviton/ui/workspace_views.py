@@ -305,6 +305,8 @@ class DecisionCard(QFrame):
     open_settings = Signal()
     take_feedback = Signal()          # узяти побажання з відгуків гравців
     resume = Signal()                 # продовжити роботу з місця, де зупинилися
+    open_resources = Signal()         # вітрина ресурсів перед будівництвом
+    auto_resources = Signal()         # «хай вибере агент усе» (варіанти з ★)
     keep_paused = Signal()
 
     def __init__(self, parent=None):
@@ -351,6 +353,8 @@ class DecisionCard(QFrame):
             mode = "idea"
         elif run.status == WAITING and stage and stage.id == "review":
             mode = "review"
+        elif run.status == WAITING and stage and stage.id == "build":
+            mode = "resources"
         elif run.status == STUCK:
             mode = "stuck"
         elif run.status == BUDGET:
@@ -382,6 +386,14 @@ class DecisionCard(QFrame):
             self.from_idea.hide()
             self.b1.setText("Відкрити паспорт")
             self.b2.setText("✓ Затвердити як є")
+        elif mode == "resources":
+            self.title.setText("🎨  Виберіть ресурси для гри")
+            self.text.setText("Перед будівництвом агент знайшов варіанти текстур, моделей, музики, звуків і неба "
+                              "з ваших роз'ємів. ★ — що радить агент. Виберіть самі або доручіть агенту.")
+            self.feedback.hide()
+            self.from_idea.hide()
+            self.b1.setText("🎨 Відкрити вибір ресурсів")
+            self.b2.setText("★ Хай вибере агент усе")
         elif mode == "done":
             self.title.setText("✓  Гру завершено — можна покращувати")
             self.text.setText("Пограйте у вкладці «Гра». Щоб покращити гру, напишіть, що змінити, і натисніть "
@@ -441,6 +453,8 @@ class DecisionCard(QFrame):
             self.raise_budget.emit()
         elif self.mode == "resume":
             self.resume.emit()
+        elif self.mode == "resources":
+            self.open_resources.emit()
         elif self.mode == "done":
             if txt:
                 self.send_back.emit(txt, self.from_idea.isChecked())
@@ -462,6 +476,8 @@ class DecisionCard(QFrame):
             self.open_settings.emit()
         elif self.mode == "resume":
             self.keep_paused.emit()
+        elif self.mode == "resources":
+            self.auto_resources.emit()
         else:
             self.open_passport.emit()
 

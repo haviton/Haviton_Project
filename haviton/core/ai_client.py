@@ -109,11 +109,14 @@ def ask_images(provider: str, model: str, api_key: str, system: str, prompt: str
         return AIReply(ok, text, tin, tout)
     blocks = []
     for img in images:
-        data = base64.b64encode(_P(img).read_bytes()).decode("ascii")
+        raw = _P(img).read_bytes()
+        mime = ("image/jpeg" if raw[:3] == b"\xff\xd8\xff" else "image/webp" if raw[8:12] == b"WEBP"
+                else "image/gif" if raw[:4] == b"GIF8" else "image/png")      # мініатюри бібліотек бувають різні
+        data = base64.b64encode(raw).decode("ascii")
         if provider.startswith("OpenAI"):
-            blocks.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}})
+            blocks.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}})
         else:
-            blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}})
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}})
     blocks.append({"type": "text", "text": prompt})
     return ask(provider, model, api_key, system, [{"role": "user", "content": blocks}], max_tokens, timeout)
 
