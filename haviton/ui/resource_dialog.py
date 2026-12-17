@@ -91,7 +91,8 @@ class _Row(QFrame):
             self.empty.setText("")
         for i, o in enumerate(self.row.get("options") or []):
             secs = f"\n{o['seconds']:.0f} с" if o.get("seconds") else ""
-            text = ("★ " if i == star else "") + (o.get("name") or "")[:40] + secs + f"\n{o.get('lib', '')}"
+            text = ("★ " if i == star else "") + (o.get("name") or "")[:40] + secs + "\n" + (("📂 ваш файл" if (o.get("source") or "ваш файл") == "ваш файл" else "✨ " + o["source"])
+                                                          if o.get("lib") == resources.LOCAL else o.get("lib", ""))
             it = QListWidgetItem(("🔊 " if self.row["kind"] in ("music", "sound") else "") + text)
             it.setToolTip(f"{o.get('name', '')}\nавтор: {o.get('author') or '—'} · ліцензія: {o.get('license', '')}\n"
                           f"{o.get('info', '')}")
