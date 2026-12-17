@@ -627,6 +627,22 @@ with _tf.TemporaryDirectory() as _d:
     ok(lib.calls == ["carrot"], "повторне будівництво не качає моделі вдруге")
     st2 = {"root": str(root), "assets": [], "model_libs": [], "design_text": "## Моделі\n- hare | заєць\n"}
     ok(any("намалює тварину" in m for _, m in ag._fetch_models(st2)), "без бібліотек — тварину намалює гра")
+    class _WrongLib(_FakeLib):
+        def search(self, q, kind="models", limit=6):
+            from haviton.connectors.library import Asset
+            return [Asset("b1", "Wicker Basket 01", "models", "A", "CC0")]
+    st3 = {"root": str(root), "assets": [], "model_libs": [_WrongLib()], "design_text": "## Моделі\n- kitchen table | стіл\n"}
+    lg3 = ag._fetch_models(st3)
+    ok(not st3["assets"] and any("не підставляю" in m for _, m in lg3), "несхожу модель (кошик замість стола) не підставлено")
+    from haviton.core import resources as _rs
+    _own = root / "table.glb"; _own.write_bytes(b"glTF")
+    _rs.choose(root, {"model:kitchen table": _rs.own_file(root, "model", _own)})
+    ag._fetch_models(st3)
+    ok(any(a.endswith("table.glb") for a in st3["assets"]), f"свій файл став моделлю гри: {st3['assets']}")
+    _rs.choose(root, {"model:fox": _rs.SKIP})
+    lib.calls.clear(); ag._fetch_models({"root": str(root), "assets": [], "model_libs": [lib],
+                                         "design_text": "## Моделі\n- fox | лисиця\n"})
+    ok("fox" not in lib.calls, "«обійтися без цього» — агент модель не шукає")
 
 # --- текстури, які Haviton сам шукає в бібліотеках ---
 _wt = _ag.wanted_textures("## Рівні\n1. Кухня\n\n## Текстури\n- tiles | плитка — підлога кухні\n- wood: дерево — шафи\n")
@@ -1082,5 +1098,40 @@ ok(_sec.reveal(dict(saved), ["api_key"], "ai_model")["api_key"] == "sk-ant-123",
 _sec._keyring = None
 ok(_sec.protect({"api_key": "k"}, ["api_key"], "x")["api_key"] == "k", "без сховища системи — як раніше, у файлі")
 _sec._keyring = _old_kr
+
+# --- свій файл, «обійтися без цього», чесний пошук моделей ---
+import tempfile as _tf
+from haviton.core import resources as _res
+from haviton.core.agent import name_matches as _nm
+from haviton.connectors.library import Asset as _A
+ok(not _nm("kitchen table", _A("1", "Wicker Basket 01", "models")), "кошик не пасує під «kitchen table»")
+ok(not _nm("chair", _A("2", "Sofa 02", "models")), "диван не пасує під «chair»")
+ok(_nm("wooden chairs", _A("3", "Old Chair", "models")), "«Old Chair» пасує під «wooden chairs»")
+ok(_nm("rabbit", _A("4", "Bunny", "models", info="rabbit animal")), "збіг за описом (тегами) теж рахується")
+with _tf.TemporaryDirectory() as _d:
+    _root = Path(_d)
+    _src = _root / "my hare.glb"
+    _src.write_bytes(b"glTF")
+    _opt = _res.own_file(_root, "model", _src)
+    ok(_opt["lib"] == _res.LOCAL and (_root / _res.OWN_DIR / _opt["id"] / "my hare.glb").is_file(),
+       "свій файл чекає в agent/own")
+    try:
+        _res.own_file(_root, "model", _root / "x.txt")
+        ok(False, "файл не того типу відхилено")
+    except ValueError:
+        ok(True, "файл не того типу відхилено")
+    _files = _res.LocalFiles().download(_res.dict_to_asset(_opt), _root)
+    ok(_files and _files[0].is_file() and _files[0].parent.parent.name == "models", f"свій файл у грі: {_files}")
+    _cred = json.loads((_root / "assets" / "credits.json").read_text(encoding="utf-8"))
+    ok(any(c["license"] == "ваш файл" for c in _cred), "свій файл у титрах")
+    _snd = _root / "song.mp3"
+    _snd.write_bytes(b"ID3")
+    _so = _res.own_file(_root, "music", _snd)
+    _sf = _res.LocalFiles().download(_res.dict_to_asset(_so), _root)
+    ok(_sf[0].parent.name == "sounds" and _sf[0].suffix == ".mp3", f"своя музика — в assets/sounds: {_sf}")
+    _res.choose(_root, {"model:hare": _res.SKIP, "sky": _opt})
+    ok(_res.skipped(_root, "model:hare") and not _res.skipped(_root, "sky"), "«обійтися без цього» запам'ятовано")
+    ok(_res.chosen(_root, "sky")["lib"] == _res.LOCAL and _res.chosen(_root, "model:hare") is None,
+       "вибір свого файлу запам'ятовано")
 
 print(f"ЯДРО OK: перевірок {checks}")

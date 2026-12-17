@@ -22,6 +22,12 @@ FILE = "agent/resources.json"
 CANDIDATES = "agent/resource_candidates.json"
 MODES = {"agent": "вибирає агент (повний автомат)", "me": "вибираю я", "main": "я вибираю лише головне"}
 AUTO = "auto"          # вибір «хай вибере агент»
+SKIP = "skip"          # вибір «обійтися без цього» — гра поставить просту фігуру / синтезує звук
+LOCAL = "local"        # «бібліотека» власних і згенерованих файлів людини
+OWN_DIR = "agent/own"  # тут чекають свої файли, поки будівництво не перенесе їх у гру
+LIB_KIND = {"texture": "textures", "model": "models", "music": "sounds", "sound": "sounds", "sky": "hdris"}
+FILE_TYPES = {"model": (".glb", ".gltf", ".fbx", ".obj"), "texture": (".png", ".jpg", ".jpeg", ".webp"),
+              "music": (".mp3", ".ogg", ".wav"), "sound": (".mp3", ".ogg", ".wav"), "sky": (".hdr", ".exr")}
 PER_NEED = 4           # скільки варіантів показувати на одну потребу
 KIND_TITLE = {"texture": "🧱 Текстура", "model": "🧊 Модель", "music": "🎵 Музика", "sound": "🔊 Звук",
               "sky": "🌅 Небо"}
@@ -131,7 +137,7 @@ def choose(root: Path, picks: dict, new_mode: str | None = None) -> None:
     """picks: ключ потреби → словник ресурсу (з «lib») або AUTO. Зберігає разом із попереднім вибором."""
     data = load(root)
     for key, val in picks.items():
-        data["choices"][key] = val if isinstance(val, dict) else AUTO
+        data["choices"][key] = val if isinstance(val, dict) else (SKIP if val == SKIP else AUTO)
     if new_mode in MODES:
         data["mode"] = new_mode
     save(root, data)
@@ -149,6 +155,91 @@ def accept_suggestions(root: Path) -> int:
         picks[row["key"]] = opts[star] if isinstance(star, int) and 0 <= star < len(opts) else AUTO
     choose(root, picks)
     return len(picks)
+
+
+def skipped(root: Path | None, key: str) -> bool:
+    """Людина вирішила обійтися без цього ресурсу."""
+    return bool(root) and load(root)["choices"].get(key) == SKIP
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^\w\-]+", "_", text, flags=re.UNICODE).strip("_")[:50] or "file"
+
+
+def stage_files(root: Path, kind: str, files: list, name: str, source: str, author: str = "",
+                license_: str = "") -> dict:
+    """Кладе свої чи згенеровані файли в agent/own/<id>/ і повертає варіант для вибору (lib = local).
+
+    Файли переносяться в гру лише під час будівництва — так агент обробляє їх так само, як завантажені."""
+    import shutil
+    root = Path(root)
+    files = [Path(f) for f in files if Path(f).is_file()]
+    if not files:
+        raise ValueError("немає файлу")
+    base = _slug(Path(name).stem if Path(name).suffix else name)
+    oid, n = base, 1
+    while (root / OWN_DIR / oid).exists():
+        n += 1
+        oid = f"{base}_{n}"
+    dest = root / OWN_DIR / oid
+    dest.mkdir(parents=True)
+    for f in files:
+        if dest in f.resolve().parents:
+            continue
+        shutil.copy2(f, dest / f.name)
+    return {"id": oid, "name": name, "kind": LIB_KIND.get(kind, kind), "author": author or "ви",
+            "license": license_ or "ваш файл", "info": source, "lib": LOCAL, "source": source}
+
+
+def own_file(root: Path, kind: str, src: Path) -> dict:
+    """«📂 Свій файл»: перевіряє тип і готує варіант. Для .gltf бере й сусідні файли (.bin, текстури)."""
+    src = Path(src)
+    if src.suffix.lower() not in FILE_TYPES.get(kind, ()):
+        raise ValueError("для цього потрібен файл " + ", ".join(FILE_TYPES.get(kind, ())))
+    files = [src]
+    if src.suffix.lower() == ".gltf":
+        files += [p for p in src.parent.iterdir() if p.is_file() and p != src
+                  and p.suffix.lower() in (".bin", ".png", ".jpg", ".jpeg", ".webp", ".ktx2")]
+    return stage_files(root, kind, files, src.name, "ваш файл")
+
+
+class LocalFiles:
+    """Псевдо-бібліотека: свої й згенеровані у вікні вибору файли (agent/own/<id>/)."""
+
+    id = LOCAL
+    name = "ваш файл"
+
+    def search(self, *_a, **_kw) -> list:
+        return []
+
+    def download(self, asset, project_root: Path) -> list[Path]:
+        import shutil
+        from ..connectors.library import add_credit
+        root = Path(project_root)
+        src = root / OWN_DIR / asset.id
+        if not src.is_dir():
+            raise FileNotFoundError(f"файл «{asset.name}» уже прибрано з {OWN_DIR}")
+        kind = asset.kind
+        if kind == "sounds":
+            dest = root / "assets" / "sounds"
+        elif kind == "hdris":
+            dest = root / "assets" / "textures" / "sky" / asset.id
+        else:
+            dest = root / "assets" / kind / asset.id
+        dest.mkdir(parents=True, exist_ok=True)
+        out = []
+        for f in sorted(src.iterdir()):
+            if f.is_file():
+                target = dest / (f"{asset.id}{f.suffix.lower()}" if kind == "sounds" else f.name)
+                shutil.copy2(f, target)
+                out.append(target)
+        main = next((p for p in out if p.suffix.lower() in (".glb", ".gltf", ".fbx", ".obj", ".hdr", ".exr",
+                                                              ".mp3", ".ogg", ".wav")), out[0] if out else None)
+        if main:
+            add_credit(root, {"file": main.relative_to(root).as_posix(), "name": asset.name,
+                              "source": getattr(asset, "info", "") or "ваш файл", "author": asset.author or "ви",
+                              "license": asset.license or "ваш файл"})
+        return out
 
 
 def chosen(root: Path | None, key: str) -> dict | None:

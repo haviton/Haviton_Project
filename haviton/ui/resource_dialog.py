@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QSize, Qt, QThreadPool, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem,
+    QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from ..connectors.library import _get
@@ -14,6 +16,11 @@ from ..core import resources
 from .library_dialog import _Job
 
 AGENT_ITEM = "🤖  Хай вибере агент"
+SKIP_ITEM = "🚫  Обійтися без цього"
+# хто вміє створити ресурс, якого немає в бібліотеках (роз'єми з ключем)
+MAKERS = {"model": ("tripo", "meshy"), "texture": ("openai_images", "stability"), "sound": ("elevenlabs",)}
+MAKER_PROMPT = {"model": "{q}, stylized low poly game asset, single object",
+                "texture": "{q}, seamless tileable texture, top-down view, game material", "sound": "{q}"}
 
 
 class _Row(QFrame):
@@ -39,7 +46,21 @@ class _Row(QFrame):
         btn_other.setToolTip("Пошукати інші варіанти за своїм словом (англійською)")
         btn_other.clicked.connect(self._other)
         head.addWidget(btn_other)
+        btn_own = QPushButton("📂 Свій файл")
+        btn_own.setToolTip("Вказати файл з комп'ютера: " + ", ".join(resources.FILE_TYPES.get(row["kind"], ())))
+        btn_own.clicked.connect(self._own)
+        head.addWidget(btn_own)
+        self.maker = dialog.maker_for(row["kind"])
+        if self.maker is not None:
+            btn_gen = QPushButton("✨ Згенерувати")
+            btn_gen.setToolTip(f"Створити в {self.maker.name} за описом — витрачає кредити сервісу")
+            btn_gen.clicked.connect(self._generate)
+            head.addWidget(btn_gen)
         lay.addLayout(head)
+        self.empty = QLabel("")
+        self.empty.setWordWrap(True)
+        self.empty.setObjectName("muted")
+        lay.addWidget(self.empty)
         self.list = QListWidget()
         self.list.setViewMode(QListWidget.IconMode)
         self.list.setFlow(QListWidget.LeftToRight)
@@ -57,7 +78,17 @@ class _Row(QFrame):
         agent = QListWidgetItem(AGENT_ITEM)
         agent.setData(Qt.UserRole, None)
         self.list.addItem(agent)
+        skip = QListWidgetItem(SKIP_ITEM)
+        skip.setToolTip("Гра обійдеться без цього: проста фігура замість моделі, вбудований звук чи колір")
+        skip.setData(Qt.UserRole, resources.SKIP)
+        self.list.addItem(skip)
         star = self.row.get("star")
+        if not self.row.get("options"):
+            self.empty.setText("Нічого схожого в підключених бібліотеках не знайшлося. Спробуйте «Інше слово…», "
+                               "«📂 Свій файл»" + (", «✨ Згенерувати»" if self.maker is not None else "")
+                               + " або «🚫 Обійтися без цього» — агент не підставлятиме щось інше.")
+        else:
+            self.empty.setText("")
         for i, o in enumerate(self.row.get("options") or []):
             secs = f"\n{o['seconds']:.0f} с" if o.get("seconds") else ""
             text = ("★ " if i == star else "") + (o.get("name") or "")[:40] + secs + f"\n{o.get('lib', '')}"
@@ -69,7 +100,7 @@ class _Row(QFrame):
             if o.get("thumb_url") and self.row["kind"] in ("texture", "model", "sky"):
                 self.dialog.run(lambda url=o["thumb_url"]: _get(url, timeout=20, raw=True),
                                 lambda data, err, item=it: self._thumb(item, data, err))
-        self.list.setCurrentRow(star + 1 if isinstance(star, int) else 0)
+        self.list.setCurrentRow(star + 2 if isinstance(star, int) else 0)
 
     def _thumb(self, item, data, err) -> None:
         if err or not data:
@@ -84,8 +115,37 @@ class _Row(QFrame):
     def pick(self):
         it = self.list.currentItem()
         idx = it.data(Qt.UserRole) if it else None
+        if idx == resources.SKIP:
+            return resources.SKIP
         opts = self.row.get("options") or []
         return opts[idx] if isinstance(idx, int) and 0 <= idx < len(opts) else resources.AUTO
+
+    def add_option(self, opt: dict) -> None:
+        """Свій чи згенерований файл — першим варіантом і одразу вибраним."""
+        self.row["options"] = [opt] + list(self.row.get("options") or [])
+        star = self.row.get("star")
+        self.row["star"] = star + 1 if isinstance(star, int) else None
+        self.fill()
+        self.list.setCurrentRow(2)
+
+    def _own(self) -> None:
+        kind = self.row["kind"]
+        types = " ".join("*" + e for e in resources.FILE_TYPES.get(kind, ()))
+        path, _f = QFileDialog.getOpenFileName(self, "Свій файл", "", f"Підходить ({types})")
+        if not path:
+            return
+        try:
+            opt = resources.own_file(self.dialog.root, kind, path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Свій файл", f"Не вдалося взяти файл: {exc}")
+            return
+        self.add_option(opt)
+
+    def _generate(self) -> None:
+        q, ok = QInputDialog.getText(self, "✨ Згенерувати", f"Опис англійською (створить {self.maker.name}, "
+                                     "витрачає кредити сервісу):", text=self.row["query"])
+        if ok and q.strip():
+            self.dialog.generate(self, self.maker, q.strip())
 
     def _listen(self) -> None:
         p = self.pick()
@@ -114,7 +174,7 @@ class ResourceDialog(QDialog):
                        "наступних колах, поки ви самі не скинете вибір (меню «Гра → Ресурси гри»).")
         intro.setWordWrap(True)
         lay.addWidget(intro)
-        scroll = QScrollArea()
+        self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         body = QWidget()
@@ -148,6 +208,52 @@ class ResourceDialog(QDialog):
         bottom.addWidget(btn_cancel)
         bottom.addWidget(btn_ok)
         lay.addLayout(bottom)
+
+    def maker_for(self, kind: str):
+        """Перший підключений роз'єм, що вміє створити ресурс цього типу (або None)."""
+        for cid in MAKERS.get(kind, ()):
+            try:
+                c = self.orc.connector(cid)
+            except StopIteration:
+                continue
+            try:
+                if c.enabled and c.check().status.name == "READY":
+                    return c
+            except Exception:  # noqa: BLE001
+                continue
+        return None
+
+    def generate(self, row_widget: _Row, maker, query: str) -> None:
+        kind = row_widget.row["kind"]
+        root = self.root
+        self.status.setText(f"✨ {maker.name} створює «{query}»… (до кількох хвилин)")
+
+        def work():
+            prompt = MAKER_PROMPT.get(kind, "{q}").format(q=query)
+            kw = {"duration": 3.0} if kind == "sound" else {}
+            files = [Path(f) for f in maker.generate(prompt, root, **kw)]
+            opt = resources.stage_files(root, kind, files, query, maker.name, author=maker.name,
+                                        license_="згенеровано для вашої гри")
+            for f in files:                     # оригінал уже в agent/own — у гру піде під час будівництва
+                try:
+                    f.unlink()
+                    if f.parent != root / "assets" / "sounds" and not any(f.parent.iterdir()):
+                        f.parent.rmdir()
+                except OSError:
+                    pass
+            return opt
+
+        def done(opt, err):
+            if err or not opt:
+                self.status.setText(f"{maker.name}: не вдалося — {err}")
+                return
+            self.status.setText(f"✨ Готово: «{query}» з {maker.name}")
+            try:
+                row_widget.add_option(opt)
+            except RuntimeError:
+                pass
+
+        self.run(work, done)
 
     def run(self, fn, done) -> None:
         job = _Job(fn)
@@ -189,7 +295,7 @@ class ResourceDialog(QDialog):
             self.status.setText("")
             row_widget.row.update(query=word, options=opts, star=None)
             row_widget.fill()
-            row_widget.list.setCurrentRow(1)
+            row_widget.list.setCurrentRow(2)
 
         self.run(work, done)
 

@@ -106,6 +106,27 @@ def texture_files(root: Path) -> list[str]:
         if best:
             out.append(best.relative_to(root).as_posix())
     return out
+_FILLER = {"the", "and", "with", "for", "low", "poly", "lowpoly", "model", "game", "asset", "stylized", "simple",
+           "small", "big", "large", "old", "new", "cute", "cartoon", "wooden", "wood", "metal", "single", "object"}
+
+
+def _stem(w: str) -> str:
+    for end in ("ies", "es", "s"):
+        if len(w) > 4 and w.endswith(end):
+            return w[: -len(end)] + ("y" if end == "ies" else "")
+    return w
+
+
+def name_matches(query: str, asset) -> bool:
+    """Чи назва чи опис моделі справді про те, що шукали (стіл — це table, а не кошик)."""
+    words = {_stem(w) for w in re.findall(r"[a-z]{3,}", (query or "").lower())} - _FILLER
+    if not words:
+        return True
+    text = f"{getattr(asset, 'name', '')} {getattr(asset, 'info', '')}".lower()
+    have = {_stem(w) for w in re.findall(r"[a-z]{3,}", text)}
+    return bool(words & have)
+
+
 MAX_LEVELS = 5
 # у вікні попереднього перегляду (viewer.gd) лише прості фігури — нові показуємо найближчими
 PROPS = {"tree", "pine", "rock", "bush", "character", "animal"}
@@ -863,9 +884,7 @@ class Agent:
         todo = resources.pending(root, s.get("design_text", ""))
         if not todo:
             return None
-        rows = self._gather(s, todo)
-        resources.choose(root, {r["key"]: resources.AUTO for r in rows if not r["options"]})
-        rows = [r for r in rows if r["options"]]
+        rows = self._gather(s, todo)       # і порожні: «нічого не знайдено» — людина вирішить сама
         if not rows:
             return None
         tokens = self._suggest(s, rows)
@@ -881,6 +900,8 @@ class Agent:
         ch = resources.chosen(Path(s["root"]), key)
         if not ch or ch.get("applied"):
             return []
+        if ch.get("lib") == resources.LOCAL:
+            return [(resources.LocalFiles(), [resources.dict_to_asset(ch)])]
         lib = next((c for c in libs if getattr(c, "id", "") == ch.get("lib")), None)
         return [(lib, [resources.dict_to_asset(ch)])] if lib is not None else []
 
@@ -907,11 +928,13 @@ class Agent:
         got = 0
         for query, why in want:
             key = f"model:{query}"
+            if resources.skipped(root, key):
+                continue
             if have_model(s["assets"], query) and not self._pending_pick(s, key):
                 continue
             if got >= MAX_FETCH:
                 break
-            if not libs and not s.get("model_makers"):
+            if not libs and not s.get("model_makers") and not self._pending_pick(s, key):
                 if animal_kind(query):
                     log.append(("info", f"Модель «{query}» ({why}): бібліотеки моделей не підключено — гра намалює тварину сама"))
                 continue
@@ -927,6 +950,12 @@ class Agent:
                 limit_faces = MAX_FACES * 10 if s.get("blender") else MAX_FACES    # важку Blender спростить
                 usable = [a for a in found if license_ok(a.license) and not (getattr(a, "faces", 0) > limit_faces)]
                 skipped = len(found) - len(usable)
+                if pre is None:                    # не підставляти кошик замість стола: назва має пасувати
+                    alike = [a for a in usable if name_matches(query, a)]
+                    if usable and not alike:
+                        log.append(("info", f"{lib.name}: для «{query}» знайшлося лише несхоже ("
+                                            + ", ".join(a.name for a in usable[:3]) + ") — не підставляю"))
+                    usable = alike
                 if skipped and not usable:
                     log.append(("info", f"{lib.name}: для «{query}» знайдено лише моделі з ліцензією «тільки "
                                         "некомерційно / без змін» або надто важкі — пропускаю"))
@@ -982,7 +1011,8 @@ class Agent:
                     log.append(("warn", f"{maker.name}: модель «{query}» не згенерувалась ({exc})"))
             if not done:
                 log.append(("info", f"Модель «{query}» не знайдено в бібліотеках"
-                                    + (" — гра намалює тварину сама" if animal_kind(query) else " — будуть прості фігури")))
+                                    + (" — гра намалює тварину сама" if animal_kind(query) else " — будуть прості фігури")
+                                    + ". Можна дати свій файл чи згенерувати: «Гра → 🎨 Ресурси гри»"))
         if got and s.get("blender"):
             self._blender_pass(s, log)          # надто важкі моделі — спростити, щоб гра йшла плавно
         s["assets"].sort()
@@ -1023,7 +1053,7 @@ class Agent:
         makers = s.get("sound_makers") or []
         root = Path(s["root"])
         notes = s.setdefault("sound_notes", {})
-        if not libs and not makers:
+        if not libs and not makers and not any(self._pending_pick(s, f"sound:{e}") for e, _q, _w in want):
             log.append(("info", "Звуки й музика: Freesound і Openverse вимкнені — гра синтезує їх сама"))
             return log
         from ..connectors.library import license_ok
@@ -1036,6 +1066,8 @@ class Agent:
         got = generated = 0
         for ev, query, why in want:
             key = f"sound:{ev}"
+            if resources.skipped(root, key):
+                continue
             have = notes.get(ev) if isinstance(notes.get(ev), dict) else None
             if have and have.get("file") in s.get("sounds", []) and have.get("query") == query \
                     and not self._pending_pick(s, key):
@@ -1070,7 +1102,7 @@ class Agent:
                     f = next((Path(x) for x in files if Path(x).suffix.lower() in SOUND_EXT), None)
                     if not f or not f.is_file():
                         continue
-                    if f.stat().st_size > (MUSIC_MAX_BYTES if ev == "music" else 2_000_000):
+                    if lib.id != resources.LOCAL and f.stat().st_size > (MUSIC_MAX_BYTES if ev == "music" else 2_000_000):
                         f.unlink(missing_ok=True)          # завеликий для гри на планшеті — беремо інший
                         continue
                     refresh()
@@ -1118,14 +1150,18 @@ class Agent:
         if not query:
             return []
         root = Path(s["root"])
+        if resources.skipped(root, "sky"):
+            return []
         note = s.get("sky_note") or {}
         if note.get("query") == query and any(Path(x).parent.name == note.get("folder") for x in s.get("skies", [])) \
                 and not self._pending_pick(s, "sky"):
             return []
         lib = next((c for c in s.get("texture_libs") or [] if getattr(c, "id", "") == "polyhaven"), None)
+        picked = self._picked(s, "sky", [lib] if lib is not None else [])
+        if picked and picked[0][0].id == resources.LOCAL:
+            lib = picked[0][0]
         if lib is None:
             return [("info", "Небо: Poly Haven вимкнено — небо буде вбудоване")]
-        picked = self._picked(s, "sky", [lib])
         self._say(f"Будівництво · {'беру вибране' if picked else 'шукаю'} небо «{query}» у {lib.name}")
         try:
             words = query.split()
@@ -1179,7 +1215,7 @@ class Agent:
         root = Path(s["root"])
         notes = s.setdefault("texture_notes", {})
         makers = s.get("texture_makers") or []
-        if not libs and not makers:
+        if not libs and not makers and not any(self._pending_pick(s, f"texture:{q}") for q, _w in want):
             log.append(("info", "Текстури: бібліотеки ambientCG і Poly Haven вимкнені — поверхні будуть одноколірні"))
             return log
         generated = 0
@@ -1187,6 +1223,8 @@ class Agent:
         got = 0
         for query, why in want:
             key = f"texture:{query}"
+            if resources.skipped(root, key):
+                continue
             if have_texture(s.get("textures", []), notes, query) and not self._pending_pick(s, key):
                 continue
             if got >= MAX_TEX_FETCH:

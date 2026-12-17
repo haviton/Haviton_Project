@@ -250,16 +250,27 @@ _rows = [
      "options": [{"lib": "openverse", "id": "m1", "name": "Forest Morning", "kind": "sounds", "license": "CC BY 4.0",
                   "seconds": 142.0, "preview_url": "https://example.org/m1.mp3"},
                  {"lib": "freesound", "id": "m2", "name": "Calm loop", "kind": "sounds", "license": "CC0", "seconds": 60.0}]},
+    {"key": "model:hare", "kind": "model", "query": "hare", "why": "заєць — герой", "main": True, "star": None,
+     "options": []},
 ]
 _res.save_candidates(win.orc.project.root, _rows)
 rd = ResourceDialog(win.orc, parent=win)
 rd.show()
 QTest.qWait(2500)
-assert len(rd.rows) == 2 and rd.rows[0].list.count() == 4, "у вітрині мали бути рядки й варіанти"
+assert len(rd.rows) == 3 and rd.rows[0].list.count() == 5, "у вітрині мали бути рядки й варіанти"
 assert rd.rows[0].pick()["id"] == "Grass002", "за замовчуванням вибрано ★ агента"
+assert "Нічого схожого" in rd.rows[2].empty.text(), "порожній рядок чесно каже, що нічого не знайдено"
 shot(rd, "41_vybir_resursiv.png")
+_own = win.orc.project.root / "my_hare.glb"
+_own.write_bytes(b"glTF")
+rd.rows[2].add_option(_res.own_file(win.orc.project.root, "model", _own))
+assert rd.rows[2].pick()["lib"] == _res.LOCAL, "свій файл одразу вибрано"
+rd.scroll.ensureWidgetVisible(rd.rows[2])
+QTest.qWait(300)
+shot(rd, "41b_svii_fail.png")
 rd.rows[1].list.setCurrentRow(0)               # «хай вибере агент»
 rd._done()
+assert _res.chosen(win.orc.project.root, "model:hare")["lib"] == _res.LOCAL
 assert _res.chosen(win.orc.project.root, "texture:grass")["id"] == "Grass002"
 assert _res.chosen(win.orc.project.root, "sound:music") is None
 _res.reset_choices(win.orc.project.root)
