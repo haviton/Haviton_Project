@@ -279,8 +279,12 @@ class BlenderConnector(Connector):
             ext = p.suffix.lower()
             if ext in (".fbx", ".obj") and not p.with_suffix(".glb").exists():
                 out.append(p)          # гра читає лише glTF — FBX/OBJ треба перевести
-            elif ext in (".glb", ".gltf") and p.stat().st_size > 8_000_000 and "_opt" not in p.stem:
-                out.append(p)          # важка модель — спрощуємо
+            elif ext in (".glb", ".gltf") and "_opt" not in p.stem and not p.with_name(p.stem + "_opt.glb").exists():
+                size = p.stat().st_size
+                if ext == ".gltf":      # у .gltf геометрія лежить окремими .bin поруч
+                    size += sum(b.stat().st_size for b in p.parent.glob("*.bin"))
+                if size > 8_000_000:
+                    out.append(p)      # важка модель — спрощуємо
         return out
 
     def process(self, project_root: Path, progress=lambda _t: None) -> list[Path]:

@@ -763,6 +763,47 @@ with _tf.TemporaryDirectory() as _d:
     ok(not ph.calls, "повторне будівництво не качає небо вдруге")
     ok(ag._fetch_sky(dict(st, texture_libs=[], sky_note={}, skies=[]))[0][0] == "info", "без Poly Haven — вбудоване небо")
 
+# --- Blender сам спрощує важкі моделі й переводить FBX ---
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    from haviton.connectors.library import Asset as _A3
+    class _FakeBlender:
+        def __init__(self): self.runs = 0
+        def candidates(self, r):
+            return [p for p in (_P(r) / "assets" / "models").rglob("*")
+                    if p.suffix in (".fbx",) or (p.suffix == ".glb" and p.stat().st_size > 10 and "_opt" not in p.stem
+                                                 and not p.with_name(p.stem + "_opt.glb").exists())]
+        def process(self, r, progress=lambda _t: None):
+            self.runs += 1
+            out = []
+            for c in self.candidates(r):
+                d = c.with_name(c.stem + ("_opt" if c.suffix == ".glb" else "") + ".glb")
+                d.write_bytes(b"glTF"); out.append(d)
+            return out
+    class _FakeLib3:
+        name = "Sketchfab"
+        def search(self, q, kind="models", limit=6):
+            return [_A3(q, q.title(), "models", "Автор", "CC-BY", faces=600_000)]
+        def download(self, asset, project_root):
+            d = _P(project_root) / "assets" / "models" / asset.id
+            d.mkdir(parents=True, exist_ok=True)
+            if asset.id == "chair":
+                f = d / "chair.fbx"; f.write_bytes(b"FBX")
+            else:
+                f = d / f"{asset.id}.glb"; f.write_bytes(b"glTF" * 10)
+            return [f]
+    ag = _ag.Agent.__new__(_ag.Agent)
+    ag._say = lambda *_a, **_k: None
+    st = {"root": str(root), "assets": [], "model_libs": [_FakeLib3()], "blender": _FakeBlender(),
+          "design_text": "## Моделі\n- castle | замок\n- chair | стілець\n"}
+    lg = ag._fetch_models(st)
+    ok("assets/models/castle/castle_opt.glb" in st["assets"] and "assets/models/castle/castle.glb" not in st["assets"],
+       "важку модель Blender спростив, і в грі — спрощена")
+    ok("assets/models/chair/chair.glb" in st["assets"], "FBX переведено в .glb і взято в гру")
+    st_nb = {"root": str(root), "assets": [], "model_libs": [_FakeLib3()], "design_text": "## Моделі\n- tower | вежа\n"}
+    ag._fetch_models(st_nb)
+    ok(not st_nb["assets"], "без Blender надто важку модель не беремо, як і раніше")
+
 # --- аудит 4: розділи без джерел, рівні в один рядок, ліцензії моделей ---
 from haviton.core import story as _st
 _ch = _st.chapters("", "1. Нора 2. Поле 3. Темний ліс")

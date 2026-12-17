@@ -391,7 +391,8 @@ class Agent:
         if run.design_file and (root / run.design_file).exists():
             design_text = (root / run.design_file).read_text(encoding="utf-8")
         assets = sorted(str(p.relative_to(root)).replace("\\", "/") for p in (root / "assets").rglob("*")
-                        if p.suffix.lower() in (".gltf", ".glb")) if (root / "assets").exists() else []
+                        if p.suffix.lower() in (".gltf", ".glb")
+                        and not p.with_name(p.stem + "_opt.glb").exists()) if (root / "assets").exists() else []
         sounds = sorted(str(p.relative_to(root)).replace("\\", "/") for p in (root / "assets").rglob("*")
                         if p.suffix.lower() in SOUND_EXT) if (root / "assets").exists() else []
         pin, pout = ai.prices() if hasattr(ai, "prices") else (0.0, 0.0)
@@ -417,6 +418,7 @@ class Agent:
             "design_text": design_text, "assets": assets, "sounds": sounds,
             "model_libs": self._model_libs(),
             "model_makers": self._model_libs(MODEL_MAKERS, "generate"),
+            "blender": next(iter(self._model_libs(("blender",), "process")), None),
             "vision": sees_images(str(ai.value("provider"))),
             "textures": texture_files(root),
             "texture_notes": texture_notes(root),
@@ -773,7 +775,8 @@ class Agent:
                     log.append(("warn", f"{lib.name}: пошук «{query}» не вдався ({exc})"))
                     continue
                 from ..connectors.library import license_ok
-                usable = [a for a in found if license_ok(a.license) and not (getattr(a, "faces", 0) > MAX_FACES)]
+                limit_faces = MAX_FACES * 10 if s.get("blender") else MAX_FACES    # важку Blender спростить
+                usable = [a for a in found if license_ok(a.license) and not (getattr(a, "faces", 0) > limit_faces)]
                 skipped = len(found) - len(usable)
                 if skipped and not usable:
                     log.append(("info", f"{lib.name}: для «{query}» знайдено лише моделі з ліцензією «тільки "
@@ -785,6 +788,10 @@ class Agent:
                         log.append(("warn", f"{lib.name}: «{asset.name}» не завантажилась ({exc})"))
                         continue
                     main = next((f for f in files if Path(f).suffix.lower() in (".glb", ".gltf")), None)
+                    if not main and s.get("blender") and any(Path(f).suffix.lower() in (".fbx", ".obj") for f in files):
+                        conv = self._blender_pass(s, log)          # FBX/OBJ → .glb, щоб гра могла прочитати
+                        src = next(Path(f) for f in files if Path(f).suffix.lower() in (".fbx", ".obj"))
+                        main = next((c for c in conv if Path(c).stem == src.stem), None)
                     if main:
                         rel = Path(main).resolve().relative_to(root.resolve()).as_posix()
                         if rel not in s["assets"]:
@@ -816,8 +823,35 @@ class Agent:
             if not done:
                 log.append(("info", f"Модель «{query}» не знайдено в бібліотеках"
                                     + (" — гра намалює тварину сама" if animal_kind(query) else " — будуть прості фігури")))
+        if got and s.get("blender"):
+            self._blender_pass(s, log)          # надто важкі моделі — спростити, щоб гра йшла плавно
         s["assets"].sort()
         return log
+
+    def _blender_pass(self, s: dict, log: list) -> list[Path]:
+        """Blender: FBX/OBJ → .glb і спрощення важких моделей. Спрощена модель (_opt) заміняє оригінал у грі."""
+        blender = s.get("blender")
+        root = Path(s["root"])
+        if not blender or not blender.candidates(root):
+            return []
+        self._say("Будівництво · Blender готує моделі")
+        try:
+            done = blender.process(root, progress=self._say)
+        except Exception as exc:  # noqa: BLE001
+            log.append(("warn", f"Blender: {exc}"))
+            return []
+        for dst in done:
+            rel = Path(dst).resolve().relative_to(root.resolve()).as_posix()
+            if Path(dst).stem.endswith("_opt"):
+                base = Path(dst).stem[:-4]
+                s["assets"] = [rel if Path(a).parent == Path(rel).parent and Path(a).stem == base else a
+                               for a in s["assets"]]
+                log.append(("ok", f"Blender спростив модель «{base}», щоб гра не гальмувала"))
+            else:
+                log.append(("ok", f"Blender перевів «{Path(dst).stem}» у формат гри (.glb)"))
+            if rel not in s["assets"] and not Path(dst).stem.endswith("_opt"):
+                s["assets"].append(rel)
+        return [Path(d) for d in done]
 
     def _fetch_sounds(self, s: dict) -> list[tuple[str, str]]:
         """Шукає й завантажує музику й звуки з «## Звук і музика». Оновлює s["sounds"] і s["sound_notes"]."""
