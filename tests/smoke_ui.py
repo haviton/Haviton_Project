@@ -367,6 +367,35 @@ if godot_exe:
     shot(cdlg, "44_rozyem_nazhyvo.png")
     cdlg._cancel()
 
+    # --- покажчик роз'єму на справжніх даних: Poly Haven (без ключа) → увесь каталог → пошук потреб ---
+    print(f"[{time.monotonic() - _T0:6.0f} с] крок: покажчик Poly Haven")
+    from haviton.core import asset_index as _ai  # noqa: E402
+    _ph = win.orc.connector("polyhaven")
+    _ph.enabled = True
+    try:
+        print("покажчик:", _ai.refresh(_ph))
+        _fa = _agm.Agent.__new__(_agm.Agent)
+        _fa._say = lambda t: None
+        _fs = {"root": str(win.orc.project.root), "title": "Тест"}
+        for _q, _w in (("pine tree", "ялинка"), ("wooden chair", "стілець"), ("rock", "камінь"), ("hare", "заєць"),
+                       ("kitchen table", "стіл")):
+            _lg: list = []
+            _c = _fa._find(_fs, "models", _q, _w, [_ph], _lg)
+            print(f"  «{_q}» →", [c[1].name for c in _c[:4]], "|", _lg[-1][1][:160] if _lg else "")
+    except Exception as _exc:  # noqa: BLE001
+        print("покажчик Poly Haven не вдався (мережа?):", _exc)
+    pdl = ConnectorDialog(_ph, win)
+    pdl.show()
+    pdl._live()
+    for _ in range(120):
+        QTest.qWait(500)
+        if pdl.btn_live.isEnabled():
+            break
+    QTest.qWait(300)
+    print("Poly Haven наживо:", pdl.live_text.text()[:160], "|", pdl.idx_label.text()[:160])
+    shot(pdl, "45_pokazhchyk_rozyemu.png")
+    pdl._cancel()
+
     # --- агент проходить коридор-спіраль (тестовий режим моделі, справжній Godot) ---
     print(f"[{time.monotonic() - _T0:6.0f} с] крок: агент проходить коридор-спіраль (тестовий режим моделі, справжній Godot)")
     from haviton.core.corridor import DONE as R_DONE, STUCK as R_STUCK, WAITING as R_WAITING  # noqa: E402

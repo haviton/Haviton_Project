@@ -43,6 +43,48 @@ def _get(url: str, timeout: int = 40, raw: bool = False, headers: dict | None = 
     return data if raw else json.loads(data.decode("utf-8"))
 
 
+# ------------------------------------------------------------------ чесна зелена крапка
+# Ключ уписано — ще не означає, що роз'єм працює. Роз'єм із ключем робить пробний пошук (у фоні, раз на 30 хв),
+# і крапка показує результат: зелена — сервіс справді віддав ресурси, червона — чому ні.
+_LIVE: dict[tuple, tuple[bool, str, float]] = {}
+_LIVE_TTL = 30 * 60
+
+
+def _live_check(conn: Connector, need_key: str, probe) -> CheckResult:
+    import hashlib
+    import threading
+    import time as _t
+    base = _ready(conn, need_key)
+    if base.status != Status.READY:
+        return base
+    key = (conn.id, hashlib.sha1((conn.value("api_key") or "").encode()).hexdigest())
+    got = _LIVE.get(key)
+    if got and _t.time() - got[2] < _LIVE_TTL:
+        ok, msg, at = got
+        return CheckResult(Status.READY if ok else Status.ERROR, msg)
+    if not got or got[1] != "…":
+        _LIVE[key] = (True, "…", _t.time() - _LIVE_TTL + 60)   # поки перевіряє — не запускати вдруге
+
+        def run():
+            try:
+                n = len(probe())
+                res = (n > 0, f"Працює: пробний пошук знайшов {n} ресурсів ({_t.strftime('%H:%M')})" if n
+                       else "Ключ прийнято, але пробний пошук нічого не повернув — сервіс може бути недоступний")
+            except Exception as exc:  # noqa: BLE001
+                res = (False, f"Не працює: {exc}")
+            _LIVE[key] = (res[0], res[1], _t.time())
+
+        threading.Thread(target=run, daemon=True).start()
+    return CheckResult(Status.READY, "Ключ є — перевіряю зв'язок із сервісом…")
+
+
+def live_status(conn: Connector) -> str:
+    """Останній результат пробного пошуку (для журналу агента), або порожньо."""
+    import hashlib
+    got = _LIVE.get((conn.id, hashlib.sha1((conn.value("api_key") or "").encode()).hexdigest()))
+    return got[1] if got and got[1] != "…" else ""
+
+
 def _unzip(data: bytes, dest: Path, keep: tuple[str, ...]) -> list[Path]:
     """Розпаковує лише потрібні файли й лише всередину dest (без «../»)."""
     out = []
@@ -125,7 +167,8 @@ class AmbientCGConnector(Connector):
             thumb = next((u for u in thumbs if "256" in u), thumbs[0] if thumbs else "")
             tags = a.get("tags") or []
             out.append(Asset(aid, str(a.get("title") or a.get("displayName") or aid), kind, "ambientCG", "CC0",
-                             thumb, info=", ".join(str(t) for t in tags[:6]) if isinstance(tags, list) else ""))
+                             thumb, info=", ".join(str(t) for t in tags[:6]) if isinstance(tags, list) else "",
+                             tags=", ".join(str(t) for t in tags) if isinstance(tags, list) else ""))
         return out
 
     def _download_url(self, aid: str, kind: str) -> str:
@@ -209,6 +252,7 @@ class OpenverseConnector(Connector):
             a = Asset(str(r.get("id")), str(r.get("title") or "без назви")[:80], kind, str(r.get("creator") or ""),
                       lic, str(r.get("thumbnail") or ""), preview_url=url,
                       info=f"{r.get('source') or r.get('provider') or ''} · {ftype}")
+            a.tags = ", ".join(str(t.get("name", "")) for t in r.get("tags") or [] if isinstance(t, dict))
             a.landing = str(r.get("foreign_landing_url") or "")
             a.ftype = ftype
             try:
@@ -254,7 +298,14 @@ class SketchfabConnector(Connector):
     API = "https://api.sketchfab.com/v3"
 
     def check(self) -> CheckResult:
-        return _ready(self, "Вставте безкоштовний токен (sketchfab.com → Settings → Password & API)")
+        return _live_check(self, "Вставте безкоштовний токен (sketchfab.com → Settings → Password & API)",
+                           self._probe)
+
+    def _probe(self) -> list:
+        """Пробний запит з токеном: пошук + чи приймає Sketchfab токен (сторінка «мене»)."""
+        found = self.search("tree", limit=3)
+        _get(f"{self.API}/me", timeout=20, headers={"Authorization": f"Token {self.value('api_key')}"})
+        return found
 
     def search(self, query: str, kind: str = "models", limit: int = 24) -> list[Asset]:
         params = {"type": "models", "q": query.strip() or "low poly", "downloadable": "true", "count": min(limit, 24),
@@ -273,7 +324,10 @@ class SketchfabConnector(Connector):
                              str(user.get("displayName") or user.get("username") or ""), str(lic or "CC"),
                              imgs[0]["url"] if imgs else "",
                              info=f"{r.get('faceCount', '')} граней".strip() if r.get("faceCount") else "",
-                             faces=int(r.get("faceCount") or 0)))
+                             faces=int(r.get("faceCount") or 0),
+                             tags=", ".join(str(t.get("name", "")) for t in r.get("tags") or [] if isinstance(t, dict)),
+                             category=", ".join(str(c.get("slug") or c.get("name") or "") for c in r.get("categories") or []
+                                                if isinstance(c, dict))))
         return out
 
     def download(self, asset: Asset, project_root: Path) -> list[Path]:
@@ -317,10 +371,26 @@ class PolyPizzaConnector(Connector):
         Setting("api_key", "Ключ API Poly Pizza", secret=True),
         Setting("animated_only", "Лише анімовані (так/ні)", default="ні"),
     ])
-    API = "https://api.poly.pizza/v1"
+    API = "https://api.poly.pizza/v1.1"
+    APIS = ("https://api.poly.pizza/v1.1", "https://api.poly.pizza/v1")   # якщо нова адреса не відповідає — стара
 
     def check(self) -> CheckResult:
-        return _ready(self, "Вставте безкоштовний ключ (poly.pizza → Settings → API)")
+        return _live_check(self, "Вставте безкоштовний ключ (poly.pizza → Settings → API)",
+                           lambda: self.search("tree", limit=3))
+
+    def _api_get(self, tail: str, key: str):
+        """Запит до API Poly Pizza; адреса, що спрацювала, запам'ятовується."""
+        last = None
+        for base in [self.API] + [b for b in self.APIS if b != self.API]:
+            try:
+                data = _get(f"{base}{tail}", headers={"X-Auth-Token": key})
+                type(self).API = base
+                return data
+            except RuntimeError as exc:
+                last = exc
+                if "доступ не дозволено" in str(exc) or "забагато" in str(exc):
+                    raise
+        raise last or RuntimeError("Poly Pizza не відповідає")
 
     def search(self, query: str, kind: str = "models", limit: int = 30) -> list[Asset]:
         key = self.value("api_key")
@@ -329,8 +399,7 @@ class PolyPizzaConnector(Connector):
         params = {"limit": min(limit, 32)}
         if self.value("animated_only").strip().lower() in ("так", "yes", "1"):
             params["animated"] = "true"
-        data = _get(f"{self.API}/search/{quote(query.strip() or 'character')}?{urlencode(params)}",
-                    headers={"X-Auth-Token": key})
+        data = self._api_get(f"/search/{quote(query.strip() or 'character')}?{urlencode(params)}", key)
         out = []
         for r in data.get("results", []):
             if not r.get("Download"):
@@ -341,7 +410,10 @@ class PolyPizzaConnector(Connector):
                              str(r.get("Thumbnail") or ""), preview_url=str(r.get("Download")),
                              info=("🎬 з анімацією · " if r.get("Animated") else "") +
                              f"{r.get('TriangleCount', '?')} трикутників",
-                             faces=int(r.get("TriangleCount") or 0)))
+                             faces=int(r.get("TriangleCount") or r.get("Tri Count") or 0),
+                             tags=", ".join(str(t) for t in r.get("Tags") or [] if t),
+                             category=str((r.get("Category") or {}).get("Name", "") if isinstance(r.get("Category"), dict)
+                                          else r.get("Category") or "")))
         return out
 
     def download(self, asset: Asset, project_root: Path) -> list[Path]:

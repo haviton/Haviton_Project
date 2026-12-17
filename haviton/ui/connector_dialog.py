@@ -100,6 +100,28 @@ class ConnectorDialog(QDialog):
         self._audio = ""
         self._player = None
         self._jobs = []
+        # покажчик роз'єму (текстова бібліотека записів для швидкого пошуку)
+        from ..core.asset_index import LIB_KINDS, AssetIndex
+        self._idx = AssetIndex(connector.id) if connector.id in LIB_KINDS else None
+        if self._idx is not None:
+            ib = QHBoxLayout()
+            self.idx_label = QLabel(self._idx.describe())
+            self.idx_label.setWordWrap(True)
+            self.idx_label.setObjectName("muted")
+            ib.addWidget(self.idx_label, 1)
+            self.btn_idx = QPushButton("↻ Оновити покажчик")
+            self.btn_idx.setToolTip("Poly Haven — увесь каталог; інші — пошук за словником Haviton (кілька хвилин)")
+            self.btn_idx.clicked.connect(self._refresh_index)
+            ib.addWidget(self.btn_idx)
+            b_clear = QPushButton("Очистити")
+            b_clear.clicked.connect(self._clear_index)
+            ib.addWidget(b_clear)
+            layout.addLayout(ib)
+            self._idx_progress = ""
+            self._idx_stop = False
+            from PySide6.QtCore import QTimer
+            self._idx_timer = QTimer(self)
+            self._idx_timer.timeout.connect(lambda: self._idx_progress and self.idx_label.setText(self._idx_progress))
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText("Зберегти")
@@ -108,6 +130,40 @@ class ConnectorDialog(QDialog):
         buttons.rejected.connect(self._cancel)
         layout.addWidget(buttons)
 
+    def _refresh_index(self) -> None:
+        from ..core import asset_index
+        from .library_dialog import _Job
+        if self.btn_idx.text().startswith("■"):
+            self._idx_stop = True
+            return
+        self._apply_fields()
+        self._idx_stop = False
+        self.btn_idx.setText("■ Зупинити")
+        self._idx_timer.start(500)
+
+        def progress(t):
+            self._idx_progress = t
+
+        job = _Job(asset_index.refresh, self.connector, None, progress, lambda: self._idx_stop)
+        job.sig.done.connect(self._index_done)
+        self._jobs.append(job)
+        QThreadPool.globalInstance().start(job)
+
+    def _index_done(self, res, err) -> None:
+        try:
+            self._idx_timer.stop()
+            self._idx_progress = ""
+            self.btn_idx.setText("↻ Оновити покажчик")
+            self.idx_label.setText(str(res) if res else f"Не вдалося: {err}")
+        except RuntimeError:
+            pass
+
+    def _clear_index(self) -> None:
+        if QMessageBox.question(self, "Покажчик", "Очистити покажчик цього роз'єму? Він наповниться знову з "
+                                "наступними пошуками.") == QMessageBox.Yes:
+            self._idx.clear()
+            self.idx_label.setText(self._idx.describe())
+
     def _apply_fields(self) -> None:
         for key, w in self.fields.items():
             self.connector.values[key] = w.currentText() if isinstance(w, QComboBox) else w.text().strip()
@@ -115,6 +171,7 @@ class ConnectorDialog(QDialog):
     def _cancel(self) -> None:
         self.connector.values.clear()
         self.connector.values.update(self._backup)     # перевірка наживо брала поля — повертаємо як було
+        self._idx_stop = True
         if self._player:
             self._player.stop()
         self.reject()

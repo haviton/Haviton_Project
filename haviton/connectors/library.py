@@ -42,6 +42,8 @@ class Asset:
     info: str = ""
     faces: int = 0            # граней/трикутників, якщо бібліотека їх повідомляє (0 — невідомо)
     seconds: float = 0.0      # тривалість звуку, якщо бібліотека її повідомляє (0 — невідомо)
+    tags: str = ""            # теги бібліотеки через кому — для покажчика й пошуку за синонімами
+    category: str = ""        # категорія самої бібліотеки (Animals, furniture…) — для розкладання по теках
 
 
 # Ліцензії, з якими модель не можна брати автоматично: лише некомерційне чи без змін
@@ -116,8 +118,14 @@ class PolyHavenConnector(Connector):
             return url.replace("format=webp", "format=png")
 
         return [Asset(slug, a.get("name", slug), kind, ", ".join(a.get("authors", {}).keys()), "CC0", thumb(slug, a),
-                      info=", ".join(a.get("tags", [])[:6]))
+                      info=", ".join(a.get("tags", [])[:6]), tags=", ".join(a.get("tags", [])),
+                      category=", ".join(a.get("categories", [])))
                 for _, slug, a in found[:limit]]
+
+    def list_all(self, kind: str) -> list[Asset]:
+        """Увесь каталог виду (для повного покажчика): у Poly Haven кілька тисяч ресурсів, один запит."""
+        self._cache.pop(kind, None)
+        return self.search("", kind, limit=100000)
 
     def download(self, asset: Asset, project_root: Path) -> list[Path]:
         files = _get(f"https://api.polyhaven.com/files/{quote(asset.id)}", timeout=40)
@@ -215,6 +223,7 @@ class FreesoundConnector(Connector):
             out.append(Asset(str(r["id"]), r.get("name", ""), "sounds", r.get("username", ""), lic_short,
                              preview_url=r.get("previews", {}).get("preview-hq-mp3", ""),
                              info=f"{r.get('duration', 0):.1f} с · " + ", ".join(r.get("tags", [])[:5]),
+                             tags=", ".join(r.get("tags", [])),
                              seconds=float(r.get("duration") or 0)))
         return out
 

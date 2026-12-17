@@ -379,6 +379,8 @@ with _tf.TemporaryDirectory() as _d:
                                                            {"url": "https://t/256", "width": 256}]}}]}
         if "/models/u1/download" in url:
             return {"glb": {"url": "https://s3/ship.glb"}}
+        if "poly.pizza/v1.1/search" in url:
+            raise RuntimeError("сервіс відповів помилкою 404")
         if "poly.pizza/v1/search" in url:
             return {"results": [{"ID": "pp1", "Title": "Knight", "Creator": {"Username": "Quaternius"},
                                  "Download": "https://poly/knight.glb", "Licence": "CC0 1.0", "Animated": True,
@@ -419,6 +421,7 @@ with _tf.TemporaryDirectory() as _d:
     pp.values["api_key"] = "k"
     ms = pp.search("knight")
     ok(ms and "анімацією" in ms[0].info and net[-1][1].get("X-Auth-Token") == "k", "Poly Pizza: анімовані моделі")
+    ok(_fl.PolyPizzaConnector.API.endswith("/v1"), "Poly Pizza: нова адреса не відповіла — узято запасну й запам'ятано")
     ok(pp.download(ms[0], root)[0].name == "Knight.glb", "Poly Pizza: модель .glb")
     credits = _json.loads((root / "assets" / "credits.json").read_text(encoding="utf-8"))
     ok({c["source"] for c in credits} == {"ambientCG", "Openverse", "Sketchfab", "Poly Pizza"},
@@ -618,13 +621,14 @@ with _tf.TemporaryDirectory() as _d:
     st = {"root": str(root), "assets": [], "model_libs": [lib],
           "design_text": "## Моделі\n- rabbit | заєць — герой\n- fox | лисиця — ворог\n- carrot | морква\n"}
     lg = ag._fetch_models(st)
-    ok(len(st["assets"]) == 2 and lib.calls == ["rabbit", "fox", "carrot"], "моделі знайдено й завантажено самі")
+    ok(len(st["assets"]) == 2 and [c for c in lib.calls if c in ("rabbit", "fox", "carrot")] == ["rabbit", "fox", "carrot"]
+       and "hare" in lib.calls, f"моделі знайдено й завантажено самі (пошук і за синонімами): {lib.calls}")
     ok(any("carrot" in m and "не знайдено" in m for _, m in lg), "якщо моделі немає — сказано, що буде замість неї")
     import json as _json
     _mn = _json.loads((root / "design" / "models.json").read_text(encoding="utf-8"))
     ok(_mn["Rabbit_Low_Poly"]["why"] == "заєць — герой", "записано, для чого кожна модель")
     lib.calls.clear(); ag._fetch_models(st)
-    ok(lib.calls == ["carrot"], "повторне будівництво не качає моделі вдруге")
+    ok(lib.calls == [], f"повторне будівництво не качає моделі вдруге й не питає роз'єм про те, що вже шукали: {lib.calls}")
     st2 = {"root": str(root), "assets": [], "model_libs": [], "design_text": "## Моделі\n- hare | заєць\n"}
     ok(any("намалює тварину" in m for _, m in ag._fetch_models(st2)), "без бібліотек — тварину намалює гра")
     class _WrongLib(_FakeLib):
@@ -658,7 +662,7 @@ with _tf.TemporaryDirectory() as _d:
         def search(self, q, kind="textures", limit=8):
             self.calls.append((q, kind))
             from haviton.connectors.library import Asset
-            return [] if q == "lava" else [Asset(q.title() + "001", q.title() + "001", "textures", "ambientCG", "CC0")]
+            return [] if q == "zzglow" else [Asset(q.title() + "001", q.title() + "001", "textures", "ambientCG", "CC0")]
         def download(self, asset, project_root):
             f = _P(project_root) / "assets" / "textures" / asset.id / (asset.id + "_Color.jpg")
             f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"jpg")
@@ -667,16 +671,16 @@ with _tf.TemporaryDirectory() as _d:
     ag = _ag.Agent.__new__(_ag.Agent)
     ag._say = lambda *_a, **_k: None
     st = {"root": str(root), "textures": [], "texture_libs": [tl],
-          "design_text": "## Текстури\n- tiles | плитка — підлога кухні\n- wood | дерево — шафи\n- lava | лава\n"}
+          "design_text": "## Текстури\n- tiles | плитка — підлога кухні\n- wood | дерево — шафи\n- zzglow | сяйво\n"}
     lg = ag._fetch_textures(st)
-    ok(len(st["textures"]) == 2 and [c[0] for c in tl.calls] == ["tiles", "wood", "lava"]
-       and all(c[1] == "textures" for c in tl.calls), "текстури знайдено й завантажено самі")
+    ok(len(st["textures"]) == 2 and [c[0] for c in tl.calls if c[0] in ("tiles", "wood", "zzglow")] == ["tiles", "wood", "zzglow"]
+       and all(c[1] == "textures" for c in tl.calls), f"текстури знайдено й завантажено самі: {tl.calls} {st['textures']}")
     ok(st["texture_notes"]["Tiles001"]["why"] == "плитка — підлога кухні"
        and (root / "design" / "textures.json").is_file(), "записано, яка текстура для чого")
-    ok(any("lava" in m and "одноколірн" in m for _, m in lg), "якщо текстури немає — сказано, що буде замість неї")
+    ok(any("zzglow" in m and "одноколірн" in m for _, m in lg), "якщо текстури немає — сказано, що буде замість неї")
     tl.calls.clear(); st2 = dict(st, textures=_ag.texture_files(root), texture_notes=_ag.texture_notes(root))
     ag._fetch_textures(st2)
-    ok([c[0] for c in tl.calls] == ["lava"], "повторне будівництво не качає текстури вдруге")
+    ok(tl.calls == [], f"повторне будівництво не качає текстури вдруге (покажчик пам'ятає пошук): {tl.calls}")
     g = root / "godot"
     ref = ag._floor_ref(st2, g, "", [])
     ok(ref == "res://assets/textures/Tiles001.jpg" and (g / "assets" / "textures" / "Tiles001.jpg").is_file(),
@@ -1196,5 +1200,38 @@ with _tf.TemporaryDirectory() as _d:
     ok(_lr.ok and "chair" in _lr.text, f"перевірка наживо бібліотеки: {_lr.text}")
     ok(_lc.costs_credits(type("C", (), {"id": "elevenlabs"})()) and not _lc.costs_credits(_PM()),
        "платна перевірка попереджає про кредити, безкоштовна — ні")
+
+# --- схема пошуку (дерево тек) і покажчик роз'єму ---
+from haviton.core import taxonomy as _tx, asset_index as _aix
+_S = _tx.schema()
+ok(_S.resolve("hare").path == "model/тварини/дикі/лісові" and "bunny" in _S.resolve("hare").en, "заєць → лісові звірі")
+ok(_S.resolve("oak tree").uk == "дуб" and _S.resolve("pine tree").uk == "ялинка", "дуб і ялинка — не просто «дерево»")
+ok(_S.resolve("x", "заєць — герой").uk == "заєць", "потреба впізнається й за українським «для чого»")
+ok(_S.classify("models", "Low Poly Bunny") == "model/тварини/дикі/лісові", "Bunny → тека зайця")
+ok(_S.classify("models", "Thing 7", "", "Animals") == "model/тварини", "без назви — тека за категорією бібліотеки")
+with _tf.TemporaryDirectory() as _d:
+    _ix = _aix.AssetIndex("testlib", Path(_d))
+    _ix.add([_A("b1", "Low Poly Bunny", "models", tags="cute"), _A("w1", "Wicker Basket", "models"),
+             _A("t1", "Wooden Table", "models"), _A("a1", "Critter 3", "models", tags="rabbit, animal"),
+             _A("z1", "Blob", "models", category="animals")], "models")
+    _h = _ix.search("models", "model/тварини/дикі/лісові", _S.resolve("hare").names, "заєць")
+    ok([h.uid for h in _h][:2] == ["b1", "a1"] or {h.uid for h in _h} == {"b1", "a1"}, f"заєць: Bunny і Critter(теги) — {[h.name for h in _h]}")
+    ok(not _ix.search("models", "model/меблі", _S.resolve("kitchen table").names, "стіл") or
+       all(h.uid == "t1" for h in _ix.search("models", "model/меблі", _S.resolve("kitchen table").names, "стіл")),
+       "стіл: лише Wooden Table, кошика немає")
+    _ix.remember_pick("заєць", "a1", "models")
+    ok(_ix.search("models", "model/тварини/дикі/лісові", _S.resolve("hare").names, "заєць")[0].uid == "a1",
+       "покажчик учиться: вибране для зайця — першим")
+    _ix.forget("a1", "models")
+    ok(all(h.uid != "a1" for h in _ix.search("models", "model/тварини/дикі/лісові", ["hare", "rabbit", "bunny"], "заєць")),
+       "зниклий з бібліотеки ресурс прибрано з покажчика")
+    ok("Покажчик:" in _ix.describe() and _ix.stats()["items"] == 4, f"опис покажчика: {_ix.describe()}")
+    class _PH:
+        id, name = "polyhaven", "Poly Haven"
+        def list_all(self, kind):
+            return [_A(f"{kind}1", "Pine Tree" if kind == "models" else "Grass", kind)]
+    ok("Додано нових записів: 3" in _aix.refresh(_PH(), Path(_d)), "Poly Haven: увесь каталог у покажчик")
+    _ix.clear()
+    ok(_ix.stats()["items"] == 0, "покажчик очищено")
 
 print(f"ЯДРО OK: перевірок {checks}")
