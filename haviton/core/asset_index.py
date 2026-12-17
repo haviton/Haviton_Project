@@ -138,10 +138,19 @@ class AssetIndex:
 
     # ------------------------------------------------------------------ пошук
     def search(self, kind: str, path: str, names: list[str], term: str = "", limit: int = 20,
-               strict: bool = True) -> list[Hit]:
+               strict: bool = True, query: str = "") -> list[Hit]:
         """Тека → назви. strict: лише записи, де в назві чи тегах є хоч одна з назв потреби.
         Немає в теці — піднімається на рівень вище (але не вище за корінь виду)."""
         want = [taxonomy.words(n) for n in names if taxonomy.words(n)]
+        qwords = taxonomy.words(query)              # «wooden chair»: «Wooden Chair 01» вище за «Arm Chair»
+        mine = set().union(*want) if want else set()
+        # слова ІНШИХ потреб цієї теки: «Desk Lamp» — це лампа, а не стіл, хоч «desk» і синонім стола
+        others = set()
+        for t in self.schema.terms:
+            if path and (t.path == path or path.startswith(t.path + "/") or t.path.startswith(path + "/")):
+                for n in t.names:
+                    others |= taxonomy.words(n)
+        others -= mine
         with self._db() as db:
             picks = {uid: (n, bad) for uid, n, bad in db.execute(
                 "SELECT uid, n, bad FROM picks WHERE term=? AND kind=?", (term.lower(), kind))}
@@ -165,6 +174,7 @@ class AssetIndex:
                     if pk[1] > pk[0]:
                         continue                       # людина відкидала цей варіант для цієї потреби
                     h.score = (6 * bool(in_name) + 3 * bool(in_tags) + 8 * min(pk[0], 3)
+                               + 2 * len(qwords & nw) - 4 * bool(nw & others)
                                + (2 if h.path == path else 0) + depth * 0.5)
                     h.why = ("обирали раніше · " if pk[0] else "") + ("назва" if in_name else "теги" if in_tags else "тека")
                     hits.append(h)

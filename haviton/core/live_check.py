@@ -44,7 +44,9 @@ def _lib(c, query: str, kind: str) -> LiveResult:
     if not found:
         return LiveResult(False, f"{c.name}: за словом «{query}» нічого не знайшлося — можливо, ключ не той "
                                  "чи сервіс недоступний")
-    a = found[0]
+    from . import taxonomy
+    qw = taxonomy.words(query)
+    a = next((x for x in found if qw & taxonomy.words(x.name)), found[0])   # що назвою пасує — показати першим
     lines = [f"«{x.name}» · {x.author or '—'} · {x.license or 'ліцензія не вказана'}" for x in found[:3]]
     text = f"✓ {c.name} працює: знайдено «{a.name}» (шукали «{query}»)"
     return LiveResult(True, text, image=_thumb(a.thumb_url), audio=a.preview_url if kind == "sounds" else "",

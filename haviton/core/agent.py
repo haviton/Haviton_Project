@@ -1026,7 +1026,7 @@ class Agent:
         report = []
         for lib in libs:
             idx = AssetIndex(getattr(lib, "id", "") or str(getattr(lib, "name", "lib")), folder)
-            hits = idx.search(kind, path, names, term, limit=limit)
+            hits = idx.search(kind, path, names, term, limit=limit, query=query)
             fresh_live = 0
             if len(hits) < 3 and not idx.seeded_fresh(term, kind):
                 words_ = list(dict.fromkeys([query] + (t.en[:3] if t else [])))
@@ -1040,7 +1040,7 @@ class Agent:
                         break
                     idx.add(found, kind)
                     fresh_live += len(found)
-                    hits = idx.search(kind, path, names, term, limit=limit)
+                    hits = idx.search(kind, path, names, term, limit=limit, query=query)
                     if len(hits) >= 3:
                         break                              # досить — інші синоніми не питаємо
                 idx.mark_seeded(term, kind, fresh_live)
