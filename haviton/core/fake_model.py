@@ -127,6 +127,10 @@ def answer(system: str, prompt: str) -> str:
 ## Текстури
 - sand | пісок — земля біля маяка
 - wood | дерево — ящики
+
+## Звук і музика
+- music | calm sea adventure music loop | спокійна музика моря
+- splash | water splash | вода
 {extra}"""
 
     level = _tag(text, "level", "1")

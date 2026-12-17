@@ -211,6 +211,10 @@ class OpenverseConnector(Connector):
                       info=f"{r.get('source') or r.get('provider') or ''} · {ftype}")
             a.landing = str(r.get("foreign_landing_url") or "")
             a.ftype = ftype
+            try:
+                a.seconds = float(r.get("duration") or 0) / 1000.0     # Openverse дає мілісекунди
+            except (TypeError, ValueError):
+                a.seconds = 0.0
             out.append(a)
         return out
 

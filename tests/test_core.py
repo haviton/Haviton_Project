@@ -679,6 +679,62 @@ with _tf.TemporaryDirectory() as _d:
                                                           "design_text": "## Текстури\n- sand | пісок\n"})),
        "бібліотеки текстур вимкнені — сказано про це")
 
+# --- музика й звуки, які Haviton сам шукає в бібліотеках ---
+_ws = _ag.wanted_sounds("## Рівні\n1. Ліс\n\n## Звук і музика\n- music | calm forest music loop | спокійна\n"
+                        "- step | footsteps grass | кроки\n- dragon | roar\n")
+ok([w[0] for w in _ws] == ["music", "step"] and _ws[0][1] == "calm forest music loop", "звуки з дизайну (лише відомі події)")
+_wf = _ag.wanted_sounds("## Рівні\n1. Заєць збирає ромашки на лузі біля річки\n")
+ok(_wf[0][0] == "music" and "forest" in _wf[0][1] and ("step", "footsteps grass", "кроки") in _wf
+   and any(w[0] == "splash" for w in _wf), "старий дизайн — типові звуки за описом (луг → трава, річка → вода)")
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    from haviton.connectors.library import Asset as _A
+    class _FakeSnd:
+        def __init__(self, cid, name): self.id, self.name, self.calls = cid, name, []
+        def search(self, q, kind="sounds", limit=15, duration=None):
+            self.calls.append((q, duration))
+            if q == "nothing":
+                return []
+            secs = 60.0 if "music" in q else 1.0
+            return [_A(q.replace(" ", "_") + "_long", "too long", "sounds", "a", "CC0", seconds=999.0),
+                    _A(q.replace(" ", "_"), q, "sounds", "Автор", "CC0", seconds=secs),
+                    _A("nc", "nc", "sounds", "x", "CC BY-NC 4.0", seconds=secs)]
+        def download(self, asset, project_root):
+            f = _P(project_root) / "assets" / "sounds" / (asset.id + ".mp3")
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"ID3")
+            return [f]
+    class _FakeGen:
+        name = "ElevenLabs"
+        def generate(self, prompt, project_root, duration=None, **_k):
+            f = _P(project_root) / "assets" / "sounds" / "gen_jump.mp3"
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"ID3")
+            return [f]
+    fs, ov = _FakeSnd("freesound", "Freesound"), _FakeSnd("openverse", "Openverse")
+    ag = _ag.Agent.__new__(_ag.Agent)
+    ag._say = lambda *_a, **_k: None
+    st = {"root": str(root), "sounds": [], "sound_libs": [fs, ov], "sound_makers": [_FakeGen()],
+          "design_text": "## Звук і музика\n- music | calm music loop | музика\n- step | footsteps grass | кроки\n"
+                         "- jump | nothing | стрибок\n"}
+    lg = ag._fetch_sounds(st)
+    ok(st["sound_notes"]["music"]["source"] == "Openverse" and st["sound_notes"]["step"]["source"] == "Freesound",
+       "музику шукаємо спершу в Openverse, звуки — у Freesound")
+    ok(st["sound_notes"]["music"]["file"].endswith("calm_music_loop.mp3"), "задовгий і некомерційний — пропущено")
+    ok(fs.calls[0][1] == (0.05, 4) and st["sound_notes"]["jump"]["source"] == "ElevenLabs"
+       and any("згенеровано" in m for _, m in lg), "коротке для звуків; не знайшлося — згенеровано (з лімітом)")
+    ok((root / "design" / "sounds.json").is_file(), "записано, який звук до якої події")
+    fs.calls.clear(); ov.calls.clear()
+    st2 = dict(st, sound_notes=_ag.sound_notes(root))
+    ag._fetch_sounds(st2)
+    ok(not fs.calls and not ov.calls, "повторне будівництво не качає звуки вдруге")
+    g = root / "godot"
+    lvl, snd = {"music": "calm"}, {}
+    ag._auto_sounds(st2, g, lvl, snd)
+    ok(lvl["music"] == "res://assets/sounds/calm_music_loop.mp3" and snd.get("step", "").endswith("footsteps_grass.mp3")
+       and (g / "assets" / "sounds" / "calm_music_loop.mp3").is_file(), "музика й звуки самі підключені до рівня")
+    lvl2 = {"music": "res://assets/sounds/my.mp3"}
+    ag._auto_sounds(st2, g, lvl2, {"step": "res://x.mp3"})
+    ok(lvl2["music"] == "res://assets/sounds/my.mp3", "музику, яку вибрав ШІ, не перебиваємо")
+
 # --- аудит 4: розділи без джерел, рівні в один рядок, ліцензії моделей ---
 from haviton.core import story as _st
 _ch = _st.chapters("", "1. Нора 2. Поле 3. Темний ліс")

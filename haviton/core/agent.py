@@ -56,13 +56,20 @@ MODEL_LIBS = ("polypizza", "sketchfab", "polyhaven")   # у такому пор�
 MODEL_MAKERS = ("tripo", "meshy")       # платні генератори 3D-моделей — коли в бібліотеках не знайшлося
 TEXTURE_LIBS = ("ambientcg", "polyhaven")   # безкоштовні текстури (CC0): спершу ambientCG — у нього більше матеріалів
 MAX_TEX_FETCH = 6    # скільки текстур Haviton сам шукає й завантажує за одне будівництво
+SOUND_LIBS = ("freesound", "openverse")     # звуки: спершу Freesound (CC0), для музики — спершу Openverse (Jamendo)
+SOUND_MAKERS = ("elevenlabs",)              # генерує звук з опису, коли в бібліотеках не знайшлося (не музику)
+MAX_SOUND_FETCH = 8      # скільки звуків і музики Haviton сам шукає за одне будівництво
+MAX_SOUND_GENERATE = 3   # скільки звуків можна згенерувати в ElevenLabs за одне будівництво (кредити сервісу)
+SOUND_NOTES = "design/sounds.json"          # подія → файл: «step» → assets/sounds/footsteps_grass_123.mp3
+SOUND_TIME = {"music": (25, 300), "win": (0.3, 8), "lose": (0.3, 8)}    # секунди; решта — (0.05, 4)
+MUSIC_MAX_BYTES = 9_000_000
 TEXTURE_NOTES = "design/textures.json"    # що є що: «Tiles074» → «tiles · підлога кухні»
 # Якщо в дизайні немає «## Текстури» (старі ігри) — підбираємо за словами з опису рівнів.
 TEXTURE_HINTS = [
     (("кухн", "ванн", "плитк", "kitchen", "tiles"), "tiles", "плитка — підлога"),
     (("кімнат", "будин", "хат", "підлог", "паркет", "room", "house", "floor"), "wood floor", "дерев'яна підлога"),
     (("стін", "кімнат", "будин", "wall"), "plaster", "стіни"),
-    (("трав", "луг", "поле", "галяв", "сад", "парк", "grass", "meadow"), "grass", "трава — земля"),
+    (("трав", "луг", "луз", "поле", "полі", "галяв", "сад", "парк", "grass", "meadow"), "grass", "трава — земля"),
     (("ліс", "стежк", "forest", "path"), "ground", "лісова земля"),
     (("камін", "скел", "гор", "печер", "rock", "cave", "mountain"), "rock", "камінь"),
     (("пісок", "пляж", "пустел", "берег", "sand", "beach", "desert"), "sand", "пісок"),
@@ -154,6 +161,48 @@ def have_texture(textures: list[str], notes: dict, query: str) -> str:
 def texture_notes(root: Path) -> dict:
     try:
         data = json.loads((Path(root) / TEXTURE_NOTES).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def wanted_sounds(design_text: str) -> list[tuple[str, str, str]]:
+    """Розділ «## Звук і музика»: «- step | footsteps grass | кроки по траві» → [("step", "footsteps grass", …)].
+    Немає розділу (гра, задумана раніше) — типовий набір, підібраний за описом рівнів."""
+    events = ["music"] + SFX
+    m = re.search(r"^#{2,3}\s*Звук[^\n]*\n(.*?)(?=^#{1,3}\s|\Z)", design_text or "", re.M | re.S)
+    out: list[tuple[str, str, str]] = []
+    for line in (m.group(1) if m else "").splitlines():
+        parts = [x.strip(" `*") for x in re.sub(r"^\s*[-*•]\s*", "", line).split("|")]
+        if len(parts) >= 2 and parts[0].lower() in events and re.match(r"[A-Za-z]", parts[1]):
+            ev = parts[0].lower()
+            if ev not in {x[0] for x in out}:
+                out.append((ev, parts[1][:60].lower(), (parts[2] if len(parts) > 2 else "")[:60]))
+    if out or not (design_text or "").strip():
+        return out[:9]
+    low = design_text.lower()
+    place = ("forest" if re.search(r"ліс|forest|галяв|луг|луз|лук|поле|пол[іяю]|сад", low) else
+             "cave" if re.search(r"печер|підзем|cave", low) else
+             "castle" if re.search(r"замок|фортец|castle", low) else
+             "city" if re.search(r"міст|вулиц|city", low) else "")
+    mood = ("dark mystery" if re.search(r"таєм|темн|страш|mystery", low) else
+            "epic" if re.search(r"епіч|битв|героїч|epic", low) else "calm happy")
+    ground = "grass" if re.search(r"трав|ліс|луг|луз|лук|поле|пол[іяю]|сад|grass", low) else (
+        "snow" if re.search(r"сніг|зим", low) else "stone" if re.search(r"камін|печер|замок", low) else "")
+    out = [("music", f"{mood} {place} game music loop".replace("  ", " ").strip(), "музика рівня"),
+           ("step", f"footsteps {ground}".strip(), "кроки"),
+           ("jump", "cartoon jump", "стрибок"),
+           ("coin", "coin pickup", "підбирання"),
+           ("win", "victory jingle", "перемога"),
+           ("lose", "game over", "поразка")]
+    if re.search(r"вод|річк|озер|море|water|river", low):
+        out.append(("splash", "water splash", "вода"))
+    return out
+
+
+def sound_notes(root: Path) -> dict:
+    try:
+        data = json.loads((Path(root) / SOUND_NOTES).read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -325,6 +374,9 @@ class Agent:
             "textures": texture_files(root),
             "texture_notes": texture_notes(root),
             "texture_libs": self._model_libs(TEXTURE_LIBS),
+            "sound_notes": sound_notes(root),
+            "sound_libs": self._model_libs(SOUND_LIBS),
+            "sound_makers": self._model_libs(SOUND_MAKERS, "generate"),
             "skies": sorted(p.relative_to(root).as_posix() for p in (root / "assets" / "textures" / "sky").rglob("*")
                             if p.suffix.lower() in (".hdr", ".exr")) if (root / "assets" / "textures" / "sky").exists()
             else [], "root": str(root), "title": orc.project.name,
@@ -530,7 +582,12 @@ class Agent:
                   "Додай розділ «## Текстури»: 2–5 поверхонь рівнів (земля чи підлога, стіни, ящики…) — по одному "
                   "рядку «- англійське слово для пошуку | що це», напр. «- grass | трава — земля лісу», «- tiles | "
                   "плитка — підлога кухні», «- bricks | цегла — стіни замку», «- wood | дерево — ящики». Haviton сам "
-                  "завантажить ці текстури (ambientCG, Poly Haven) і дасть їх для будівництва.")
+                  "завантажить ці текстури (ambientCG, Poly Haven) і дасть їх для будівництва.\n"
+                  "Додай розділ «## Звук і музика»: рядки «- подія | англійський запит для пошуку | що це». Події: "
+                  "music (музика рівня, напр. «- music | calm forest adventure music loop | спокійна музика лісу»), "
+                  + ", ".join(SFX) + " (напр. «- step | footsteps grass | кроки по траві», «- coin | magic chime "
+                  "pickup | підбирання ромашки»). Лише ті події, що є в розділі. Haviton сам знайде звуки й музику "
+                  "(Freesound, Openverse) і підключить їх до гри.")
         if n > 1:
             prompt += ("\nМеню, налаштування, власник, попередження й загальні правила гри вже зроблені в розділі 1 — "
                        "не проєктуй їх. Продовжуй історію з того місця, де скінчився попередній розділ; герой, керування "
@@ -559,7 +616,9 @@ class Agent:
     # ---------------------------------------------------------------- Будівництво
     def _build_prompt(self, s: dict) -> str:
         assets_txt = "\n".join(f"- {Path(a).parent.name}: {a}" for a in s["assets"]) or "(немає)"
-        sounds_txt = "\n".join(f"- {Path(a).stem}" for a in s.get("sounds", [])) or "(немає — гра синтезує звуки сама)"
+        by_file = {str(v.get("file", "")): ev for ev, v in (s.get("sound_notes") or {}).items() if isinstance(v, dict)}
+        sounds_txt = "\n".join(f"- {Path(a).stem}" + (f" — {by_file[a]} (уже підключено)" if a in by_file else "")
+                               for a in s.get("sounds", [])) or "(немає — гра синтезує звуки сама)"
         notes = s.get("texture_notes") or {}
         textures_txt = "\n".join(
             f"- {Path(a).parent.name}" + (f" — {notes[Path(a).parent.name].get('why', '')}"
@@ -709,6 +768,112 @@ class Agent:
         s["assets"].sort()
         return log
 
+    def _fetch_sounds(self, s: dict) -> list[tuple[str, str]]:
+        """Шукає й завантажує музику й звуки з «## Звук і музика». Оновлює s["sounds"] і s["sound_notes"]."""
+        want = wanted_sounds(s.get("design_text", ""))
+        log: list[tuple[str, str]] = []
+        if not want:
+            return log
+        libs = s.get("sound_libs") or []
+        makers = s.get("sound_makers") or []
+        root = Path(s["root"])
+        notes = s.setdefault("sound_notes", {})
+        if not libs and not makers:
+            log.append(("info", "Звуки й музика: Freesound і Openverse вимкнені — гра синтезує їх сама"))
+            return log
+        from ..connectors.library import license_ok
+
+        def refresh() -> list[str]:
+            s["sounds"] = sorted(str(p.relative_to(root)).replace("\\", "/") for p in (root / "assets").rglob("*")
+                                 if p.suffix.lower() in SOUND_EXT) if (root / "assets").exists() else []
+            return s["sounds"]
+
+        got = generated = 0
+        for ev, query, why in want:
+            have = notes.get(ev) if isinstance(notes.get(ev), dict) else None
+            if have and have.get("file") in s.get("sounds", []) and have.get("query") == query:
+                continue
+            if got >= MAX_SOUND_FETCH:
+                break
+            lo, hi = SOUND_TIME.get(ev, (0.05, 4))
+            order = sorted(libs, key=lambda c: 0 if (c.id == "openverse") == (ev == "music") else 1)
+            done = False
+            for lib in order:
+                self._say(f"Будівництво · шукаю {'музику' if ev == 'music' else 'звук'} «{query}» у {lib.name}")
+                try:
+                    found = lib.search(query, "sounds", 15, duration=(lo, hi)) if lib.id == "freesound" \
+                        else lib.search(query, "sounds", 15)
+                except Exception as exc:  # noqa: BLE001
+                    log.append(("warn", f"{lib.name}: пошук «{query}» не вдався ({exc})"))
+                    continue
+                usable = [a for a in found if license_ok(a.license)
+                          and (not getattr(a, "seconds", 0) or lo <= a.seconds <= hi)]
+                for asset in usable[:2]:
+                    try:
+                        files = lib.download(asset, root)
+                    except Exception as exc:  # noqa: BLE001
+                        log.append(("warn", f"{lib.name}: «{asset.name}» не завантажився ({exc})"))
+                        continue
+                    f = next((Path(x) for x in files if Path(x).suffix.lower() in SOUND_EXT), None)
+                    if not f or not f.is_file():
+                        continue
+                    if f.stat().st_size > (MUSIC_MAX_BYTES if ev == "music" else 2_000_000):
+                        f.unlink(missing_ok=True)          # завеликий для гри на планшеті — беремо інший
+                        continue
+                    refresh()
+                    rel = f.resolve().relative_to(root.resolve()).as_posix()
+                    if rel not in s["sounds"]:
+                        continue
+                    notes[ev] = {"file": rel, "query": query, "why": why, "source": lib.name, "name": asset.name,
+                                 "author": asset.author, "license": asset.license}
+                    log.append(("ok", f"{'Музика' if ev == 'music' else 'Звук «' + ev + '»'} ({why or query}) — "
+                                      f"«{asset.name}» з {lib.name}, {asset.license or 'ліцензія у титрах'}"))
+                    got += 1
+                    done = True
+                    break
+                if done:
+                    break
+            if not done and ev != "music" and makers and generated < MAX_SOUND_GENERATE:
+                maker = makers[0]
+                self._say(f"Будівництво · генерую звук «{query}» у {maker.name}")
+                try:
+                    files = maker.generate(query, root, duration=min(hi, 3.0))
+                    f = Path(files[0]) if files else None
+                    if f and f.is_file():
+                        refresh()
+                        notes[ev] = {"file": f.resolve().relative_to(root.resolve()).as_posix(), "query": query,
+                                     "why": why, "source": maker.name, "name": query}
+                        generated += 1
+                        got += 1
+                        done = True
+                        log.append(("ok", f"Звук «{ev}» ({why or query}) згенеровано в {maker.name} — витрачено "
+                                          f"кредити сервісу ({generated} з {MAX_SOUND_GENERATE} за це будівництво)"))
+                except Exception as exc:  # noqa: BLE001
+                    log.append(("warn", f"{maker.name}: звук «{query}» не згенерувався ({exc})"))
+            if not done:
+                log.append(("info", f"{'Музику' if ev == 'music' else 'Звук «' + ev + '»'} «{query}» не знайдено — "
+                                    "гра синтезує сама"))
+        if got:
+            path = root / SOUND_NOTES
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
+        return log
+
+    def _auto_sounds(self, s: dict, godot_dir: Path, lvl: dict, sounds: dict) -> None:
+        """Підключає знайдені звуки й музику там, де ШІ не назвав свої (музика-настрій → справжня музика)."""
+        notes = s.get("sound_notes") or {}
+        for ev, info in notes.items():
+            if not isinstance(info, dict) or info.get("file") not in s.get("sounds", []):
+                continue
+            ref = self._sound_ref(s, godot_dir, Path(str(info["file"])).stem)
+            if not ref:
+                continue
+            if ev == "music":
+                if not str(lvl.get("music", "")).startswith("res://"):
+                    lvl["music"] = ref
+            elif ev in SFX and ev not in sounds:
+                sounds[ev] = ref
+
     def _fetch_textures(self, s: dict) -> list[tuple[str, str]]:
         """Шукає й завантажує текстури з «## Текстури» (ambientCG, Poly Haven). Оновлює s["textures"]."""
         libs = s.get("texture_libs") or []
@@ -786,6 +951,7 @@ class Agent:
                 rebuild = bad & rebuild or rebuild
         fetch_log = self._fetch_models(s)          # моделі з «## Моделі» — самі з бібліотек, до запиту до ШІ
         fetch_log += self._fetch_textures(s)       # текстури з «## Текстури» — так само, самі
+        fetch_log += self._fetch_sounds(s)         # музика й звуки з «## Звук і музика» — так само, самі
         try:
             manual = json.loads((Path(s["root"]) / "design" / "manual_edits.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -924,6 +1090,7 @@ class Agent:
                 path = self._sound_ref(s, godot_dir, str(ref))
                 if name in SFX and path and name not in sounds:
                     sounds[name] = path
+            self._auto_sounds(s, godot_dir, lvl, sounds)
             levels.append(lvl)
             # кожен рівень зберігаємо одразу: після збою агент продовжить з наступного, а не почне знову
             self._save_partial(godot_dir, s, before + levels + prev[li:] + after,

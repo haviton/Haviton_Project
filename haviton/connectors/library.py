@@ -41,6 +41,7 @@ class Asset:
     preview_url: str = ""
     info: str = ""
     faces: int = 0            # граней/трикутників, якщо бібліотека їх повідомляє (0 — невідомо)
+    seconds: float = 0.0      # тривалість звуку, якщо бібліотека її повідомляє (0 — невідомо)
 
 
 # Ліцензії, з якими модель не можна брати автоматично: лише некомерційне чи без змін
@@ -186,29 +187,35 @@ class FreesoundConnector(Connector):
             return CheckResult(Status.NOT_CONFIGURED, "Вставте безкоштовний ключ Freesound")
         return CheckResult(Status.READY, "Ключ є")
 
-    def _search_url(self, path: str, query: str, limit: int) -> str:
+    def _search_url(self, path: str, query: str, limit: int, duration=None) -> str:
         params = {"query": query, "token": self.value("api_key"), "page_size": limit,
                   "fields": "id,name,username,license,duration,previews,tags"}
+        flt = []
         if self.value("only_cc0").strip().lower().startswith("т"):
-            params["filter"] = 'license:"Creative Commons 0"'
+            flt.append('license:"Creative Commons 0"')
+        if duration:                          # (від, до) секунд — коротке для звуків, довге для музики
+            flt.append(f"duration:[{float(duration[0]):g} TO {float(duration[1]):g}]")
+        if flt:
+            params["filter"] = " ".join(flt)
         return f"https://freesound.org/apiv2/{path}?{urlencode(params)}"
 
-    def search(self, query: str, kind: str = "sounds", limit: int = 30) -> list[Asset]:
+    def search(self, query: str, kind: str = "sounds", limit: int = 30, duration=None) -> list[Asset]:
         if not self.value("api_key"):
             raise RuntimeError("Вставте ключ Freesound у налаштуваннях роз'єму")
         try:
-            data = _get(self._search_url("search/", query, limit))
+            data = _get(self._search_url("search/", query, limit, duration))
         except HTTPError as exc:
             if exc.code != 404:
                 raise
-            data = _get(self._search_url("search/text/", query, limit))   # старіша адреса
+            data = _get(self._search_url("search/text/", query, limit, duration))   # старіша адреса
         out = []
         for r in data.get("results", []):
             lic = r.get("license", "")
             lic_short = "CC0" if "zero" in lic or "publicdomain" in lic else ("CC-BY" if "/by/" in lic else lic)
             out.append(Asset(str(r["id"]), r.get("name", ""), "sounds", r.get("username", ""), lic_short,
                              preview_url=r.get("previews", {}).get("preview-hq-mp3", ""),
-                             info=f"{r.get('duration', 0):.1f} с · " + ", ".join(r.get("tags", [])[:5])))
+                             info=f"{r.get('duration', 0):.1f} с · " + ", ".join(r.get("tags", [])[:5]),
+                             seconds=float(r.get("duration") or 0)))
         return out
 
     def download(self, asset: Asset, project_root: Path) -> list[Path]:
