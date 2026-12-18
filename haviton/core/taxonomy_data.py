@@ -123,6 +123,8 @@ TREE: dict[str, list[str]] = {
         "меч: sword, blade", "щит: shield", "лук: bow, crossbow", "стріла: arrow", "сокира: axe", "молот: hammer",
         "спис: spear", "палиця: staff, wand, stick", "лопата: shovel", "кирка: pickaxe", "пилка: saw", "граблі: rake",
         "вудка: fishing rod", "бомба: bomb", "пістолет: pistol, gun", "гвинтівка: rifle",
+        "булава: mace, flail, club, morning star", "кинджал: dagger, knife blade", "зброя: weapon, weapons",
+        "обладунок: armor, armour, helmet",
     ],
     "model/предмети/їжа": [
         "хліб: bread, loaf", "сир: cheese", "торт: cake", "піца: pizza", "м'ясо: meat, ham", "яйце: egg", "мед: honey",
