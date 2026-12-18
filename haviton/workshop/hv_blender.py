@@ -219,6 +219,8 @@ def mirror_x(objs) -> None:
 # Анімації з назвами idle / walk / run / jump / attack — гра сама вмикає їх, коли персонаж стоїть, іде, біжить…
 HUMAN_PARTS = ("head", "arm_l", "arm_r", "leg_l", "leg_r")
 BEAST_PARTS = ("head", "tail", "leg_fl", "leg_fr", "leg_bl", "leg_br")
+BIRD_PARTS = ("head", "tail", "wing_l", "wing_r", "leg_l", "leg_r")
+PARTS = {"human": HUMAN_PARTS, "beast": BEAST_PARTS, "bird": BIRD_PARTS, "roll": (), "hop": ()}
 _living: dict = {}
 
 
@@ -242,13 +244,18 @@ def _box_of(objs):
 
 
 def living(kind: str = "людина") -> None:
-    """Позначка: ця модель жива (людина / чотирилапе) — finish() додасть скелет і рухи."""
-    _living["kind"] = "beast" if kind.startswith(("чотири", "звір", "тварин", "beast", "quad")) else "human"
+    """Позначка: модель жива — finish() додасть скелет і рухи. Види: людина, чотирилапе, птах,
+    котиться (Колобок, м'ячик), стрибає (без рук і ніг: ожила піч, лялька, грибок)."""
+    k = kind.lower()
+    _living["kind"] = ("beast" if k.startswith(("чотири", "звір", "тварин", "beast", "quad")) else
+                       "bird" if k.startswith(("птах", "bird")) else
+                       "roll" if k.startswith(("котит", "roll")) else
+                       "hop" if k.startswith(("стриба", "інше", "hop", "без")) else "human")
 
 
 def _rig(name: str) -> None:
     kind = _living.get("kind", "human")
-    parts = HUMAN_PARTS if kind == "human" else BEAST_PARTS
+    parts = PARTS.get(kind, HUMAN_PARTS)
     meshes = [ob for ob in bpy.context.scene.objects if ob.type == "MESH" and not ob.name.startswith("hv_")]
     if not meshes:
         return
@@ -267,7 +274,11 @@ def _rig(name: str) -> None:
     for part, obs in groups.items():
         a, b = _box_of(obs)
         cx, cy = (a.x + b.x) / 2, (a.y + b.y) / 2
-        if part.startswith(("leg", "arm")):
+        if part.startswith(("wing",)):
+            inner = a.x if abs(a.x) < abs(b.x) else b.x                         # крило від плеча назовні
+            outer = b.x if inner == a.x else a.x
+            piv[part] = (Vector((inner, cy, (a.z + b.z) / 2)), Vector((outer, cy, (a.z + b.z) / 2)))
+        elif part.startswith(("leg", "arm")):
             piv[part] = (Vector((cx, cy, b.z)), Vector((cx, cy, a.z)))          # плече/стегно → кисть/стопа
         elif part == "head":
             piv[part] = (Vector((cx, cy, a.z)), Vector((cx, cy, b.z)))          # шия → маківка
@@ -283,7 +294,7 @@ def _rig(name: str) -> None:
     bpy.ops.object.mode_set(mode="EDIT")
     eb = arm_data.edit_bones
     root = eb.new("body")
-    hip = lo.z + height * (0.45 if kind == "human" else 0.5)
+    hip = lo.z + height * {"human": 0.45, "roll": 0.5, "hop": 0.0}.get(kind, 0.5)
     root.head = Vector((0, 0, hip))
     root.tail = Vector((0, 0, hip + height * 0.25))
     for part, (h, t) in piv.items():
@@ -313,7 +324,7 @@ def _rig(name: str) -> None:
     _animate(arm, kind, height)
 
 
-def _key(arm, frame, rots: dict, lift: float = 0.0):
+def _key(arm, frame, rots: dict, lift: float = 0.0, squash: float = 1.0):
     for bone, (rx, ry, rz) in rots.items():
         pb = arm.pose.bones.get(bone)
         if pb is None:
@@ -325,18 +336,20 @@ def _key(arm, frame, rots: dict, lift: float = 0.0):
     if pb is not None:
         pb.location = Vector((0, lift, 0))          # Y кістки тулуба дивиться вгору
         pb.keyframe_insert("location", frame=frame)
+        pb.scale = Vector((1 / squash ** 0.5, squash, 1 / squash ** 0.5))   # сплющити/витягнути (Y — угору)
+        pb.keyframe_insert("scale", frame=frame)
 
 
-def _clip(arm, name, frames: list) -> None:
+def _clip(arm, name, frames: list, linear: bool = False) -> None:
     act = bpy.data.actions.new(name)
     act.use_fake_user = True
     arm.animation_data_create()
     arm.animation_data.action = act
-    for f, rots, lift in frames:
-        _key(arm, f, rots, lift)
+    for fr in frames:
+        _key(arm, fr[0], fr[1], fr[2], fr[3] if len(fr) > 3 else 1.0)
     for fc in act.fcurves:
         for kp in fc.keyframe_points:
-            kp.interpolation = "BEZIER"
+            kp.interpolation = "LINEAR" if linear else "BEZIER"
     track = arm.animation_data.nla_tracks.new()
     track.name = name
     track.strips.new(name, int(frames[0][0]), act)
@@ -359,6 +372,37 @@ def _animate(arm, kind: str, height: float) -> None:
         _clip(arm, "jump", [(1, *pose(-20, 0, 0, 0)), (6, *pose(25, 0, 0, 150, b * 3)), (14, *pose(10, 0, 0, 120))])
         atk = {**z, "arm_r": (-120, 0, 0)}
         _clip(arm, "attack", [(1, z, 0.0), (5, atk, 0.0), (9, {**z, "arm_r": (40, 0, 0)}, 0.0), (14, z, 0.0)])
+    elif kind == "bird":
+        def bird(leg=0, flap=0, head=0, tail=0, lift=0.0):
+            return {**z, "leg_l": (leg, 0, 0), "leg_r": (-leg, 0, 0), "wing_l": (0, flap, 0),
+                    "wing_r": (0, -flap, 0), "head": (head, 0, 0), "tail": (tail, 0, 0)}, lift
+        _clip(arm, "idle", [(1, *bird(0, 0, -6, 4)), (14, *bird(0, 5, 10, -4, b)), (28, *bird(0, 0, -6, 4))])
+        _clip(arm, "walk", [(1, *bird(30, 5, 10)), (7, *bird(0, 0, -10, 0, b * 2)), (13, *bird(-30, 5, 10)),
+                            (19, *bird(0, 0, -10, 0, b * 2)), (25, *bird(30, 5, 10))])
+        _clip(arm, "run", [(1, *bird(40, 50, 5)), (4, *bird(0, -30, 5, 0, b * 6)), (7, *bird(-40, 50, 5)),
+                           (10, *bird(0, -30, 5, 0, b * 6)), (13, *bird(40, 50, 5))])
+        _clip(arm, "jump", [(1, *bird(0, 60)), (4, *bird(0, -40, 0, 0, b * 4)), (7, *bird(0, 60, 0, 0, b * 6)),
+                            (10, *bird(0, -40))])
+        _clip(arm, "attack", [(1, *bird()), (4, *bird(0, 20, 45)), (8, *bird(0, 0, -10)), (12, *bird())])
+    elif kind == "roll":
+        def roll(turn=0.0, lift=0.0, sq=1.0):
+            return {**z, "body": (turn, 0, 0)}, lift, sq
+        _clip(arm, "idle", [(1, *roll(0, 0, 1.0)), (15, *roll(-4, b, 0.94)), (30, *roll(0, 0, 1.0))])
+        _clip(arm, "walk", [(1, *roll(0)), (9, *roll(-90, b)), (17, *roll(-180)), (25, *roll(-270, b)),
+                            (33, *roll(-360))], linear=True)
+        _clip(arm, "run", [(1, *roll(0)), (5, *roll(-90, b * 2)), (9, *roll(-180)), (13, *roll(-270, b * 2)),
+                           (17, *roll(-360))], linear=True)
+        _clip(arm, "jump", [(1, *roll(0, 0, 0.8)), (5, *roll(-30, b * 6, 1.15)), (12, *roll(0, 0, 1.0))])
+        _clip(arm, "attack", [(1, *roll()), (5, *roll(-25, 0, 0.85)), (9, *roll(15, 0, 1.1)), (13, *roll())])
+    elif kind == "hop":
+        def hop(lean=0.0, lift=0.0, sq=1.0, sway=0.0):
+            return {**z, "body": (lean, 0, sway)}, lift, sq
+        _clip(arm, "idle", [(1, *hop(0, 0, 1.0, -3)), (18, *hop(0, 0, 0.95, 3)), (36, *hop(0, 0, 1.0, -3))])
+        _clip(arm, "walk", [(1, *hop(-6, 0, 0.85)), (6, *hop(-8, b * 8, 1.1)), (12, *hop(-6, 0, 0.85)),
+                            (17, *hop(-8, b * 8, 1.1)), (23, *hop(-6, 0, 0.85))])
+        _clip(arm, "run", [(1, *hop(-12, 0, 0.8)), (4, *hop(-14, b * 12, 1.15)), (8, *hop(-12, 0, 0.8))])
+        _clip(arm, "jump", [(1, *hop(0, 0, 0.7)), (5, *hop(0, b * 14, 1.25)), (12, *hop(0, 0, 1.0))])
+        _clip(arm, "attack", [(1, *hop()), (5, *hop(-25, 0, 0.9)), (9, *hop(15, 0, 1.1)), (13, *hop())])
     else:
         def gait(a, tail=0, head=0, lift=0.0):
             return {**z, "leg_fl": (a, 0, 0), "leg_br": (a, 0, 0), "leg_fr": (-a, 0, 0), "leg_bl": (-a, 0, 0),

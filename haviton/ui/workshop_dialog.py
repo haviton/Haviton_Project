@@ -56,7 +56,8 @@ class WorkshopDialog(QDialog):
         self.for_what.setPlaceholderText("Для чого (необов'язково)")
         row.addWidget(self.for_what, 2)
         self.alive = QComboBox()
-        self.alive.addItems(["Річ (без руху)", "🧍 Живий: людина", "🐺 Живий: чотирилапе"])
+        self.alive.addItems(["Річ (без руху)", "🧍 Живий: людина", "🐺 Живий: чотирилапе", "🐦 Живий: птах",
+                             "⚪ Живий: котиться", "🦘 Живий: стрибає (без рук і ніг)"])
         self.alive.setToolTip("Живий об'єкт: Blender додасть скелет і рухи — стоїть, іде, біжить, стрибає, замах. "
                               "Для персонажів і тварин вмикається сам.")
         row.addWidget(self.alive)
@@ -189,7 +190,7 @@ class WorkshopDialog(QDialog):
         def say(t):
             self._status = t
 
-        alive = {1: "людина", 2: "чотирилапе"}.get(self.alive.currentIndex(), "")
+        alive = {i + 1: k for i, k in enumerate(workshop.MOTION)}.get(self.alive.currentIndex(), "")
 
         def job():
             return workshop.build(ask_fn, exe, self.query, self.why, out, style, feedback=feedback, prev_script=prev,
@@ -216,8 +217,8 @@ class WorkshopDialog(QDialog):
         self.why = self.for_what.text().strip()
         if self.query and self.alive.currentIndex() == 0:
             kind = workshop.living_kind(self.query)       # персонаж чи тварина — живий сам
-            if kind:
-                self.alive.setCurrentIndex(1 if kind == "людина" else 2)
+            if kind in workshop.MOTION:
+                self.alive.setCurrentIndex(workshop.MOTION.index(kind) + 1)
         if self.query:
             self.result = None
             self._start()

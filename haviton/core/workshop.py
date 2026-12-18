@@ -39,10 +39,12 @@ hip_roof(name, width, depth, height, (низ даху), mat, overhang=0.35, ridg
 gable_roof(name, width, depth, height, (низ даху), mat, overhang=0.15, thickness=0.08)        — двосхилий
 tree(name, (основа), height=4.0, kind="листяне"|"ялинка")
 mirror_x([об'єкти])                            — дзеркальні копії праворуч (вікна, віконниці; arm_l → arm_r)
-living("людина" | "чотирилапе")                — ЖИВА модель: скелет і рухи (idle, walk, run, jump, attack) зробить
-                                                 бібліотека сама за назвами частин:
+living("людина" | "чотирилапе" | "птах" | "котиться" | "стрибає") — ЖИВА модель: скелет і рухи (idle, walk,
+                                                 run, jump, attack) бібліотека зробить сама за назвами частин:
    людина: head…, arm_l…, arm_r…, leg_l…, leg_r… (усе інше — тулуб: сукня, пояс, кошик у руці → arm_r_basket)
    чотирилапе: head…, tail…, leg_fl…, leg_fr…, leg_bl…, leg_br… (передні/задні, ліві/праві)
+   птах: head…, tail…, wing_l…, wing_r…, leg_l…, leg_r…
+   котиться (Колобок, м'яч) і стрибає (без рук і ніг: ожила піч, лялька, гриб) — назви частин будь-які
 finish(NAME, OUT)                              — ОСТАННІМ рядком: експорт .glb і знімки
 Палітра: {palette}"""
 
@@ -96,11 +98,31 @@ def suits(query: str, schema=None) -> bool:
     return bool(str(query or "").strip())
 
 
-def living_kind(query: str, schema=None) -> str:
-    """«людина» / «чотирилапе» для персонажів і тварин (їм потрібні скелет і рухи), інакше ""."""
+MOTION = ("людина", "чотирилапе", "птах", "котиться", "стрибає")
+
+
+def motion_from(why: str) -> str | None:
+    """Позначка ШІ з дизайну: «… | живий: птах» → «птах»; «… | річ» → "" (точно нерухома); немає позначки → None."""
+    low = str(why or "").lower()
+    m = re.search(r"живий\W{0,3}(людина|чотирилап\w*|птах|котиться|стрибає)", low)
+    if m:
+        k = m.group(1)
+        return "чотирилапе" if k.startswith("чотирилап") else k
+    if re.search(r"(^|\|)\s*(річ|неживий|нерухом)", low):
+        return ""
+    return None
+
+
+def living_kind(query: str, schema=None, why: str = "") -> str:
+    """Як рухається модель: позначка ШІ з дизайну (вона розуміє казку), інакше — словник Haviton за назвою."""
+    mark = motion_from(why)
+    if mark is not None:
+        return mark
     from .agent import animal_kind
     if animal_kind(query):
-        return "чотирилапе" if animal_kind(query) not in ("bird", "fish", "snake") else ""
+        k = animal_kind(query)
+        return "птах" if k in ("bird", "chicken", "duck", "owl", "crow", "rooster") else \
+            "" if k in ("fish", "snake") else "чотирилапе"
     try:
         if schema is None:
             from .taxonomy import schema as _schema
@@ -122,6 +144,13 @@ ALIVE_RULES = {
                "окремими частинами з префіксами arm_l / arm_r / leg_l / leg_r (від плеча/стегна донизу, разом із "
                "кистю, взуттям і тим, що в руці: arm_r_basket), голову й усе на ній — head_… (head_hat, head_hair). "
                "Тулуб, одяг, пояс — будь-які інші назви. arm_l і leg_l — з боку x > 0, arm_r і leg_r — з боку x < 0."),
+    "птах": ("Це ЖИВА модель (птах): другим рядком після reset виклич living(\"птах\"). Тіло вздовж Y, дзьоб до −Y. "
+             "Крила — окремими частинами wing_l (x > 0) і wing_r (x < 0), складені вздовж тіла; лапки — leg_l / leg_r; "
+             "голова, дзьоб, гребінець — head_…; хвіст — tail_…"),
+    "котиться": ("Це ЖИВА модель, що котиться (як Колобок): другим рядком після reset виклич living(\"котиться\"). "
+                 "Кругла, центр на висоті половини зросту, обличчя (очі, рот) — на боці −Y. Назви частин будь-які."),
+    "стрибає": ("Це ЖИВА модель без рук і ніг (рухається підскоками): другим рядком після reset виклич "
+                "living(\"стрибає\"). Стоїть на землі, обличчя чи перед — до −Y. Назви частин будь-які."),
     "чотирилапе": ("Це ЖИВА модель (чотирилапа тварина): другим рядком після reset виклич living(\"чотирилапе\"). "
                    "Тіло вздовж осі Y, морда до −Y. Лапи — окремими частинами leg_fl / leg_fr (передні), leg_bl / "
                    "leg_br (задні), від тулуба донизу до землі; голова й вуха — head_…; хвіст — tail_…"),

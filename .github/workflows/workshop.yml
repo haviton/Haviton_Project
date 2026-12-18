@@ -27,7 +27,7 @@ jobs:
           HV_OUT: ${{ github.workspace }}/workshop_out
         run: |
           mkdir -p "$HV_OUT"
-          for s in mazanka krynytsia tyn divchynka vovk dvir; do
+          for s in mazanka krynytsia tyn divchynka vovk kolobok piven dvir; do
             start=$(date +%s)
             "$BLENDER" -b --factory-startup --python tests/workshop/$s.py 2>&1 | grep -E "HV_WORKSHOP|Error|Traceback|line [0-9]+" | head -20
             echo "$s: $(( $(date +%s) - start )) с" | tee -a "$HV_OUT/times.txt"

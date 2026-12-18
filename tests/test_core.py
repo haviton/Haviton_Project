@@ -1440,6 +1440,13 @@ with _tf.TemporaryDirectory() as _d:
         _ws.build(lambda sy, m: (_asks.append(m[0]["content"]) or ""), "blender", "сірий вовк", "", _P(_d) / "o2",
                   tries=1, look_rounds=0, alive="чотирилапе")
         ok("living(" in _asks[-1] and "leg_fl" in _asks[-1], "живому — правила частин для скелета")
+        ok(_ws.living_kind("kolobok bun", None, "Колобок — герой | живий: котиться") == "котиться"
+           and _ws.living_kind("talking stove", None, "піч | живий: стрибає") == "стрибає"
+           and _ws.living_kind("grey wolf", None, "вовк | річ") == ""
+           and _ws.living_kind("kolobok bun") == "",
+           "ШІ з дизайну вирішує, хто живий і як рухається (Колобок котиться, піч стрибає)")
+        _md = _ag.wanted_models("## Моделі\n- kolobok bun | Колобок — герой | живий: котиться\n")
+        ok(_md == [("kolobok bun", "Колобок — герой | живий: котиться")], f"позначка руху з дизайну не губиться: {_md}")
         _asks.clear()
         r = _ws.build(_ask, "blender", "stone well", "криниця в селі", _P(_d) / "out", see=_see)
         ok(r.ok and len(_runs) == 3 and "NameError" in _asks[1] and "дах вищий" in _asks[2] and _seen == [3],

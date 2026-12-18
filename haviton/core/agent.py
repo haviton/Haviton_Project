@@ -275,7 +275,9 @@ def wanted_models(design_text: str) -> list[tuple[str, str]]:
         if mm:
             q = mm.group(1).strip().lower()
             if q not in {x[0] for x in out}:
-                out.append((q, mm.group(2).strip()[:80]))
+                cols = [c.strip() for c in mm.group(2).strip().split("|")]
+                why = cols[0][:80] + (" | " + cols[-1][:30] if len(cols) > 1 else "")   # «… | живий: птах» лишається
+                out.append((q, why))
     return out[:16]
 
 
@@ -806,9 +808,13 @@ class Agent:
                   + ("1–2 рівні (перший розділ — вступний, коротший)" if n == 1 else "1–3 рівні") +
                   ". Коротко й конкретно, щоб за ним можна було збудувати сцену.\n"
                   "Додай ще розділ «## Моделі»: хто й що з'являється в рівнях — герой, вороги, персонажі, важливі "
-                  "предмети — по одному рядку «- англійська назва для пошуку | хто це», напр. «- rabbit | заєць — "
-                  "герой», «- fox | лисиця — ворог», «- carrot | морква — предмет». Haviton сам знайде ці 3D-моделі в "
-                  "безкоштовних бібліотеках; героя й ворогів-тварин гра вміє намалювати й без моделей.\n"
+                  "предмети, будівлі й речі світу — по одному рядку «- англійська назва | хто це | як рухається». "
+                  "Як рухається: «живий: людина», «живий: чотирилапе», «живий: птах», «живий: котиться» (Колобок, "
+                  "м'яч), «живий: стрибає» (без рук і ніг: ожила піч, лялька) або «річ» (не рухається сама). Думай за "
+                  "казкою: якщо в історії річ оживає й говорить — вона жива. Напр. «- kolobok bun | Колобок — герой | "
+                  "живий: котиться», «- grey wolf | сірий вовк — ворог | живий: чотирилапе», «- talking stove | піч, "
+                  "що говорить | живий: стрибає», «- stone well | криниця | річ». Haviton сам збудує ці моделі "
+                  "(живим — зі скелетом і рухами) чи знайде в бібліотеках.\n"
                   "Додай розділ «## Текстури»: 2–5 поверхонь рівнів (земля чи підлога, стіни, ящики…) — по одному "
                   "рядку «- англійське слово для пошуку | що це», напр. «- grass | трава — земля лісу», «- tiles | "
                   "плитка — підлога кухні», «- bricks | цегла — стіни замку», «- wood | дерево — ящики». Haviton сам "
@@ -1580,7 +1586,7 @@ class Agent:
                     r = ask_images(prov, model, key, "Ти художник ігор.", prompt, images, max_tokens=300)
                     return r.text if r.ok else ""
             self._say(f"Будівництво · Майстерня Blender робить «{query}»")
-            alive = workshop.living_kind(query, self._schema(s))
+            alive = workshop.living_kind(query, self._schema(s), why)
             res = workshop.build(ask_fn, self._workshop_exe(s), query, why, root / "agent" / "workshop", style,
                                  see=see_fn, say=self._say, alive=alive)
         except Exception as exc:  # noqa: BLE001
@@ -1595,7 +1601,7 @@ class Agent:
         self._note_model(s, rel, query, why, workshop.CREDIT, res.name)
         extra = f"; око агента: {res.notes[-1]}" if res.notes else ""
         log.append(("ok", f"Модель «{query}» ({why}) — зроблено в Майстерні Blender за {res.seconds:.0f} с"
-                          + (" — жива: скелет і рухи" if alive else "") + ", "
+                          + (f" — жива ({alive}): скелет і рухи" if alive else "") + ", "
                           f"{res.triangles} трикутників, розмір {' × '.join(str(v) for v in res.size_m)} м{extra}"))
         return rel
 
