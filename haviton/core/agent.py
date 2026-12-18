@@ -1165,7 +1165,7 @@ class Agent:
         style = str((s.get("passport_values") or {}).get("visual_style") or "low poly, мультяшний")
         checked: list = []
         keep: list = []
-        for rnd in range(2):                      # дві хвилі по 6: усіх забраковано — дивимось наступних
+        for _wave in range(2):                    # дві хвилі по 6: усіх забраковано — дивимось наступних
             shown, images = [], []
             for c in cands:
                 if len(shown) >= 6:

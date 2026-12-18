@@ -1,0 +1,43 @@
+name: Майстерня Blender (проба)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [haviton-station]
+
+permissions:
+  contents: write
+
+jobs:
+  workshop:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[blender]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Blender 4.2 LTS
+        run: |
+          wget -q https://download.blender.org/release/Blender4.2/blender-4.2.3-linux-x64.tar.xz -O b.tar.xz
+          tar -xf b.tar.xz
+          echo "BLENDER=$PWD/blender-4.2.3-linux-x64/blender" >> $GITHUB_ENV
+          sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libxkbcommon0 libsm6 > /dev/null
+      - name: Агент будує моделі світу (хата, криниця, тин) і двір
+        env:
+          HV_LIB: ${{ github.workspace }}/haviton/workshop
+          HV_OUT: ${{ github.workspace }}/workshop_out
+        run: |
+          mkdir -p "$HV_OUT"
+          for s in mazanka krynytsia tyn dvir; do
+            start=$(date +%s)
+            "$BLENDER" -b --factory-startup --python tests/workshop/$s.py 2>&1 | grep -E "HV_WORKSHOP|Error|Traceback|line [0-9]+" | head -20
+            echo "$s: $(( $(date +%s) - start )) с" | tee -a "$HV_OUT/times.txt"
+          done
+          ls -la "$HV_OUT"
+      - name: Зберегти результат у гілку workshop
+        if: always()
+        run: |
+          dir="$RUNNER_TEMP/rep"; git init -q -b workshop "$dir"
+          cp -r workshop_out/* "$dir/" 2>/dev/null || echo "порожньо" > "$dir/empty.txt"
+          git -C "$dir" add -A
+          git -C "$dir" -c user.name="haviton-bot" -c user.email="haviton@users.noreply.github.com" commit -q -m "workshop ${{ github.run_number }}"
+          git -C "$dir" push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" workshop
