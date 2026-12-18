@@ -113,7 +113,8 @@ def compose(ag, s: dict, pdir: Path) -> tuple[dict, list[dict]]:
         items.append({"kind": "texture", "what": "земля", "name": wanted_tex[0][0], "ok": False,
                       "on_frame": "земля — звичайний колір"})
     # --- інші текстури: кубики з текстурою, підписані
-    have_tex = {Path(t).parent.name: t for t in s.get("textures", [])}
+    from .agent import tex_folder
+    have_tex = {tex_folder(t): t for t in s.get("textures", [])}
     x = -4.5
     lift = 0.0
     for ti, (query, why) in enumerate(wanted_tex):

@@ -1343,4 +1343,21 @@ with _tf.TemporaryDirectory() as _d:
     ok([f.name for f in _sf(_d, 1)] == ["ch1_l1_hero.png", "ch1_l1_top.png"] and _sf(None, 1) == [],
        "на картці Оцінки — знімки саме цього розділу")
 
+# --- текстури Poly Haven лежать у <назва>/textures/ — тека має називатися <назва>, а не «textures» ---
+from haviton.core.agent import tex_folder as _tf_, texture_files as _tfs
+ok(_tf_("assets/textures/wood_planks_dirt/textures/wood_planks_dirt_diff_1k.jpg") == "wood_planks_dirt"
+   and _tf_("assets/textures/Plaster001/Plaster001_Color.jpg") == "Plaster001", "тека текстури — за назвою ресурсу")
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    for f in ("thatch_roof_angled", "wood_planks_dirt"):
+        (root / "assets" / "textures" / f / "textures").mkdir(parents=True)
+        (root / "assets" / "textures" / f / "textures" / f"{f}_diff_1k.jpg").write_bytes(b"x")
+    st = {"root": str(root), "textures": _tfs(root)}
+    ag = _ag.Agent.__new__(_ag.Agent)
+    r1 = ag._texture_ref(st, root / "godot", "thatch_roof_angled")
+    r2 = ag._texture_ref(st, root / "godot", "wood_planks_dirt")
+    ok(r1.endswith("thatch_roof_angled.jpg") and r2.endswith("wood_planks_dirt.jpg") and r1 != r2,
+       f"дві текстури Poly Haven не затирають одна одну: {r1} {r2}")
+    ok(_ag.have_texture(st["textures"], {}, "wood planks") == "wood_planks_dirt", "текстуру Poly Haven знайдено за назвою")
+
 print(f"ЯДРО OK: перевірок {checks}")

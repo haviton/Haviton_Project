@@ -107,14 +107,14 @@ def floor_area(objects: list) -> list[float] | None:
 
 def find_texture(s: dict, query: str) -> str:
     """Тека завантаженої текстури для запиту: за записом «для чого» або за назвою теки."""
-    from .agent import have_texture
+    from .agent import have_texture, tex_folder
     notes = s.get("texture_notes") or {}
     folder = have_texture(s.get("textures", []), notes, query)
     if folder:
         return folder
     head = query.split()[0]
     return next((f for f, info in notes.items() if head in str(info.get("query", "")).lower()
-                 and any(Path(t).parent.name == f for t in s.get("textures", []))), "")
+                 and any(tex_folder(t) == f for t in s.get("textures", []))), "")
 
 
 def dress_level(agent, s: dict, godot_dir: Path, lvl: dict, objects: list, text: str) -> list[str]:

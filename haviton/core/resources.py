@@ -330,6 +330,9 @@ def remove(root: Path, item: dict) -> None:
     root = Path(root)
     src = root / item["file"]
     target = src.parent if src.parent.name not in ("sounds", "textures", "models", "sky") else src
+    rel = src.relative_to(root).parts if src.is_relative_to(root) else ()
+    if len(rel) > 3 and rel[0] == "assets" and rel[1] in ("textures", "models"):
+        target = root.joinpath(*rel[:3])          # уся тека ресурсу, навіть коли файл глибше (<назва>/textures/…)
     dest = root / "agent" / "removed" / target.name
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():

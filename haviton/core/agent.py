@@ -50,7 +50,7 @@ def animal_kind(name: str) -> str:
     return k if k in ANIMALS else ANIMAL_ALIASES.get(k, "")
 
 
-MAX_FETCH = 6        # скільки моделей Haviton сам шукає й завантажує за одне будівництво
+MAX_FETCH = 14       # скільки моделей Haviton сам шукає й завантажує за одне будівництво
 MAX_FACES = 150_000  # важчі моделі гальмуватимуть гру на звичайному комп'ютері
 MODEL_LIBS = ("polypizza", "sketchfab", "polyhaven")   # у такому порядку: спершу низькополігональні
 MODEL_MAKERS = ("tripo", "meshy")       # платні генератори 3D-моделей — коли в бібліотеках не знайшлося
@@ -91,6 +91,16 @@ MOODS = {"calm", "happy", "tense", "mystery", "epic"}
 SFX = ["step", "jump", "coin", "win", "lose", "click", "hit", "splash"]
 SOUND_EXT = (".mp3", ".ogg", ".wav")
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def tex_folder(t: str | Path) -> str:
+    """Тека текстури: assets/textures/<назва>/… — назва, навіть коли картинка лежить глибше
+    (Poly Haven кладе її в <назва>/textures/, і тоді всі текстури звалися б «textures» й затирали одна одну)."""
+    parts = Path(t).parts
+    for i in range(len(parts) - 2):
+        if parts[i] == "assets" and parts[i + 1] == "textures":
+            return parts[i + 2]
+    return Path(t).parent.name
 
 
 def texture_files(root: Path) -> list[str]:
@@ -254,7 +264,7 @@ def wanted_models(design_text: str) -> list[tuple[str, str]]:
             q = mm.group(1).strip().lower()
             if q not in {x[0] for x in out}:
                 out.append((q, mm.group(2).strip()[:80]))
-    return out[:12]
+    return out[:16]
 
 
 def wanted_textures(design_text: str) -> list[tuple[str, str]]:
@@ -290,13 +300,13 @@ def wanted_textures(design_text: str) -> list[tuple[str, str]]:
 def have_texture(textures: list[str], notes: dict, query: str) -> str:
     """Чи є вже в грі текстура для запиту: за записом у design/textures.json або за назвою теки."""
     for folder, info in (notes or {}).items():
-        if str(info.get("query", "")).lower() == query and any(Path(t).parent.name == folder for t in textures):
+        if str(info.get("query", "")).lower() == query and any(tex_folder(t) == folder for t in textures):
             return folder
     words = [w for w in re.split(r"[\s_\-]+", query.lower()) if len(w) > 2]
     for t in textures:
-        name = Path(t).parent.name.lower().replace("_", " ").replace("-", " ")
+        name = tex_folder(t).lower().replace("_", " ").replace("-", " ")
         if words and all(w in name for w in words):
-            return Path(t).parent.name
+            return tex_folder(t)
     return ""
 
 
@@ -846,8 +856,7 @@ class Agent:
                                for a in s.get("sounds", [])) or "(немає — гра синтезує звуки сама)"
         notes = s.get("texture_notes") or {}
         textures_txt = "\n".join(
-            f"- {Path(a).parent.name}" + (f" — {notes[Path(a).parent.name].get('why', '')}"
-                                          if Path(a).parent.name in notes else "")
+            f"- {tex_folder(a)}" + (f" — {notes[tex_folder(a)].get('why', '')}" if tex_folder(a) in notes else "")
             for a in s.get("textures", [])) or "(немає)"
         return (
             "Збудуй грабельний рівень для Godot 4 за дизайн-документом. Відповідай ЛИШЕ JSON:\n"
@@ -1722,7 +1731,7 @@ class Agent:
                     new = [x for x in s["textures"] if x not in before]
                     if not new:
                         continue
-                    folder = Path(new[0]).parent.name
+                    folder = tex_folder(new[0])
                     for f_old, info in list(notes.items()):      # вибір людини заміняє попередню текстуру
                         if pre is not None and info.get("query") == query:
                             notes.pop(f_old, None)
@@ -1745,7 +1754,7 @@ class Agent:
                     s["textures"] = texture_files(root)
                     new = [x for x in s["textures"] if x not in before]
                     if new:
-                        folder = Path(new[0]).parent.name
+                        folder = tex_folder(new[0])
                         notes[folder] = {"query": query, "why": why, "source": maker.name, "name": query}
                         generated += 1
                         got += 1
@@ -2051,7 +2060,7 @@ class Agent:
         підлога чи земля. Є ландшафт (terrain) — текстура лягає на нього (якщо ШІ не дав свою), а не на підлогу."""
         if not name:
             notes = s.get("texture_notes") or {}
-            have = {Path(t).parent.name for t in s.get("textures", [])}
+            have = {tex_folder(t) for t in s.get("textures", [])}
             name = next((f for f, info in notes.items() if f in have and re.search(
                 r"підлог|земл|ґрунт|floor|ground|grass|трав|пісок|sand|сніг|snow", str(info.get("why", "")) + " "
                 + str(info.get("query", "")), re.I)), "")
@@ -2083,12 +2092,12 @@ class Agent:
         key = Path(name.strip()).stem.lower()
         if not key:
             return ""
-        match = next((t for t in s.get("textures", []) if Path(t).parent.name.lower() == key), None) \
-            or next((t for t in s.get("textures", []) if key in Path(t).parent.name.lower()), None)
+        match = next((t for t in s.get("textures", []) if tex_folder(t).lower() == key), None) \
+            or next((t for t in s.get("textures", []) if key in tex_folder(t).lower()), None)
         if not match:
             return ""
         src = Path(s["root"]) / match
-        dst = godot_dir / "assets" / "textures" / f"{src.parent.name}{src.suffix.lower()}"
+        dst = godot_dir / "assets" / "textures" / f"{tex_folder(match)}{src.suffix.lower()}"
         if src.is_file() and not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
