@@ -11,15 +11,6 @@ out = os.environ["HV_OUT"]
 reset(seed=11)
 
 
-def place(path, loc, rot_z=0.0):
-    before = set(bpy.context.scene.objects)
-    bpy.ops.import_scene.gltf(filepath=path)
-    for ob in set(bpy.context.scene.objects) - before:
-        if ob.parent is None:
-            ob.location = loc
-            ob.rotation_euler[2] = math.radians(rot_z)
-
-
 place(f"{out}/mazanka.glb", (0, 2.5, 0))
 place(f"{out}/krynytsia.glb", (-5.5, -3.0, 0))
 for i in range(4):                                              # тин уздовж двору

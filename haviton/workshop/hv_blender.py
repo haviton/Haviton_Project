@@ -182,6 +182,21 @@ def tree(name, loc, height=4.0, kind="листяне"):
              material("листя", 0.15), detail=1)
 
 
+def place(path: str, loc, rot_z: float = 0.0, scale: float = 1.0):
+    """Поставити готову модель (.glb з Майстерні чи бібліотеки) у світ — уся модель цілком, а не по частинах."""
+    before = set(bpy.context.scene.objects)
+    bpy.ops.import_scene.gltf(filepath=path)
+    holder = bpy.data.objects.new(os.path.basename(path), None)
+    bpy.context.scene.collection.objects.link(holder)
+    for ob in set(bpy.context.scene.objects) - before - {holder}:
+        if ob.parent is None:
+            ob.parent = holder
+    holder.location = loc
+    holder.rotation_euler[2] = math.radians(rot_z)
+    holder.scale = (scale, scale, scale)
+    return holder
+
+
 def mirror_x(objs) -> None:
     """Дзеркальна копія частин (вікна, віконниці) — агентові не треба писати двічі."""
     for ob in list(objs):
@@ -214,6 +229,7 @@ def _setup_render(res):
     sc.cycles.use_denoising = True
     sc.render.resolution_x, sc.render.resolution_y = res
     sc.render.film_transparent = False
+    sc.view_settings.view_transform = "Standard"     # кольори як у грі (без «кіношного» вицвітання)
     world = bpy.data.worlds.new("hv_world") if not sc.world else sc.world
     sc.world = world
     world.use_nodes = True
