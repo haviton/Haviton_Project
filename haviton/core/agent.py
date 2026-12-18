@@ -2009,7 +2009,7 @@ class Agent:
             old_ch = json.loads((godot_dir / "haviton" / "level.json").read_text(encoding="utf-8")).get("chapters") or []
         except (OSError, ValueError, AttributeError):
             old_ch = []
-        for new, old in zip(chapters, old_ch):
+        for new, old in zip(chapters, old_ch, strict=False):
             if isinstance(old, dict) and old.get("title") == new["title"] and old.get("intro") == new["intro"]:
                 new.update({k: v for k, v in old.items() if k.endswith("_en")})
         hearts = next((int(x["hearts"]) for x in levels if x.get("hearts")), 3)

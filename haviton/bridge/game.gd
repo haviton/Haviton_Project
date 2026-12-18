@@ -47,6 +47,7 @@ const MOODS := {
 }
 const Props = preload("res://haviton/props.gd")
 const Dress = preload("res://haviton/dress.gd")
+const CAMERA_ONLY_LAYER := 2      # шар лише для камери: велика декорація, крізь яку можна ходити
 # ------------------------------------------------------------------ англійська мова гри
 const EN := {
 	"Грати": "Play",
@@ -874,6 +875,14 @@ func _build_level() -> bool:
 				visual.position = pos
 				node = visual
 				_register_rig(visual, visual, "decor")
+				var dsz := _size(o)
+				if (dsz.x > 1.5 and dsz.z > 1.0) or (dsz.x > 1.0 and dsz.z > 1.5) or (dsz.y > 1.5 and maxf(dsz.x, dsz.z) > 1.5):
+					# велика декорація (стріха, навіс) не заважає ходити, але камера її «бачить» і не ховається за нею
+					var cam_body := StaticBody3D.new()
+					cam_body.collision_layer = CAMERA_ONLY_LAYER
+					cam_body.collision_mask = 0
+					cam_body.add_child(_collision_for(o))
+					visual.add_child(cam_body)
 			_:
 				var body := StaticBody3D.new()
 				body.add_child(_mesh_for(o))
@@ -1795,7 +1804,7 @@ func _sees(n: Node3D, sight: float) -> bool:
 	if d > sight:
 		return false
 	var q := PhysicsRayQueryParameters3D.create(n.global_position + Vector3(0, 0.6, 0),
-		player.global_position + Vector3(0, 0.4, 0))
+		player.global_position + Vector3(0, 0.4, 0), 1)
 	q.exclude = [player.get_rid()]
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
@@ -2369,20 +2378,32 @@ func _handle_process(delta: float) -> void:
 	_bridge(delta)
 
 
+func _cam_blocked(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> bool:
+	var rq := PhysicsRayQueryParameters3D.create(from, to + (to - from).normalized() * 0.3, 1 | CAMERA_ONLY_LAYER)
+	rq.exclude = [player.get_rid()]
+	return not space.intersect_ray(rq).is_empty()
+
+
 func _update_camera(delta: float) -> void:
 	var target := player.global_position + Vector3(0, 1.2, 0)
 	var offset := Basis(Vector3.UP, cam_yaw) * Vector3(0, 2.6, 5.2)
 	var want := target + offset
-	# стіна між героєм і камерою — камера підходить ближче (не заходить у стіну й не ховає героя)
+	# стіна чи стріха між героєм і камерою — пробуємо нижче й ближче (під навісом), інакше — до перешкоди
 	var space := get_world_3d().direct_space_state if is_inside_tree() else null
-	if space:
-		var rq := PhysicsRayQueryParameters3D.create(target, want)
-		rq.exclude = [player.get_rid()]
-		var hit := space.intersect_ray(rq)
-		if hit:
-			var back: Vector3 = (hit["position"] as Vector3) - (want - target).normalized() * 0.35
-			want = back if back.distance_to(target) > 0.8 else target + (want - target).normalized() * 0.8 \
-					+ Vector3(0, 1.4, 0)
+	if space and _cam_blocked(space, target, want):
+		var rot := Basis(Vector3.UP, cam_yaw)
+		var found := false
+		for alt in [Vector3(0, 1.0, 4.2), Vector3(0, 0.5, 2.6), Vector3(0, 1.6, 2.0)]:
+			if not _cam_blocked(space, target, target + rot * alt):
+				want = target + rot * alt
+				found = true
+				break
+		if not found:
+			var rq := PhysicsRayQueryParameters3D.create(target, want, 1 | CAMERA_ONLY_LAYER)
+			rq.exclude = [player.get_rid()]
+			var hit := space.intersect_ray(rq)
+			if hit:
+				want = (hit["position"] as Vector3) - (want - target).normalized() * 0.3
 	cam.global_position = cam.global_position.lerp(want, clamp(6.0 * delta, 0.0, 1.0))
 	cam.look_at(target, Vector3.UP)
 

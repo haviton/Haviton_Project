@@ -159,7 +159,7 @@ class AssetIndex:
             parts = path.split("/") if path else [root]
             levels = ["/".join(parts[:d]) for d in range(len(parts), 0, -1) if d >= min(2, len(parts))]
             levels.append(f"{root}/інше")                  # не розкладене — лише за точною назвою
-            for depth, folder in zip(list(range(len(levels), 0, -1)), levels):
+            for depth, folder in zip(list(range(len(levels), 0, -1)), levels, strict=False):
                 rows = db.execute("SELECT uid, kind, path, name, tags, author, license, thumb, preview, info, faces, "
                                   "seconds, extra FROM items WHERE kind=? AND (path=? OR path LIKE ?)",
                                   (kind, folder, folder + "/%")).fetchall()

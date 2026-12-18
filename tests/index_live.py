@@ -49,7 +49,7 @@ for lib in (sk, ph):
         say(f"   {head[:220]}")
         for m in [m for _k, m in log if not m.startswith("Пошук")]:
             say(f"   · {m[:200]}")
-        for lib_, a, score, how in cands[:5]:
+        for _lib, a, score, how in cands[:5]:
             lic = "✓" if license_ok(a.license) else "✗ ліцензія"
             say(f"   {score:5.1f}  {a.name[:50]:50} | {a.license[:18]:18} {lic} | {how} | теги: {a.tags[:60]}")
         say(f"   → придатних за ліцензією: {len(ok)} з {len(cands)}")

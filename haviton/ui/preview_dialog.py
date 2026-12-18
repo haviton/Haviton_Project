@@ -110,7 +110,7 @@ class PreviewDialog(QDialog):
         if not isinstance(r, dict):
             return
         imgs = [self.root / p for p in r.get("images") or []]
-        for lab, path in zip((self.pic_hero, self.pic_top), imgs + [None, None]):
+        for lab, path in zip((self.pic_hero, self.pic_top), imgs + [None, None], strict=False):
             if path and path.is_file():
                 pm = QPixmap(str(path))
                 lab.setPixmap(pm.scaled(520, 292, Qt.KeepAspectRatio, Qt.SmoothTransformation))
