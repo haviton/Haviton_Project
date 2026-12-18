@@ -804,7 +804,7 @@ with _tf.TemporaryDirectory() as _d:
         def __init__(self): self.runs = 0
         def candidates(self, r):
             return [p for p in (_P(r) / "assets" / "models").rglob("*")
-                    if p.suffix in (".fbx",) or (p.suffix == ".glb" and p.stat().st_size > 10 and "_opt" not in p.stem
+                    if p.suffix in (".fbx",) or (p.suffix == ".glb" and p.stat().st_size > 150 and "_opt" not in p.stem
                                                  and not p.with_name(p.stem + "_opt.glb").exists())]
         def process(self, r, progress=lambda _t: None):
             self.runs += 1
@@ -823,7 +823,7 @@ with _tf.TemporaryDirectory() as _d:
             if asset.id == "chair":
                 f = d / "chair.fbx"; f.write_bytes(b"FBX")
             else:
-                f = d / f"{asset.id}.glb"; f.write_bytes(_GLB)
+                f = d / f"{asset.id}.glb"; f.write_bytes(_GLB + b"\0" * 200)     # «важка» модель
             return [f]
     ag = _ag.Agent.__new__(_ag.Agent)
     ag._say = lambda *_a, **_k: None
