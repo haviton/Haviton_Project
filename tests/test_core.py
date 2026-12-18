@@ -832,7 +832,7 @@ with _tf.TemporaryDirectory() as _d:
     lg = ag._fetch_models(st)
     ok("assets/models/castle/castle_opt.glb" in st["assets"] and "assets/models/castle/castle.glb" not in st["assets"],
        "важку модель Blender спростив, і в грі — спрощена")
-    ok("assets/models/chair/chair.glb" in st["assets"], "FBX переведено в .glb і взято в гру")
+    ok("assets/models/chair/chair.glb" in st["assets"], f"FBX переведено в .glb і взято в гру: {st['assets']} {lg}")
     st_nb = {"root": str(root), "assets": [], "model_libs": [_FakeLib3()], "design_text": "## Моделі\n- tower | вежа\n"}
     ag._fetch_models(st_nb)
     ok(not st_nb["assets"], "без Blender надто важку модель не беремо, як і раніше")
