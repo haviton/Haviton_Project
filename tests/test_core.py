@@ -1234,4 +1234,26 @@ with _tf.TemporaryDirectory() as _d:
     _ix.clear()
     ok(_ix.stats()["items"] == 0, "покажчик очищено")
 
+# --- щотижневе тихе оновлення покажчиків ---
+with _tf.TemporaryDirectory() as _d:
+    class _St:
+        def __init__(self, n): self.name = n
+    class _Chk:
+        def __init__(self, n): self.status = _St(n); self.message = ""
+    class _PHw:
+        id, name, enabled = "polyhaven", "Poly Haven", True
+        calls = 0
+        def check(self): return _Chk("READY")
+        def list_all(self, kind):
+            type(self).calls += 1
+            return [_A(f"{kind}{type(self).calls}", "Pine Tree", kind)]
+    class _Off(_PHw):
+        id, name, enabled = "sketchfab", "Sketchfab", False
+    _r1 = _aix.weekly([_PHw(), _Off()], Path(_d))
+    ok(len(_r1) == 1 and "Poly Haven: +3" in _r1[0], f"щотижневе оновлення: лише увімкнені — {_r1}")
+    ok(_aix.weekly([_PHw()], Path(_d)) == [], "за тиждень удруге не оновлює")
+    import time as _tm
+    ok(len(_aix.weekly([_PHw()], Path(_d), now=_tm.time() + 8 * 86400)) == 1, "через 8 днів — оновлює знову")
+    ok(_aix.weekly([_PHw()], Path(_d), stop=lambda: True, now=_tm.time() + 20 * 86400) == [], "закриття Haviton зупиняє")
+
 print(f"ЯДРО OK: перевірок {checks}")

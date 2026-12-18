@@ -115,10 +115,11 @@ class AssetIndex:
         with _LOCK, self._db() as db:
             db.execute("INSERT OR REPLACE INTO seeded VALUES (?,?,?,?)", (term.lower(), kind, time.time(), found))
 
-    def seeded_fresh(self, term: str, kind: str) -> bool:
+    def seeded_fresh(self, term: str, kind: str, days: float | None = None) -> bool:
         with self._db() as db:
             row = db.execute("SELECT at, found FROM seeded WHERE term=? AND kind=?", (term.lower(), kind)).fetchone()
-        days = SEED_FRESH_DAYS if row and row[1] else 1       # нічого не знайшли — спробувати знову завтра
+        if days is None:
+            days = SEED_FRESH_DAYS if row and row[1] else 1   # нічого не знайшли — спробувати знову завтра
         return bool(row) and time.time() - row[0] < days * 86400
 
     def forget(self, uid: str, kind: str) -> None:
@@ -212,7 +213,7 @@ LIB_KINDS = {"polyhaven": ("models", "textures", "hdris"), "ambientcg": ("textur
 SEED_LIMIT = {"sketchfab": 80, "polypizza": 200}      # скільки слів словника питати за одне оновлення
 
 
-def refresh(connector, folder: Path | None = None, progress=None, stop=None) -> str:
+def refresh(connector, folder: Path | None = None, progress=None, stop=None, max_age_days: float = 1) -> str:
     """«↻ Оновити»: Poly Haven — увесь каталог одним запитом на вид; решта — «посів» за словником схеми
     (кожне слово — пошук у роз'ємі, знайдене — у покажчик). progress(текст) — для вікна; stop() → True — зупинити."""
     import time as _t
@@ -235,8 +236,8 @@ def refresh(connector, folder: Path | None = None, progress=None, stop=None) -> 
             if stop and stop():
                 return f"Зупинено. Додано {added}. " + idx.describe()
             word = t.en[0] if t.en else t.uk
-            if idx.seeded_fresh(t.uk, kind):
-                continue
+            if idx.seeded_fresh(t.uk, kind, max_age_days):
+                continue                               # це слово щойно питали — не повторювати
             if progress:
                 progress(f"{connector.name}: «{word}» ({asked + 1}) · додано {added}")
             try:
@@ -248,3 +249,56 @@ def refresh(connector, folder: Path | None = None, progress=None, stop=None) -> 
             asked += 1
             _t.sleep(0.4)                              # не засипати сервіс запитами
     return f"Додано нових записів: {added}. " + idx.describe()
+
+
+# ------------------------------------------------------------------ щотижневе тихе оновлення
+WEEK = 7 * 86400
+
+
+def _meta(idx: AssetIndex, key: str, value: str | None = None) -> str:
+    with _LOCK, idx._db() as db:
+        if value is not None:
+            db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
+            return value
+        row = db.execute("SELECT v FROM meta WHERE k=?", (key,)).fetchone()
+    return row[0] if row else ""
+
+
+def last_refresh(cid: str, folder: Path | None = None) -> float:
+    try:
+        return float(_meta(AssetIndex(cid, folder), "last_refresh") or 0)
+    except ValueError:
+        return 0.0
+
+
+def weekly(connectors, folder: Path | None = None, stop=None, now: float | None = None) -> list[str]:
+    """Фонове оновлення: кожен увімкнений і робочий роз'єм-бібліотека, чий покажчик не оновлювали 7 днів.
+    Тихо: помилки не зупиняють решту, лише записуються в підсумок. Повертає короткі рядки для журналу."""
+    now = now or time.time()
+    out = []
+    for c in connectors:
+        cid = getattr(c, "id", "")
+        if cid not in LIB_KINDS or not getattr(c, "enabled", False):
+            continue
+        if stop and stop():
+            break
+        if now - last_refresh(cid, folder) < WEEK:
+            continue
+        try:
+            if c.check().status.name != "READY":
+                continue                           # без ключа чи не працює — не чіпаємо
+        except Exception:  # noqa: BLE001
+            continue
+        idx = AssetIndex(cid, folder)
+        before = idx.stats()["items"]
+        try:
+            refresh(c, folder, stop=stop, max_age_days=6)
+            status = "ok"
+        except Exception as exc:  # noqa: BLE001
+            status = f"не вдалося ({exc})"[:120]
+        after = idx.stats()["items"]
+        if not (stop and stop()):
+            _meta(idx, "last_refresh", str(now))
+        out.append(f"{c.name}: +{after - before} записів (усього {after})" if status == "ok"
+                   else f"{c.name}: {status}")
+    return out

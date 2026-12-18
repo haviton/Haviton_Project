@@ -410,6 +410,10 @@ class MainWindow(QMainWindow):
                                     lambda on: self._set_auto("auto_sources", on))
         self.act_auto_sources.setCheckable(True)
         self.act_auto_sources.setChecked(self._auto_on("auto_sources"))
+        self.act_auto_idx = act(game, "Оновлювати покажчики роз'ємів щотижня (тихо, у фоні)",
+                                lambda on: self._set_auto("auto_indexes", on))
+        self.act_auto_idx.setCheckable(True)
+        self.act_auto_idx.setChecked(self._auto_on("auto_indexes"))
         act(game, "Оновити джерела зараз", lambda: self._refresh_sources(manual=True))
 
         help_menu = bar.addMenu("Довідка")
@@ -475,6 +479,7 @@ class MainWindow(QMainWindow):
         self.restoreState(self._default_state)
 
     def closeEvent(self, event):
+        self._closing = True                       # фонове оновлення покажчиків зупиниться на наступному слові
         busy = []
         if self.agent.busy:
             busy.append("агент працює над кроком (запит до ШІ вже оплачується)")
@@ -986,6 +991,23 @@ class MainWindow(QMainWindow):
             self._check_update(manual=False)
         if self._auto_on("auto_sources"):
             self._refresh_sources(manual=False)
+        if self._auto_on("auto_indexes"):
+            self._weekly_indexes()
+
+    def _weekly_indexes(self):
+        """Покажчики роз'ємів — раз на тиждень, тихо у фоні (лише ті, що не оновлювались 7 днів)."""
+        if getattr(self, "_idx_running", False):
+            return
+        from ..core import asset_index
+        self._idx_running = True
+        self._closing = False
+        conns = [c for c in self.orc.connectors if c.id in asset_index.LIB_KINDS]
+
+        def done(res, err):
+            self._idx_running = False
+            if res:
+                self._append_log("🗂 Покажчики роз'ємів оновлено: " + "; ".join(res))
+        run_bg(lambda: asset_index.weekly(conns, stop=lambda: getattr(self, "_closing", False)), done)
 
     def _refresh_sources(self, manual: bool = False):
         if not self.orc.project or not self.orc.sources:
