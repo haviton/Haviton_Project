@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QSplitter,
+    QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QSplitter,
     QVBoxLayout, QWidget,
 )
 
@@ -55,6 +55,11 @@ class WorkshopDialog(QDialog):
         self.for_what = QLineEdit()
         self.for_what.setPlaceholderText("Для чого (необов'язково)")
         row.addWidget(self.for_what, 2)
+        self.alive = QComboBox()
+        self.alive.addItems(["Річ (без руху)", "🧍 Живий: людина", "🐺 Живий: чотирилапе"])
+        self.alive.setToolTip("Живий об'єкт: Blender додасть скелет і рухи — стоїть, іде, біжить, стрибає, замах. "
+                              "Для персонажів і тварин вмикається сам.")
+        row.addWidget(self.alive)
         self.make_btn = QPushButton("🛠 Зробити")
         self.make_btn.setObjectName("primary")
         self.make_btn.clicked.connect(self._make)
@@ -62,10 +67,10 @@ class WorkshopDialog(QDialog):
         rl.addLayout(row)
         pics = QHBoxLayout()
         self.pics = []
-        for tip in ("Спереду-збоку", "Збоку", "Згори"):
+        for tip in ("Спереду-збоку", "Збоку", "Згори", "У русі (крок)"):
             p = QLabel(tip)
             p.setAlignment(Qt.AlignCenter)
-            p.setMinimumSize(300, 225)
+            p.setMinimumSize(220, 165)
             p.setObjectName("card")
             pics.addWidget(p, 1)
             self.pics.append(p)
@@ -131,7 +136,7 @@ class WorkshopDialog(QDialog):
             self.lib.addItem(it)
 
     def _show_shots(self, paths):
-        for lbl, p in zip(self.pics, list(paths) + [None, None, None], strict=False):
+        for lbl, p in zip(self.pics, list(paths) + [None, None, None, None], strict=False):
             pm = QPixmap(str(p)) if p and Path(p).is_file() else QPixmap()
             if pm.isNull():
                 lbl.setText("—")
@@ -184,9 +189,11 @@ class WorkshopDialog(QDialog):
         def say(t):
             self._status = t
 
+        alive = {1: "людина", 2: "чотирилапе"}.get(self.alive.currentIndex(), "")
+
         def job():
             return workshop.build(ask_fn, exe, self.query, self.why, out, style, feedback=feedback, prev_script=prev,
-                                  see=see_fn, say=say)
+                                  see=see_fn, say=say, alive=alive)
 
         def done(res, err):
             self._busy = False
@@ -207,6 +214,10 @@ class WorkshopDialog(QDialog):
     def _make(self):
         self.query = self.what.text().strip()
         self.why = self.for_what.text().strip()
+        if self.query and self.alive.currentIndex() == 0:
+            kind = workshop.living_kind(self.query)       # персонаж чи тварина — живий сам
+            if kind:
+                self.alive.setCurrentIndex(1 if kind == "людина" else 2)
         if self.query:
             self.result = None
             self._start()

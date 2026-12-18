@@ -1402,8 +1402,9 @@ ok(len(_lg6) == 2, f"«забагато запитів» — один запис
 # --- Майстерня Blender: агент пише скрипт, Blender будує, помилку ШІ виправляє, око просить поправку ---
 import os as _os
 from haviton.core import workshop as _ws
-ok(_ws.suits("wooden table") and _ws.suits("stone well") and not _ws.suits("girl red hood")
-   and not _ws.suits("rabbit") and not _ws.suits("old woman"), "Майстерня — для світу, персонажі й тварини — з бібліотек")
+ok(_ws.suits("wooden table") and _ws.suits("girl red hood") and _ws.living_kind("girl red hood") == "людина"
+   and _ws.living_kind("сірий вовк") == "чотирилапе" and _ws.living_kind("stone well") == "",
+   "Майстерня робить і світ, і живих: персонажам і тваринам — скелет і рухи")
 ok(_ws.extract_script("ось:\n```python\nfrom hv_blender import *\nfinish('a','b')\n```") != ""
    and _ws.extract_script("просто текст") == "", "код з відповіді ШІ")
 ok(_ws.unsafe("import subprocess") and _ws.unsafe("open('x')") and not _ws.unsafe("box('a',(1,1,1),(0,0,0))"),
@@ -1436,6 +1437,10 @@ with _tf.TemporaryDirectory() as _d:
         _seen.append(len(images))
         return '{"добре": false, "виправити": "дах вищий"}' if len(_seen) == 1 else '{"добре": true}'
     try:
+        _ws.build(lambda sy, m: (_asks.append(m[0]["content"]) or ""), "blender", "сірий вовк", "", _P(_d) / "o2",
+                  tries=1, look_rounds=0, alive="чотирилапе")
+        ok("living(" in _asks[-1] and "leg_fl" in _asks[-1], "живому — правила частин для скелета")
+        _asks.clear()
         r = _ws.build(_ask, "blender", "stone well", "криниця в селі", _P(_d) / "out", see=_see)
         ok(r.ok and len(_runs) == 3 and "NameError" in _asks[1] and "дах вищий" in _asks[2] and _seen == [3],
            f"помилка Blender → ШІ виправляє; око → поправка: {r.ok} {len(_runs)} {_seen} {r.notes}")

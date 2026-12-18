@@ -7,7 +7,8 @@
   4. ШІ з зором дивиться на знімки: «це справді воно? що виправити?» → ще одне коло, якщо треба;
   5. готове лягає в бібліотеку Haviton (переходить у наступні ігри) і в теку гри.
 
-Персонажі й тварини Майстерня не робить (простих фігур замало) — їх беремо з бібліотек.
+Персонажів і тварин Майстерня робить «живими»: бібліотека ставить скелет і рухи (стоїть, іде, біжить, стрибає,
+замах) за назвами частин. Не вийшло — агент бере модель з бібліотек.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 LIB_FILE = Path(__file__).resolve().parent.parent / "workshop" / "hv_blender.py"
-NOT_FOR_WORKSHOP = ("персонажі", "тварини")        # корені таксономії, які краще брати з бібліотек
+NOT_FOR_WORKSHOP = ("персонажі", "тварини")        # корені таксономії «живих» — Майстерня робить їх зі скелетом
 MAX_WORKSHOP = 10                                  # моделей за одне будівництво (кожна — 1–3 хв)
 STYLE_DEFAULT = "казковий низькополігональний (low poly), м'які кольори, як у мультфільмі"
 CREDIT = "Haviton · Майстерня Blender"
@@ -37,7 +38,11 @@ rod(name, (точка a), (точка b), radius, mat, verts=6)                 
 hip_roof(name, width, depth, height, (низ даху), mat, overhang=0.35, ridge=0.45, thickness=0.18) — чотирисхилий
 gable_roof(name, width, depth, height, (низ даху), mat, overhang=0.15, thickness=0.08)        — двосхилий
 tree(name, (основа), height=4.0, kind="листяне"|"ялинка")
-mirror_x([об'єкти])                            — дзеркальні копії праворуч (вікна, віконниці)
+mirror_x([об'єкти])                            — дзеркальні копії праворуч (вікна, віконниці; arm_l → arm_r)
+living("людина" | "чотирилапе")                — ЖИВА модель: скелет і рухи (idle, walk, run, jump, attack) зробить
+                                                 бібліотека сама за назвами частин:
+   людина: head…, arm_l…, arm_r…, leg_l…, leg_r… (усе інше — тулуб: сукня, пояс, кошик у руці → arm_r_basket)
+   чотирилапе: head…, tail…, leg_fl…, leg_fr…, leg_bl…, leg_br… (передні/задні, ліві/праві)
 finish(NAME, OUT)                              — ОСТАННІМ рядком: експорт .glb і знімки
 Палітра: {palette}"""
 
@@ -87,20 +92,40 @@ def slug(query: str) -> str:
 
 
 def suits(query: str, schema=None) -> bool:
-    """Чи робити в Майстерні: усе, крім персонажів і тварин (за деревом понять Haviton)."""
+    """Чи робити в Майстерні: так — і речі світу, і живих (персонажам і тваринам — скелет і рухи)."""
+    return bool(str(query or "").strip())
+
+
+def living_kind(query: str, schema=None) -> str:
+    """«людина» / «чотирилапе» для персонажів і тварин (їм потрібні скелет і рухи), інакше ""."""
     from .agent import animal_kind
     if animal_kind(query):
-        return False
+        return "чотирилапе" if animal_kind(query) not in ("bird", "fish", "snake") else ""
     try:
         if schema is None:
             from .taxonomy import schema as _schema
             schema = _schema()
-        folder = schema.classify("models", query)
+        parts = str(schema.classify("models", query) or "").split("/")
     except Exception:  # noqa: BLE001
-        folder = ""
-    parts = str(folder or "").split("/")
-    root = (parts[1] if len(parts) > 1 else "").lower()
-    return not any(root.startswith(n) for n in NOT_FOR_WORKSHOP)
+        return ""
+    root = parts[1] if len(parts) > 1 else ""
+    if root.startswith("персонажі"):
+        return "людина"
+    if root.startswith("тварини"):
+        return "чотирилапе"
+    return ""
+
+
+ALIVE_RULES = {
+    "людина": ("Це ЖИВА модель (людина): другим рядком після reset виклич living(\"людина\"). Стоїть прямо, обличчям "
+               "до −Y, руки опущені вздовж тіла (не в боки), ноги прямі й трохи розставлені. Кожну руку й ногу роби "
+               "окремими частинами з префіксами arm_l / arm_r / leg_l / leg_r (від плеча/стегна донизу, разом із "
+               "кистю, взуттям і тим, що в руці: arm_r_basket), голову й усе на ній — head_… (head_hat, head_hair). "
+               "Тулуб, одяг, пояс — будь-які інші назви. arm_l і leg_l — з боку x > 0, arm_r і leg_r — з боку x < 0."),
+    "чотирилапе": ("Це ЖИВА модель (чотирилапа тварина): другим рядком після reset виклич living(\"чотирилапе\"). "
+                   "Тіло вздовж осі Y, морда до −Y. Лапи — окремими частинами leg_fl / leg_fr (передні), leg_bl / "
+                   "leg_br (задні), від тулуба донизу до землі; голова й вуха — head_…; хвіст — tail_…"),
+}
 
 
 def palette_names() -> str:
@@ -173,12 +198,15 @@ def run_blender(blender: str, code: str, out_dir: Path, name: str, timeout: int 
 
 
 def build(ask, blender: str, query: str, why: str, out_dir: Path, style: str = "", feedback: str = "",
-          prev_script: str = "", see=None, say=lambda _t: None, tries: int = 3, look_rounds: int = 1) -> Result:
+          prev_script: str = "", see=None, say=lambda _t: None, tries: int = 3, look_rounds: int = 1,
+          alive: str = "") -> Result:
     """Повний цикл однієї моделі. ask(system, messages) → текст; see(prompt, images) → текст (або None — без зору)."""
     t0 = time.time()
     name = slug(query)
     system = system_prompt(style)
     task = f"Зроби модель: «{query}»" + (f" — {why}" if why else "") + "."
+    if alive in ALIVE_RULES:
+        task += "\n" + ALIVE_RULES[alive]
     if prev_script and feedback:
         task += f"\nОсь попередній скрипт:\n```python\n{prev_script}```\nРозробник просить змінити: {feedback}"
     elif feedback:

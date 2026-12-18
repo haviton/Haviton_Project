@@ -1580,8 +1580,9 @@ class Agent:
                     r = ask_images(prov, model, key, "Ти художник ігор.", prompt, images, max_tokens=300)
                     return r.text if r.ok else ""
             self._say(f"Будівництво · Майстерня Blender робить «{query}»")
+            alive = workshop.living_kind(query, self._schema(s))
             res = workshop.build(ask_fn, self._workshop_exe(s), query, why, root / "agent" / "workshop", style,
-                                 see=see_fn, say=self._say)
+                                 see=see_fn, say=self._say, alive=alive)
         except Exception as exc:  # noqa: BLE001
             log.append(("warn", f"Майстерня: «{query}» не вийшла ({str(exc)[:160]}) — шукаю в бібліотеках"))
             return ""
@@ -1593,7 +1594,8 @@ class Agent:
         s["_ws_made"] = s.get("_ws_made", 0) + 1
         self._note_model(s, rel, query, why, workshop.CREDIT, res.name)
         extra = f"; око агента: {res.notes[-1]}" if res.notes else ""
-        log.append(("ok", f"Модель «{query}» ({why}) — зроблено в Майстерні Blender за {res.seconds:.0f} с, "
+        log.append(("ok", f"Модель «{query}» ({why}) — зроблено в Майстерні Blender за {res.seconds:.0f} с"
+                          + (" — жива: скелет і рухи" if alive else "") + ", "
                           f"{res.triangles} трикутників, розмір {' × '.join(str(v) for v in res.size_m)} м{extra}"))
         return rel
 

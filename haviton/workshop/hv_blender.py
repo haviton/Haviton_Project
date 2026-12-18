@@ -36,6 +36,7 @@ def reset(seed: int = 1) -> None:
     _rng = random.Random(seed)
     _made.clear()
     _mats.clear()
+    _living.clear()
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
@@ -203,8 +204,172 @@ def mirror_x(objs) -> None:
         c = ob.copy()
         c.data = ob.data.copy()
         c.location.x = -ob.location.x
+        for a, b in (("_l", "_r"), ("_fl", "_fr"), ("_bl", "_br")):     # ліва рука → права рука (для скелета)
+            if a in ob.name:
+                c.name = ob.name.replace(a, b, 1)
+                break
         bpy.context.scene.collection.objects.link(c)
         _made.append(c)
+
+
+# ------------------------------------------------------------------ живі моделі: скелет і рухи
+# Агент називає частини з префіксами — бібліотека сама ставить кістки, «пришиває» частини й робить рухи:
+#   людина:     head…, arm_l…, arm_r…, leg_l…, leg_r…  (усе інше — тулуб)
+#   чотирилапі: head…, tail…, leg_fl…, leg_fr…, leg_bl…, leg_br…
+# Анімації з назвами idle / walk / run / jump / attack — гра сама вмикає їх, коли персонаж стоїть, іде, біжить…
+HUMAN_PARTS = ("head", "arm_l", "arm_r", "leg_l", "leg_r")
+BEAST_PARTS = ("head", "tail", "leg_fl", "leg_fr", "leg_bl", "leg_br")
+_living: dict = {}
+
+
+def _part_of(name: str, parts) -> str:
+    low = name.lower()
+    for p in sorted(parts, key=len, reverse=True):
+        if low.startswith(p):
+            return p
+    return "body"
+
+
+def _box_of(objs):
+    dg = bpy.context.evaluated_depsgraph_get()
+    pts = []
+    for ob in objs:
+        ev = ob.evaluated_get(dg)
+        pts += [ev.matrix_world @ Vector(c) for c in ev.bound_box]
+    lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+    hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    return lo, hi
+
+
+def living(kind: str = "людина") -> None:
+    """Позначка: ця модель жива (людина / чотирилапе) — finish() додасть скелет і рухи."""
+    _living["kind"] = "beast" if kind.startswith(("чотири", "звір", "тварин", "beast", "quad")) else "human"
+
+
+def _rig(name: str) -> None:
+    kind = _living.get("kind", "human")
+    parts = HUMAN_PARTS if kind == "human" else BEAST_PARTS
+    meshes = [ob for ob in bpy.context.scene.objects if ob.type == "MESH" and not ob.name.startswith("hv_")]
+    if not meshes:
+        return
+    # фаски — застосувати, щоб частини стали звичайними сітками
+    bpy.ops.object.select_all(action="DESELECT")
+    for ob in meshes:
+        ob.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]
+    bpy.ops.object.convert(target="MESH")
+    groups: dict = {}
+    for ob in meshes:
+        groups.setdefault(_part_of(ob.name, parts), []).append(ob)
+    lo, hi = _box_of(meshes)
+    height = hi.z - lo.z
+    piv = {}
+    for part, obs in groups.items():
+        a, b = _box_of(obs)
+        cx, cy = (a.x + b.x) / 2, (a.y + b.y) / 2
+        if part.startswith(("leg", "arm")):
+            piv[part] = (Vector((cx, cy, b.z)), Vector((cx, cy, a.z)))          # плече/стегно → кисть/стопа
+        elif part == "head":
+            piv[part] = (Vector((cx, cy, a.z)), Vector((cx, cy, b.z)))          # шия → маківка
+        elif part == "tail":
+            near, far = (a.y, b.y) if abs(a.y) < abs(b.y) else (b.y, a.y)      # корінь хвоста — ближче до тулуба
+            piv[part] = (Vector((cx, near, (a.z + b.z) / 2)), Vector((cx, far, (a.z + b.z) / 2)))
+    arm_data = bpy.data.armatures.new(f"{name}_skeleton")
+    arm = bpy.data.objects.new(f"{name}_skeleton", arm_data)
+    bpy.context.scene.collection.objects.link(arm)
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.select_all(action="DESELECT")
+    arm.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = arm_data.edit_bones
+    root = eb.new("body")
+    hip = lo.z + height * (0.45 if kind == "human" else 0.5)
+    root.head = Vector((0, 0, hip))
+    root.tail = Vector((0, 0, hip + height * 0.25))
+    for part, (h, t) in piv.items():
+        if (t - h).length < 0.01:
+            t = h + Vector((0, 0, -0.1))
+        b = eb.new(part)
+        b.head, b.tail = h, t
+        b.roll = 0.0
+        b.parent = root
+    bpy.ops.object.mode_set(mode="OBJECT")
+    # кожна частина цілком належить своїй кістці (жорстке «пришивання» — як у іграшки на шарнірах)
+    for part, obs in groups.items():
+        bone = part if part in piv else "body"
+        for ob in obs:
+            vg = ob.vertex_groups.new(name=bone)
+            vg.add(list(range(len(ob.data.vertices))), 1.0, "REPLACE")
+    bpy.ops.object.select_all(action="DESELECT")
+    for ob in meshes:
+        ob.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]
+    bpy.ops.object.join()
+    body = bpy.context.view_layer.objects.active
+    body.name = name
+    mod = body.modifiers.new("skeleton", "ARMATURE")
+    mod.object = arm
+    body.parent = arm
+    _animate(arm, kind, height)
+
+
+def _key(arm, frame, rots: dict, lift: float = 0.0):
+    for bone, (rx, ry, rz) in rots.items():
+        pb = arm.pose.bones.get(bone)
+        if pb is None:
+            continue
+        pb.rotation_mode = "XYZ"
+        pb.rotation_euler = Euler((math.radians(rx), math.radians(ry), math.radians(rz)))
+        pb.keyframe_insert("rotation_euler", frame=frame)
+    pb = arm.pose.bones.get("body")
+    if pb is not None:
+        pb.location = Vector((0, lift, 0))          # Y кістки тулуба дивиться вгору
+        pb.keyframe_insert("location", frame=frame)
+
+
+def _clip(arm, name, frames: list) -> None:
+    act = bpy.data.actions.new(name)
+    act.use_fake_user = True
+    arm.animation_data_create()
+    arm.animation_data.action = act
+    for f, rots, lift in frames:
+        _key(arm, f, rots, lift)
+    for fc in act.fcurves:
+        for kp in fc.keyframe_points:
+            kp.interpolation = "BEZIER"
+    track = arm.animation_data.nla_tracks.new()
+    track.name = name
+    track.strips.new(name, int(frames[0][0]), act)
+    arm.animation_data.action = None
+
+
+def _animate(arm, kind: str, height: float) -> None:
+    """Рухи: idle (дихає), walk (кроки), run (біг), jump (стрибок), attack (замах рукою)."""
+    z = {b.name: (0, 0, 0) for b in arm.pose.bones}
+    b = 0.012 * height
+    if kind == "human":
+        def pose(leg, arm_sw, head=0, arm_up=0, lift=0.0):
+            return {**z, "leg_l": (leg, 0, 0), "leg_r": (-leg, 0, 0), "arm_l": (-arm_sw - arm_up, 0, 0),
+                    "arm_r": (arm_sw - arm_up, 0, 0), "head": (head, 0, 0)}, lift
+        _clip(arm, "idle", [(1, *pose(0, 3, -2, 0, 0)), (20, *pose(0, -3, 2, 0, b)), (40, *pose(0, 3, -2, 0, 0))])
+        _clip(arm, "walk", [(1, *pose(28, 22)), (9, *pose(0, 0, 0, 0, b * 2)), (17, *pose(-28, -22)),
+                            (25, *pose(0, 0, 0, 0, b * 2)), (33, *pose(28, 22))])
+        _clip(arm, "run", [(1, *pose(48, 40, 6)), (6, *pose(0, 0, 6, 0, b * 4)), (11, *pose(-48, -40, 6)),
+                           (16, *pose(0, 0, 6, 0, b * 4)), (21, *pose(48, 40, 6))])
+        _clip(arm, "jump", [(1, *pose(-20, 0, 0, 0)), (6, *pose(25, 0, 0, 150, b * 3)), (14, *pose(10, 0, 0, 120))])
+        atk = {**z, "arm_r": (-120, 0, 0)}
+        _clip(arm, "attack", [(1, z, 0.0), (5, atk, 0.0), (9, {**z, "arm_r": (40, 0, 0)}, 0.0), (14, z, 0.0)])
+    else:
+        def gait(a, tail=0, head=0, lift=0.0):
+            return {**z, "leg_fl": (a, 0, 0), "leg_br": (a, 0, 0), "leg_fr": (-a, 0, 0), "leg_bl": (-a, 0, 0),
+                    "tail": (0, 0, tail), "head": (head, 0, 0)}, lift
+        _clip(arm, "idle", [(1, *gait(0, 8, -3)), (20, *gait(0, -8, 3, b)), (40, *gait(0, 8, -3))])
+        _clip(arm, "walk", [(1, *gait(25, 12)), (9, *gait(0, 0, 0, b * 2)), (17, *gait(-25, -12)),
+                            (25, *gait(0, 0, 0, b * 2)), (33, *gait(25, 12))])
+        _clip(arm, "run", [(1, *gait(45, 20, 5)), (5, *gait(0, 0, 5, b * 5)), (9, *gait(-45, -20, 5)),
+                           (13, *gait(0, 0, 5, b * 5)), (17, *gait(45, 20, 5))])
+        _clip(arm, "jump", [(1, *gait(-15)), (6, *gait(35, 25, -10, b * 4)), (14, *gait(10))])
+        _clip(arm, "attack", [(1, *gait(0)), (5, *gait(-20, 0, -25)), (9, *gait(10, 0, 15)), (14, *gait(0))])
 
 
 def _bounds():
@@ -245,7 +410,10 @@ def _setup_render(res):
     return sun
 
 
-def render_views(prefix: str, res=None, ground: bool = True) -> list[str]:
+VIEWS = (("front", (0.9, -1.4, 0.75)), ("side", (1.6, 0.25, 0.45)), ("top", (0.25, -0.5, 1.6)))
+
+
+def render_views(prefix: str, res=None, ground: bool = True, views=VIEWS) -> list[str]:
     """Знімки з трьох боків (спереду-збоку, збоку, згори) — їх бачить і агент, і розробник."""
     if res is None:
         w, _, h = os.environ.get("HV_RES", "640x480").partition("x")
@@ -264,7 +432,7 @@ def render_views(prefix: str, res=None, ground: bool = True) -> list[str]:
     bpy.context.scene.collection.objects.link(cam)
     bpy.context.scene.camera = cam
     out = []
-    for tag, direction in (("front", (0.9, -1.4, 0.75)), ("side", (1.6, 0.25, 0.45)), ("top", (0.25, -0.5, 1.6))):
+    for tag, direction in views:
         dvec = Vector(direction).normalized()
         cam.location = center + dvec * size * 1.35
         cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
@@ -277,24 +445,53 @@ def render_views(prefix: str, res=None, ground: bool = True) -> list[str]:
     return out
 
 
+def _render_step(prefix: str) -> str:
+    """Живу модель показуємо ще й у кроці: видно, що ноги й руки справді рухаються."""
+    arm = next((ob for ob in bpy.context.scene.objects if ob.type == "ARMATURE"), None)
+    act = bpy.data.actions.get("walk")
+    if arm is None or act is None:
+        return ""
+    for tr in arm.animation_data.nla_tracks:
+        tr.mute = True
+    arm.animation_data.action = act
+    bpy.context.scene.frame_set(1)
+    path = render_views(prefix + "_step", views=(("walk", (0.25, -1.6, 0.45)),))[0]
+    arm.animation_data.action = None
+    for tr in arm.animation_data.nla_tracks:
+        tr.mute = False
+    return path
+
+
 def export_glb(path: str) -> str:
-    """Модель у формат гри: модифікатори (фаски) застосовано, лише сітки, без камер і світла."""
+    """Модель у формат гри: модифікатори (фаски) застосовано, лише сітки (і скелет живої), без камер і світла."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     bpy.ops.object.select_all(action="DESELECT")
+    alive = any(ob.type == "ARMATURE" for ob in bpy.context.scene.objects)
     for ob in bpy.context.scene.objects:
-        if ob.type == "MESH" and not ob.name.startswith("hv_"):
+        if ob.type in ("MESH", "ARMATURE") and not ob.name.startswith("hv_"):
             ob.select_set(True)
-    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_apply=True,
-                              export_yup=True)
+    kw = dict(filepath=path, export_format="GLB", use_selection=True, export_yup=True)
+    if alive:
+        kw.update(export_apply=False, export_animations=True, export_animation_mode="NLA_TRACKS",
+                  export_skins=True, export_force_sampling=True)
+    else:
+        kw.update(export_apply=True, export_animations=False)
+    bpy.ops.export_scene.gltf(**kw)
     return path
 
 
 def finish(name: str, out_dir: str, views: bool = True) -> dict:
     """Кінець скрипту агента: .glb + знімки + коротка довідка (розмір, кількість трикутників)."""
+    if _living:
+        _rig(name)                                   # жива модель — скелет і рухи перед експортом
     glb = export_glb(os.path.join(out_dir, f"{name}.glb"))
     lo, hi = _bounds()
     tris = sum(len(p.vertices) - 2 for ob in bpy.context.scene.objects if ob.type == "MESH" for p in ob.data.polygons)
     shots = render_views(os.path.join(out_dir, name)) if views else []
+    if views and _living:
+        step = _render_step(os.path.join(out_dir, name))
+        if step:
+            shots.append(step)
     info = {"name": name, "glb": glb, "size_m": [round(v, 2) for v in (hi - lo)], "triangles": tris, "shots": shots}
     print("HV_WORKSHOP", info)
     return info
