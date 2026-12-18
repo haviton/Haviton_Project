@@ -175,6 +175,9 @@ var _ack_wait := 0.0
 var player: CharacterBody3D
 var cam: Camera3D
 var cam_yaw := 0.0
+var cam_mode := "third"              # з паспорта: first / third / top / side / iso
+var player_eye := 1.5
+var player_vis: Node3D = null
 var goal_count := 0
 var goals := []
 var coins_total := 0
@@ -741,6 +744,8 @@ func _build_level() -> bool:
 				spawn_point = pos
 				node = player
 				_register_rig(pvis, player, "player")
+				player_eye = clampf(_size(o).y * 0.9, 0.3, 2.0)
+				player_vis = pvis
 			"enemy", "boss":
 				var is_boss := role == "boss"
 				if is_boss and not o.has("behavior"):
@@ -1795,6 +1800,8 @@ func _on_checkpoint(body: Node, cp: Area3D) -> void:
 	hearts = max_hearts                  # контрольна точка відновлює здоров'я
 	_update_hud()
 	_write_save()
+	if p.distance_to(spawn_point) < 2.5:
+		return                           # стартова точка під ногами — без звуку й напису посеред екрана
 	play_sound("click", 0.8)
 	_hint("Контрольна точка")
 
@@ -1825,6 +1832,8 @@ func _take_shots(base: String) -> void:
 				box = box.expand(e["node"].global_position)
 		var c := box.get_center()
 		var span := maxf(maxf(box.size.x, box.size.z), 12.0)
+		if player_vis:
+			player_vis.visible = true             # згори героя видно й від першої особи
 		cam.global_position = c + Vector3(0, span * 0.9, span * 0.75)
 		cam.look_at(c, Vector3.UP)
 		set_process(false)                    # камера більше не біжить за героєм
@@ -2385,8 +2394,23 @@ func _cam_blocked(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) 
 
 
 func _update_camera(delta: float) -> void:
+	if cam_mode == "first":
+		# від першої особи: очі героя, погляд уперед (Q/E чи права кнопка миші — поворот), тіло не заважає
+		if player_vis and player_vis.visible:
+			player_vis.visible = false
+		var eye := player.global_position + Vector3(0, player_eye - 0.8, 0)
+		cam.global_position = eye
+		cam.look_at(eye + Basis(Vector3.UP, cam_yaw) * Vector3(0, -0.12, -1.0), Vector3.UP)
+		return
 	var target := player.global_position + Vector3(0, 1.2, 0)
 	var offset := Basis(Vector3.UP, cam_yaw) * Vector3(0, 2.6, 5.2)
+	match cam_mode:
+		"top":
+			offset = Basis(Vector3.UP, cam_yaw) * Vector3(0, 11.0, 2.0)
+		"side":
+			offset = Basis(Vector3.UP, cam_yaw) * Vector3(7.0, 2.2, 0.0)
+		"iso":
+			offset = Basis(Vector3.UP, cam_yaw + PI * 0.25) * Vector3(0, 7.5, 7.5)
 	var want := target + offset
 	# стіна чи стріха між героєм і камерою — пробуємо нижче й ближче (під навісом), інакше — до перешкоди
 	var space := get_world_3d().direct_space_state if is_inside_tree() else null
@@ -2416,6 +2440,15 @@ func _load_info() -> void:
 			info = data
 	if title == "" and info.get("title", "") != "":
 		title = str(info["title"])
+	var cm := str(info.get("camera", "")).to_lower()
+	if "перш" in cm or "first" in cm:
+		cam_mode = "first"
+	elif "згори" in cm or "top" in cm:
+		cam_mode = "top"
+	elif "збоку" in cm or "side" in cm:
+		cam_mode = "side"
+	elif "ізометр" in cm or "iso" in cm:
+		cam_mode = "iso"
 
 
 func _copyright() -> String:
@@ -2896,6 +2929,9 @@ func _tap(action: String) -> bool:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# поворот камери мишею: затиснута права кнопка (у будь-якому виді)
+	if event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) and state == "play":
+		cam_yaw -= (event as InputEventMouseMotion).relative.x * 0.006
 	# заставку й попередження можна пропустити будь-якою клавішею чи клацанням
 	if screen in ["epilepsy", "splash"] and event.is_pressed() and not event.is_echo() \
 			and (event is InputEventKey or event is InputEventMouseButton):

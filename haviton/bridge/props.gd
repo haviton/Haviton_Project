@@ -301,6 +301,7 @@ static func make_animal(kind: String, h: float, color: Color, floor_y: float) ->
 static func fit_model(n: Node3D, size: Vector3, floor_y: float) -> Node3D:
 	## Модель із бібліотеки буває будь-якого масштабу: підганяємо під висоту size.y, ставимо на землю (floor_y)
 	## і по центру. Повертає обгортку, в якій лежить модель.
+	_drop_stage(n)
 	var box := _aabb_of(n, Transform3D.IDENTITY)
 	var holder := Node3D.new()
 	holder.name = "Fit"
@@ -315,6 +316,40 @@ static func fit_model(n: Node3D, size: Vector3, floor_y: float) -> Node3D:
 	var c := box.get_center() * k
 	n.position = Vector3(-c.x, floor_y - box.position.y * k, -c.z)
 	return holder
+
+
+static func _meshes(n: Node, out: Array) -> void:
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh:
+		out.append(n)
+	for c in n.get_children():
+		_meshes(c, out)
+
+
+static func _drop_stage(n: Node3D) -> void:
+	## Автори часто кладуть під модель «підставку» — пласку площину для показу (біла плита 13×13 м під дівчиною).
+	## У грі вона стає білим квадратом і ще й зменшує саму модель. Пласку площину, ширшу за все інше, ховаємо.
+	var ms := []
+	_meshes(n, ms)
+	if ms.size() < 2:
+		return
+	var boxes := {}
+	for m in ms:
+		boxes[m] = _to_root(m) * (m as MeshInstance3D).mesh.get_aabb()
+	for m in ms:
+		var b: AABB = boxes[m]
+		var wide := maxf(b.size.x, b.size.z)
+		if wide <= 0.0 or b.size.y > wide * 0.02:
+			continue
+		var rest := AABB()
+		var has := false
+		for o in ms:
+			if o == m:
+				continue
+			rest = rest.merge(boxes[o]) if has else boxes[o]
+			has = true
+		if has and wide > maxf(rest.size.x, rest.size.z) * 1.5 and b.position.y <= rest.position.y + rest.size.y * 0.1:
+			(m as MeshInstance3D).visible = false
+			(m as MeshInstance3D).mesh = null
 
 
 static func _to_root(n: Node) -> Transform3D:

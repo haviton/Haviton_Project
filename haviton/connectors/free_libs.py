@@ -29,7 +29,17 @@ IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
 SOUND_EXT = (".mp3", ".ogg", ".wav")
 
 
+_COOL: dict[str, float] = {}      # сервіс сказав «забагато запитів» — до цього часу його не смикаємо
+COOL_SECONDS = 180
+RATE_MSG = "забагато запитів — сервіс попросив паузу, поки беру з інших бібліотек"
+
+
 def _get(url: str, timeout: int = 40, raw: bool = False, headers: dict | None = None):
+    import time
+    from urllib.parse import urlsplit
+    host = urlsplit(url).netloc
+    if _COOL.get(host, 0) > time.time():
+        raise RuntimeError(RATE_MSG)
     req = Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
     try:
         with urlopen(req, timeout=timeout) as resp:  # noqa: S310 — адреси сервісів фіксовані
@@ -38,7 +48,8 @@ def _get(url: str, timeout: int = 40, raw: bool = False, headers: dict | None = 
         if exc.code in (401, 403):
             raise RuntimeError("доступ не дозволено — перевірте ключ (токен) у налаштуваннях роз'єму") from exc
         if exc.code == 429:
-            raise RuntimeError("забагато запитів — зачекайте хвилину й спробуйте знову") from exc
+            _COOL[host] = time.time() + COOL_SECONDS
+            raise RuntimeError(RATE_MSG) from exc
         raise RuntimeError(f"сервіс відповів помилкою {exc.code}") from exc
     return data if raw else json.loads(data.decode("utf-8"))
 

@@ -246,6 +246,18 @@ def sky_rank(a, query: str) -> float:
     return score
 
 
+def search_warn(log: list, lib, what: str, exc: Exception) -> None:
+    """Попередження про невдалий пошук; «забагато запитів» від сервісу — лише раз на будівництво."""
+    msg = str(exc)
+    if "забагато запитів" in msg:
+        if any(k == "warn" and t.startswith(f"{lib.name}: забагато запитів") for k, t in log):
+            return
+        log.append(("warn", f"{lib.name}: забагато запитів — сервіс попросив паузу, до кінця кроку беру з інших "
+                            "бібліотек"))
+        return
+    log.append(("warn", f"{lib.name}: пошук {what} не вдався ({msg})"))
+
+
 def shot_files(root, chapter: int) -> list[Path]:
     """Знімки рівнів розділу, які агент зробив на «Перевірці»: logs/shots/ch<розділ>_l<рівень>_hero|top.png."""
     if not root:
@@ -1122,7 +1134,7 @@ class Agent:
                         found = lib.search(w, kind, 24)
                     except Exception as exc:  # noqa: BLE001
                         if log is not None:
-                            log.append(("warn", f"{lib.name}: пошук «{w}» не вдався ({exc})"))
+                            search_warn(log, lib, f"«{w}»", exc)
                         break
                     idx.add(found, kind)
                     fresh_live += len(found)
@@ -1150,47 +1162,63 @@ class Agent:
         root = Path(s["root"])
         tdir = root / "agent" / "thumbs"
         tdir.mkdir(parents=True, exist_ok=True)
-        shown, images = [], []
-        for c in cands[:6]:
-            url = getattr(c[1], "thumb_url", "")
-            if not url:
-                continue
-            try:
-                raw = _get(url, timeout=20, raw=True)
-                f = tdir / f"eye_{len(images) + 1}{_img_ext(raw)}"
-                f.write_bytes(raw)
-                images.append(str(f))
-                shown.append(c)
-            except Exception:  # noqa: BLE001
-                continue
-        if not images:
-            return cands
-        lines = [f"№{i}: «{c[1].name}» з {c[0].name}" for i, c in enumerate(shown, 1)]
         style = str((s.get("passport_values") or {}).get("visual_style") or "low poly, мультяшний")
-        prompt = (f"Гравцеві потрібна модель: «{query}» — {why}. На яких картинках справді це (а не щось інше)? "
-                  f"Стиль гри: {style}. Усі моделі гри мають бути в ОДНОМУ стилі: відкидай фотореалістичні "
-                  "(скани людей, фото-текстури), якщо стиль не реалістичний; для казки чи старовини відкидай сучасний "
-                  "одяг і речі (джинси, камуфляж, кросівки); відкидай цілі сцени чи набори, коли потрібен один "
-                  "предмет; відкидай моделі без кольору (сірі заготовки).\n" + "\n".join(lines)
-                  + '\nВідповідай ЛИШЕ JSON: {"так": [номери], "найкраща": номер або 0}')
-        try:
-            r = ask_images(s["provider"], s["model"], s["api_key"], "Ти художник ігор.", prompt, images, max_tokens=200)
-            data = _json_from(r.text) if r.ok else None
-        except Exception:  # noqa: BLE001
-            data = None
-        if not isinstance(data, dict):
+        checked: list = []
+        keep: list = []
+        for rnd in range(2):                      # дві хвилі по 6: усіх забраковано — дивимось наступних
+            shown, images = [], []
+            for c in cands:
+                if len(shown) >= 6:
+                    break
+                url = getattr(c[1], "thumb_url", "")
+                if not url or c in checked:
+                    continue
+                try:
+                    raw = _get(url, timeout=20, raw=True)
+                    f = tdir / f"eye_{len(checked) + len(images) + 1}{_img_ext(raw)}"
+                    f.write_bytes(raw)
+                    images.append(str(f))
+                    shown.append(c)
+                except Exception:  # noqa: BLE001
+                    continue
+            if not images:
+                break
+            lines = [f"№{i}: «{c[1].name}» з {c[0].name}" for i, c in enumerate(shown, 1)]
+            prompt = (f"Гравцеві потрібна модель: «{query}» — {why}. На яких картинках справді це (а не щось інше)? "
+                      f"Стиль гри: {style}. Усі моделі гри мають бути в ОДНОМУ стилі: відкидай фотореалістичні "
+                      "(скани людей, фото-текстури), якщо стиль не реалістичний; для казки чи старовини відкидай "
+                      "сучасний одяг і речі (джинси, камуфляж, кросівки); відкидай цілі сцени чи набори, коли потрібен "
+                      "один предмет; відкидай моделі без кольору (сірі заготовки).\n" + "\n".join(lines)
+                      + '\nВідповідай ЛИШЕ JSON: {"так": [номери], "найкраща": номер або 0}')
+            try:
+                r = ask_images(s["provider"], s["model"], s["api_key"], "Ти художник ігор.", prompt, images,
+                               max_tokens=200)
+                data = _json_from(r.text) if r.ok else None
+            except Exception:  # noqa: BLE001
+                data = None
+            if not isinstance(data, dict):
+                return cands if not checked else []      # зір не відповів — як є (у першій хвилі)
+            yes = [int(n) for n in data.get("так") or data.get("yes") or []
+                   if str(n).isdigit() and 1 <= int(n) <= len(shown)]
+            best = data.get("найкраща") or data.get("best") or 0
+            keep = [shown[n - 1] for n in yes]
+            if isinstance(best, int) and 1 <= best <= len(shown) and shown[best - 1] in keep:
+                keep.remove(shown[best - 1])
+                keep.insert(0, shown[best - 1])
+            checked += shown
+            if log is not None:
+                log.append(("info", f"«{query}»: на око пройшли {len(keep)} з {len(shown)}"
+                                    + (f" — найкраща «{keep[0][1].name}»" if keep else " — жодна не схожа")))
+            if keep:
+                break
+        if not checked:
             return cands
-        yes = [int(n) for n in data.get("так") or data.get("yes") or [] if str(n).isdigit() and 1 <= int(n) <= len(shown)]
-        best = data.get("найкраща") or data.get("best") or 0
-        keep = [shown[n - 1] for n in yes]
-        if isinstance(best, int) and 1 <= best <= len(shown) and shown[best - 1] in keep:
-            keep.remove(shown[best - 1])
-            keep.insert(0, shown[best - 1])
-        rest = [c for c in cands if c not in shown]           # без картинки — після перевірених
-        if log is not None:
-            log.append(("info", f"«{query}»: на око пройшли {len(keep)} з {len(shown)}"
-                                + (f" — найкраща «{keep[0][1].name}»" if keep else " — жодна не схожа")))
-        return keep + rest
+        if not keep:                               # усіх побачених забраковано — краще фігура, ніж чуже
+            if log is not None:
+                log.append(("warn", f"«{query}»: жодна з {len(checked)} моделей не схожа на око — не беру "
+                                    "(буде фігура; можна вибрати самому в «Ресурси гри»)"))
+            return []
+        return keep + [c for c in cands if not getattr(c[1], "thumb_url", "")]   # без картинки — після перевірених
 
     # ---------------------------------------------------------------- пробний кадр світу
     def _refresh_files(self, s: dict) -> None:
@@ -1331,7 +1359,7 @@ class Agent:
                 try:
                     found = lib.search(query, lk, 8)
                 except Exception as exc:  # noqa: BLE001
-                    log.append(("warn", f"{lib.name}: пошук «{query}» не вдався ({exc})"))
+                    search_warn(log, lib, f"«{query}»", exc)
                     continue
                 found = [a for a in found if license_ok(a.license) and (kind != "model" or name_matches(query, a))
                          and not (kind == "model" and getattr(a, "faces", 0) > (MAX_FACES * 10 if s.get("blender")
@@ -1563,7 +1591,7 @@ class Agent:
                         lib.search(q, "sounds", 15, duration=(lo, hi)) if lib.id == "freesound"
                         else lib.search(q, "sounds", 15))
                 except Exception as exc:  # noqa: BLE001
-                    log.append(("warn", f"{lib.name}: пошук «{q}» не вдався ({exc})"))
+                    search_warn(log, lib, f"«{q}»", exc)
                     continue
                 usable = [a for a in found if license_ok(a.license)
                           and (pre is not None or not getattr(a, "seconds", 0) or lo <= a.seconds <= hi)]
@@ -2215,6 +2243,10 @@ class Agent:
                     if lim and not lim[0] <= asz[1] <= lim[1]:     # дід вищий за хату — не буває
                         k = min(max(asz[1], lim[0]), lim[1]) / asz[1]
                         asz = [round(v * k, 3) for v in asz]
+                    if pos[1] < asz[1] * 0.5 - 0.02:
+                        # гра ставить модель центром у position; ШІ часто дає низ (y≈0) — тоді хата наполовину
+                        # під землею, видно лише дах. Нижче половини висоти — це низ: піднімаємо на пів висоти.
+                        pos = [pos[0], round(max(pos[1], 0.0) + asz[1] * 0.5, 3), pos[2]]
                     level.append({"id": oid, "asset": f"res://assets/{src_dir.name}/{Path(match).name}",
                                   "position": pos, "size": asz, "fit": True, **extra})
                     roles_found[role] = roles_found.get(role, 0) + 1

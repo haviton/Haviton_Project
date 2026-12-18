@@ -1360,4 +1360,43 @@ with _tf.TemporaryDirectory() as _d:
        f"дві текстури Poly Haven не затирають одна одну: {r1} {r2}")
     ok(_ag.have_texture(st["textures"], {}, "wood planks") == "wood_planks_dirt", "текстуру Poly Haven знайдено за назвою")
 
+# --- «на око» забраковано всіх — модель не береться; хата не під землею; пауза сервісу — один запис ---
+import haviton.core.ai_client as _aic
+import haviton.connectors.library as _libm
+from haviton.connectors.library import Asset as _A5
+class _L5:
+    name = "Sketchfab"; id = "sketchfab"
+_c5 = [(_L5(), _A5(f"m{i}", f"Summer Girl {i}", "models", "a", "CC-BY", thumb_url=f"http://x/{i}.jpg"), 1.0, "")
+       for i in range(9)]
+_old_get, _old_ask = _libm._get, _aic.ask_images
+_calls = []
+class _R:
+    ok = True
+    def __init__(self, t): self.text = t
+def _fake_ask(*a, **k):
+    _calls.append(len(a[5]))
+    return _R('{"так": [], "найкраща": 0}') if len(_calls) == 1 else _R('{"так": [2], "найкраща": 2}')
+_libm._get = lambda *a, **k: b"\xff\xd8\xff" + b"0" * 20
+_aic.ask_images = _fake_ask
+try:
+    with _tf.TemporaryDirectory() as _d:
+        ag = _ag.Agent.__new__(_ag.Agent)
+        st = {"root": _d, "vision": True, "provider": "x", "model": "x", "api_key": ""}
+        _lg5 = []
+        got = ag._eye_check(st, "red riding hood girl", "героїня", _c5, _lg5)
+        ok(_calls == [6, 3] and [c[1].id for c in got] == ["m7"],
+           f"перші 6 забраковано — дивимось наступних, беремо схвалену: {_calls} {[c[1].id for c in got]}")
+        _calls.clear()
+        _aic.ask_images = lambda *a, **k: _R('{"так": [], "найкраща": 0}')
+        _lg5 = []
+        ok(ag._eye_check(st, "basket", "кошик", _c5, _lg5) == [] and any("не беру" in t for _k, t in _lg5),
+           "усіх забраковано — не беремо чужу модель (буде фігура)")
+finally:
+    _libm._get, _aic.ask_images = _old_get, _old_ask
+_lg6 = []
+for _i in range(3):
+    _ag.search_warn(_lg6, _L5(), f"«q{_i}»", RuntimeError("забагато запитів — сервіс попросив паузу"))
+_ag.search_warn(_lg6, _L5(), "«x»", RuntimeError("сервіс відповів помилкою 500"))
+ok(len(_lg6) == 2, f"«забагато запитів» — один запис на будівництво: {_lg6}")
+
 print(f"ЯДРО OK: перевірок {checks}")

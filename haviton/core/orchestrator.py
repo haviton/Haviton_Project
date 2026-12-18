@@ -183,6 +183,7 @@ class Orchestrator:
             "rights": (v.get("rights_text") or "").strip() or "Усі права захищено.",
             "splash": (v.get("splash") or "Показувати") != "Не показувати",
             "made_with": "Haviton",
+            "camera": (v.get("camera") or "").strip(),          # вид з паспорта: від першої особи, згори…
         }
 
     def write_game_info(self) -> None:
