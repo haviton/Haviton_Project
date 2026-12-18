@@ -57,7 +57,7 @@ MODEL_MAKERS = ("tripo", "meshy")       # платні генератори 3D-�
 TEXTURE_LIBS = ("ambientcg", "polyhaven")   # безкоштовні текстури (CC0): спершу ambientCG — у нього більше матеріалів
 TEXTURE_MAKERS = ("openai_images", "stability")   # генерують текстуру з опису, коли в бібліотеках немає
 MAX_TEX_GENERATE = 2     # скільки текстур можна згенерувати за одне будівництво (кредити сервісу)
-MAX_TEX_FETCH = 6    # скільки текстур Haviton сам шукає й завантажує за одне будівництво
+MAX_TEX_FETCH = 8    # скільки текстур Haviton сам шукає й завантажує за одне будівництво
 MODEL_NOTES = "design/models.json"          # тека моделі → для чого: «Rabbit_low» → «rabbit · заєць — герой»
 SKY_NOTES = "design/sky.json"              # небо з бібліотеки: запит → тека HDRI
 SOUND_LIBS = ("freesound", "openverse")     # звуки: спершу Freesound (CC0), для музики — спершу Openverse (Jamendo)
@@ -192,7 +192,56 @@ PROP_COLOR = {"tree": "#4a8c3f", "pine": "#2e6b3e", "rock": "#7f7f84", "bush": "
               "animal": "#a8927a"}
 VIEW_SHAPE = {"tree": "cylinder", "pine": "cylinder", "rock": "sphere", "bush": "sphere", "character": "capsule",
               "animal": "sphere"}
+HEIGHT_LIMITS = {"npc": (0.5, 2.4), "enemy": (0.3, 2.6), "boss": (1.2, 6.0), "player": (0.2, 2.2),
+                 "critter": (0.1, 1.5), "item": (0.05, 1.6), "pickup": (0.05, 1.2)}   # метри: модель у межах ролі
 ROLE_HEIGHT = {"player": 1.2, "enemy": 1.2, "boss": 2.2, "npc": 1.6, "item": 0.5, "pickup": 0.5, "goal": 1.5}
+
+
+_CITY = ("city", "street", "urban", "town", "alley", "місто", "вулиц", "площ")
+_INDOOR = ("indoor", "interior", "room", "studio", "кімнат", "зал", "приміщ")
+_DAYTIME = (("morning", "sunrise", "dawn", "ранок", "ранк", "світанок"), ("sunset", "evening", "dusk", "вечір", "захід"),
+            ("night", "ніч"), ("overcast", "cloudy", "хмар", "похмур"))
+
+
+def _hay(a) -> str:
+    return " ".join([a.id, a.name, a.tags, a.category]).lower()
+
+
+def sky_fits(a, query: str, strict: bool = False) -> bool:
+    """Небо-панорама пасує до запиту: для села, лісу чи поля — не міська вулиця й не кімната.
+    strict — ще й тієї ж пори дня (коли за словами нічого не знайшлося)."""
+    q, cats, hay = query.lower(), a.category.lower(), _hay(a)
+    if ("urban" in cats or any(w in hay for w in ("alley", "street", "city"))) and not any(w in q for w in _CITY):
+        return False
+    if any(w in cats for w in ("indoor", "studio")) and not any(w in q for w in _INDOOR):
+        return False
+    if strict:
+        if not any(w in cats for w in ("skies", "nature", "outdoor")):
+            return False
+        for group in _DAYTIME:
+            if any(w in q for w in group):
+                return any(w in hay for w in group[:3]) or (group[0] == "morning" and "morning" in cats)
+        return "midday" in hay or "clear" in hay or "partly cloudy" in hay
+    return True
+
+
+def sky_rank(a, query: str) -> float:
+    """Чим вище — тим краще: чисте небо й природа, збіг пори дня, лише потім популярність."""
+    hay, q = _hay(a), query.lower()
+    score = 2.0 * ("skies" in hay) + 1.5 * ("nature" in hay) + 0.5 * ("outdoor" in hay)
+    for group in _DAYTIME:
+        if any(w in q for w in group) and any(w in hay for w in group[:3]):
+            score += 2.0
+    score += sum(1.0 for w in q.split() if len(w) > 3 and w in hay)
+    return score
+
+
+def shot_files(root, chapter: int) -> list[Path]:
+    """Знімки рівнів розділу, які агент зробив на «Перевірці»: logs/shots/ch<розділ>_l<рівень>_hero|top.png."""
+    if not root:
+        return []
+    d = Path(root) / "logs" / "shots"
+    return sorted(d.glob(f"ch{chapter}_l*_*.png")) if d.is_dir() else []
 
 
 def wanted_models(design_text: str) -> list[tuple[str, str]]:
@@ -220,12 +269,22 @@ def wanted_textures(design_text: str) -> list[tuple[str, str]]:
             if q not in {x[0] for x in out}:
                 out.append((q, mm.group(2).strip()[:60]))
     if out or not (design_text or "").strip():
+        from .dressing import kit
+        for q, why in kit(design_text or ""):       # біом без своїх матеріалів виглядає бідно — докладаємо
+            if len(out) >= 8:
+                break
+            if not any(q == x[0] or q.split()[-1] in x[0].split() for x in out):
+                out.append((q, why))
         return out[:8]
     low = design_text.lower()
     for words, q, why in TEXTURE_HINTS:
         if any(w in low for w in words) and q not in {x[0] for x in out}:
             out.append((q, why))
-    return out[:4]
+    from .dressing import kit
+    for q, why in kit(design_text):
+        if q not in {x[0] for x in out}:
+            out.append((q, why))
+    return out[:6]
 
 
 def have_texture(textures: list[str], notes: dict, query: str) -> str:
@@ -838,6 +897,11 @@ class Agent:
             "Шлях від героя до цілі має бути прохідним (стрибок ≈ 1 м).\n"
             "Підлога вже є (y = 0) — нічого не став врівень з нею, низ об'єктів трохи вище 0; одиниці — метри, "
             "гравець стартує біля z = 2, рівень іде в бік від'ємного z.\n"
+            "МАСШТАБ — як у житті: людина 1.6–1.8 м, стіни хати 2.4–3 м, двері 2 м, стіл 0.75 м, лава 0.45 м; "
+            "маленький герой (колобок, мишка) — маленький, а світ довкола нього великий. "
+            "МАТЕРІАЛИ: id фігур пиши словами, з яких видно матеріал (stina_liva, pich, pryzba, dakh, lava, stil, "
+            "skrynia, tyn, vorota, kamin, kolodiaz) — гра сама вкриє їх побілкою, деревом, соломою чи каменем. "
+            "Траву, квіти, камінці й дерева на обрії гра розсипає сама — не став їх сотнями.\n"
             "ПОВЕДІНКА: щоб об'єкт щось робив (обертався, рухався, відчинявся, переслідував героя), напиши скрипт і "
             "вкажи його в полі script об'єкта. Шаблон скрипта:\n"
             "extends Node\nvar target: Node3D  # об'єкт, до якого прикріплено\nvar game: Node  # гра\n"
@@ -914,7 +978,8 @@ class Agent:
                                       (MAX_FACES * 10 if s.get("blender") else MAX_FACES))
                              and not (lib_kind == "sounds" and getattr(a, "seconds", 0)
                                       and not lo <= a.seconds <= hi)
-                             and not (kind == "model" and not name_matches(q, a))]    # лише схожі моделі
+                             and not (kind == "model" and not name_matches(q, a))     # лише схожі моделі
+                             and not (lib_kind == "hdris" and not sky_fits(a, need["query"]))]
                     seen = {(o["lib"], o["id"]) for o in options}
                     for a in found:
                         if (lib.id, a.id) not in seen and len(options) < resources.PER_NEED:
@@ -1092,8 +1157,12 @@ class Agent:
         if not images:
             return cands
         lines = [f"№{i}: «{c[1].name}» з {c[0].name}" for i, c in enumerate(shown, 1)]
+        style = str((s.get("passport_values") or {}).get("visual_style") or "low poly, мультяшний")
         prompt = (f"Гравцеві потрібна модель: «{query}» — {why}. На яких картинках справді це (а не щось інше)? "
-                  "Стиль гри — проста low poly 3D-гра.\n" + "\n".join(lines)
+                  f"Стиль гри: {style}. Усі моделі гри мають бути в ОДНОМУ стилі: відкидай фотореалістичні "
+                  "(скани людей, фото-текстури), якщо стиль не реалістичний; для казки чи старовини відкидай сучасний "
+                  "одяг і речі (джинси, камуфляж, кросівки); відкидай цілі сцени чи набори, коли потрібен один "
+                  "предмет; відкидай моделі без кольору (сірі заготовки).\n" + "\n".join(lines)
                   + '\nВідповідай ЛИШЕ JSON: {"так": [номери], "найкраща": номер або 0}')
         try:
             r = ask_images(s["provider"], s["model"], s["api_key"], "Ти художник ігор.", prompt, images, max_tokens=200)
@@ -1360,6 +1429,14 @@ class Agent:
                     conv = self._blender_pass(s, log)          # FBX/OBJ → .glb, щоб гра могла прочитати
                     src = next(Path(f) for f in files if Path(f).suffix.lower() in (".fbx", ".obj"))
                     main = next((c for c in conv if Path(c).stem == src.stem), None)
+                if main and not pre:
+                    from .model_check import gaps
+                    lack = gaps(Path(main))
+                    if lack:                    # модель без частини текстур — у грі були б білі плями
+                        log.append(("warn", f"{lib.name}: «{asset.name}» неповна (бракує: {', '.join(lack[:3])}) — "
+                                            "беру іншу"))
+                        shutil.rmtree(Path(main).parent, ignore_errors=True)
+                        continue
                 if main:
                     rel = Path(main).resolve().relative_to(root.resolve()).as_posix()
                     if rel not in s["assets"]:
@@ -1553,9 +1630,19 @@ class Agent:
         self._say(f"Будівництво · {'беру вибране' if picked else 'шукаю'} небо «{query}» у {lib.name}")
         try:
             words = query.split()
-            found = picked[0][1] if picked else (
-                lib.search(query, "hdris", 6) or (lib.search(words[-1], "hdris", 6) if len(words) > 1 else [])
-                or lib.search(words[0], "hdris", 6))
+            if picked:
+                found = picked[0][1]
+            else:
+                pool, seen = [], set()
+                for q in [query] + ([words[-1]] if len(words) > 1 else []) + [words[0]]:
+                    for a in lib.search(q, "hdris", 12):
+                        if a.id not in seen:
+                            seen.add(a.id)
+                            pool.append(a)
+                found = [a for a in pool if sky_fits(a, query)]
+                if not found:                  # за словами нічого придатного — небо тієї ж пори дня з природи
+                    found = [a for a in lib.search("", "hdris", 5000) if sky_fits(a, query, strict=True)]
+                found.sort(key=lambda a: -sky_rank(a, query))
         except Exception as exc:  # noqa: BLE001
             return [("warn", f"{lib.name}: пошук неба «{query}» не вдався ({exc})")]
         for asset in found[:2]:
@@ -1804,6 +1891,11 @@ class Agent:
                                         objects)
             if floor_ref:
                 lvl["floor"] = floor_ref
+            from . import dressing
+            dress_notes = dressing.dress_level(self, s, godot_dir, lvl, objects,
+                                               s.get("design_text", "") + "\n" + str(desc))
+            if dress_notes:
+                self._say(f"Будівництво · рівень {offset + li}: " + "; ".join(dress_notes))
             cs = data.get("cutscene") or (old or {}).get("cutscene")
             if isinstance(cs, str):
                 cs = [cs]
@@ -2110,6 +2202,10 @@ class Agent:
                     if len(asz) < 3:
                         hh = ROLE_HEIGHT.get(role, 1.0)
                         asz = [hh * 0.6, hh, hh * 0.6]
+                    lim = HEIGHT_LIMITS.get(role)
+                    if lim and not lim[0] <= asz[1] <= lim[1]:     # дід вищий за хату — не буває
+                        k = min(max(asz[1], lim[0]), lim[1]) / asz[1]
+                        asz = [round(v * k, 3) for v in asz]
                     level.append({"id": oid, "asset": f"res://assets/{src_dir.name}/{Path(match).name}",
                                   "position": pos, "size": asz, "fit": True, **extra})
                     roles_found[role] = roles_found.get(role, 0) + 1

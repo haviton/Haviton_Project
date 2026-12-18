@@ -45,7 +45,7 @@ jobs:
           pyinstaller --noconfirm --windowed --name Haviton --icon installer/art/haviton.ico --add-data "haviton/bridge/*.gd;haviton/bridge" --add-data "haviton/ui/haviton.png;haviton/ui" run_haviton.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # у програмі мають бути всі файли Godot (без них сцена й гра не запустяться)
-          foreach ($f in "viewer.gd", "game.gd", "props.gd") {
+          foreach ($f in "viewer.gd", "game.gd", "props.gd", "dress.gd") {
             if (-not (Get-ChildItem dist\Haviton -Recurse -Filter $f)) { Write-Host "::error::У збірці немає $f"; exit 1 }
           }
 
@@ -130,7 +130,7 @@ jobs:
           pyinstaller --noconfirm --windowed --name Haviton --osx-bundle-identifier io.haviton.station \
             --icon installer/art/haviton.png --add-data "haviton/ui/haviton.png:haviton/ui" \
             --add-data "haviton/bridge/*.gd:haviton/bridge" run_haviton.py
-          for f in viewer.gd game.gd props.gd; do
+          for f in viewer.gd game.gd props.gd dress.gd; do
             find dist/Haviton.app -name "$f" | grep -q . || { echo "::error::У збірці немає $f"; exit 1; }
           done
 
@@ -214,6 +214,13 @@ jobs:
             Tee-Object -FilePath screenshots\test_console.txt
           $ok = Select-String -Path "$env:RUNNER_TEMP\test_out.txt" -Pattern "^UI OK" -Quiet
           if (-not $ok) { exit 1 }
+
+      - name: Еталон картинки — село до і після оздоблення
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python -u tests/village_bench.py
 
       - name: Аудит вікон (усі кнопки й меню)
         continue-on-error: true

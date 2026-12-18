@@ -46,6 +46,7 @@ const MOODS := {
 	"epic": {"tempo": 96, "roots": [0, 8, 3, 10], "minor": [true, false, false, false], "drums": true, "every": 1},
 }
 const Props = preload("res://haviton/props.gd")
+const Dress = preload("res://haviton/dress.gd")
 # ------------------------------------------------------------------ англійська мова гри
 const EN := {
 	"Грати": "Play",
@@ -443,6 +444,17 @@ func _build_world() -> void:
 	env.ambient_light_energy = 0.5
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_white = 1.6
+	# атмосфера: легкий серпанок на відстані (обрій м'якшає, глибина), сяйво світлих місць
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.78, 0.84, 0.92)
+	env.fog_density = 0.006
+	env.fog_sky_affect = 0.15
+	env.glow_enabled = true
+	env.glow_intensity = 0.35
+	env.glow_bloom = 0.05
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.05
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -661,7 +673,16 @@ func _build_level() -> bool:
 		day_cycle = 240.0
 	_weather_kind = str(lv.get("weather", ""))
 	_apply_sky(str(lv.get("sky", "day")))
-	_apply_floor(str(lv.get("floor", "")))
+	var farea = lv.get("floor_area", null)
+	if typeof(farea) == TYPE_ARRAY and farea.size() == 4 and str(lv.get("ground", "")) != "":
+		_apply_floor(str(lv.get("ground", "")))      # хата без даху: довкола двір, підлога — лише в стінах
+		var pmat := StandardMaterial3D.new()
+		pmat.roughness = 0.9
+		if _apply_tex(pmat, str(lv.get("floor", "")), 0.5):
+			add_child(Dress.floor_patch(farea, pmat))
+	else:
+		farea = null
+		_apply_floor(str(lv.get("floor", "")))
 	var objects := []
 	for o in lv.get("objects", []):
 		if typeof(o) == TYPE_DICTIONARY:
@@ -891,6 +912,7 @@ func _build_level() -> bool:
 			lb.outline_size = 14
 			lb.modulate = Color(str(o.get("label_color", "#ffffff")))
 			node.add_child(lb)
+	_dress_level(lv, objects, farea)
 	var cp_key := "hv_cp_%d" % level_index
 	if player and Engine.has_meta(cp_key) and not autotest:     # «Спробувати знову» — з контрольної точки
 		var cpv = Engine.get_meta(cp_key)
@@ -913,6 +935,37 @@ func _build_level() -> bool:
 	if player:
 		_update_camera(1.0)
 	return player != null and goal_count > 0
+
+
+func _dress_level(lv: Dictionary, objects: Array, farea) -> void:
+	## Трава, квіти, камінці навколо й обрій із дерев і пагорбів (лише на рівній землі, не на рельєфі).
+	var kind := str(lv.get("scatter", ""))
+	if kind == "" or not floor_mesh or not floor_mesh.visible:
+		return
+	var bounds := Rect2()
+	var first := true
+	var blocked := []
+	for o in objects:
+		var p := _pos(o)
+		var pt := Vector2(p.x, p.z)
+		if first:
+			bounds = Rect2(pt, Vector2.ZERO)
+			first = false
+		else:
+			bounds = bounds.expand(pt)
+		var role := str(o.get("role", "obstacle"))
+		if role in ["obstacle", "decor", "ground", "goal", "npc", "hazard", "checkpoint"] or o.has("asset"):
+			var sz := _size(o)
+			blocked.append(Rect2(pt - Vector2(sz.x, sz.z) * 0.5, Vector2(sz.x, sz.z)).grow(0.25))
+	if first:
+		return
+	if typeof(farea) == TYPE_ARRAY:
+		blocked.append(Rect2(Vector2(float(farea[0]), float(farea[1])),
+				Vector2(float(farea[2]) - float(farea[0]), float(farea[3]) - float(farea[1]))).grow(0.3))
+	var q := int(settings.get("quality", 1))
+	var seed := 1000 + level_index * 31
+	add_child(Dress.scatter(kind, bounds, blocked, q, seed))
+	add_child(Dress.horizon(kind, bounds, q, seed))
 
 
 func _start_level() -> int:
@@ -1042,6 +1095,7 @@ func _apply_sky(kind: String) -> void:
 			sun.light_energy = 0.9
 			sun.rotation_degrees = Vector3(-20, -60, 0)
 			env.ambient_light_color = Color(0.72, 0.6, 0.58)
+			env.fog_light_color = Color(0.82, 0.62, 0.55)
 		"night":
 			sky_mat.sky_top_color = Color(0.02, 0.03, 0.09)
 			sky_mat.sky_horizon_color = Color(0.10, 0.13, 0.25)
@@ -1051,6 +1105,7 @@ func _apply_sky(kind: String) -> void:
 			sun.light_energy = 0.35
 			env.ambient_light_color = Color(0.35, 0.4, 0.6)
 			env.ambient_light_energy = 0.45
+			env.fog_light_color = Color(0.08, 0.1, 0.18)
 		"fog":
 			env.fog_enabled = true
 			env.fog_light_color = Color(0.75, 0.78, 0.82)
@@ -2317,7 +2372,18 @@ func _handle_process(delta: float) -> void:
 func _update_camera(delta: float) -> void:
 	var target := player.global_position + Vector3(0, 1.2, 0)
 	var offset := Basis(Vector3.UP, cam_yaw) * Vector3(0, 2.6, 5.2)
-	cam.global_position = cam.global_position.lerp(target + offset, clamp(6.0 * delta, 0.0, 1.0))
+	var want := target + offset
+	# стіна між героєм і камерою — камера підходить ближче (не заходить у стіну й не ховає героя)
+	var space := get_world_3d().direct_space_state if is_inside_tree() else null
+	if space:
+		var rq := PhysicsRayQueryParameters3D.create(target, want)
+		rq.exclude = [player.get_rid()]
+		var hit := space.intersect_ray(rq)
+		if hit:
+			var back: Vector3 = (hit["position"] as Vector3) - (want - target).normalized() * 0.35
+			want = back if back.distance_to(target) > 0.8 else target + (want - target).normalized() * 0.8 \
+					+ Vector3(0, 1.4, 0)
+	cam.global_position = cam.global_position.lerp(want, clamp(6.0 * delta, 0.0, 1.0))
 	cam.look_at(target, Vector3.UP)
 
 

@@ -19,6 +19,16 @@ from haviton.core.fake_model import SPIN_OK  # noqa: E402
 checks = 0
 
 
+def _mini_glb() -> bytes:
+    """Найменший справжній .glb (лише заголовок і JSON) — для підробних бібліотек у тестах."""
+    import json as _j, struct as _s
+    js = _j.dumps({"asset": {"version": "2.0"}}).encode()
+    js += b" " * (-len(js) % 4)
+    return b"glTF" + _s.pack("<II", 2, 20 + len(js)) + _s.pack("<II", len(js), 0x4E4F534A) + js
+
+
+_GLB = _mini_glb()
+
 def ok(cond, what):
     global checks
     assert cond, what
@@ -614,7 +624,7 @@ with _tf.TemporaryDirectory() as _d:
             return [] if q == "carrot" else [Asset(q + "1", q.title() + " Low Poly", "models", "Автор", "CC0")]
         def download(self, asset, project_root):
             f = _P(project_root) / "assets" / "models" / asset.name.replace(" ", "_") / "m.glb"
-            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"glTF")
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(_GLB)
             return [f]
     lib = _FakeLib()
     ag = _ag.Agent.__new__(_ag.Agent)
@@ -639,7 +649,7 @@ with _tf.TemporaryDirectory() as _d:
     lg3 = ag._fetch_models(st3)
     ok(not st3["assets"] and any("не підставляю" in m for _, m in lg3), "несхожу модель (кошик замість стола) не підставлено")
     from haviton.core import resources as _rs
-    _own = root / "table.glb"; _own.write_bytes(b"glTF")
+    _own = root / "table.glb"; _own.write_bytes(_GLB)
     _rs.choose(root, {"model:kitchen table": _rs.own_file(root, "model", _own)})
     ag._fetch_models(st3)
     ok(any(a.endswith("table.glb") for a in st3["assets"]), f"свій файл став моделлю гри: {st3['assets']}")
@@ -801,7 +811,7 @@ with _tf.TemporaryDirectory() as _d:
             out = []
             for c in self.candidates(r):
                 d = c.with_name(c.stem + ("_opt" if c.suffix == ".glb" else "") + ".glb")
-                d.write_bytes(b"glTF"); out.append(d)
+                d.write_bytes(_GLB); out.append(d)
             return out
     class _FakeLib3:
         name = "Sketchfab"
@@ -813,7 +823,7 @@ with _tf.TemporaryDirectory() as _d:
             if asset.id == "chair":
                 f = d / "chair.fbx"; f.write_bytes(b"FBX")
             else:
-                f = d / f"{asset.id}.glb"; f.write_bytes(b"glTF" * 10)
+                f = d / f"{asset.id}.glb"; f.write_bytes(_GLB)
             return [f]
     ag = _ag.Agent.__new__(_ag.Agent)
     ag._say = lambda *_a, **_k: None
@@ -1052,7 +1062,7 @@ with _tf.TemporaryDirectory() as _d:
         def generate(self, prompt, project_root, progress=None):
             self.prompts.append(prompt)
             f = _P(project_root) / "assets" / "models" / f"gen{len(self.prompts)}" / "m.glb"
-            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b"glTF")
+            f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(_GLB)
             return [f]
     mk = _Maker()
     ag = _ag.Agent.__new__(_ag.Agent)
@@ -1115,7 +1125,7 @@ ok(_nm("rabbit", _A("4", "Bunny", "models", info="rabbit animal")), "збіг з
 with _tf.TemporaryDirectory() as _d:
     _root = Path(_d)
     _src = _root / "my hare.glb"
-    _src.write_bytes(b"glTF")
+    _src.write_bytes(_GLB)
     _opt = _res.own_file(_root, "model", _src)
     ok(_opt["lib"] == _res.LOCAL and (_root / _res.OWN_DIR / _opt["id"] / "my hare.glb").is_file(),
        "свій файл чекає в agent/own")
@@ -1153,7 +1163,7 @@ with _tf.TemporaryDirectory() as _d:
             from haviton.connectors.library import add_credit
             d = Path(r) / "assets" / "models" / a.name.replace(" ", "_")
             d.mkdir(parents=True, exist_ok=True)
-            (d / "m.glb").write_bytes(b"glTF")
+            (d / "m.glb").write_bytes(_GLB)
             add_credit(r, {"file": (d / "m.glb").relative_to(r).as_posix(), "name": a.name, "source": "Poly Pizza",
                            "author": "A", "license": "CC0"})
             return [d / "m.glb"]
@@ -1261,5 +1271,76 @@ with _tf.TemporaryDirectory() as _d:
 from haviton.core.agent import _img_ext
 ok(_img_ext(b"\xff\xd8\xff\xe0rest") == ".jpg" and _img_ext(b"RIFF1234WEBPVP8 ") == ".webp"
    and _img_ext(b"\x89PNG\r\n") == ".png", "мініатюри зберігаються з правильним розширенням")
+
+# --- насичена картинка: небо, повнота моделей, матеріали за назвами, двір довкола хати ---
+from haviton.connectors.library import Asset as _As
+from haviton.core.agent import sky_fits, sky_rank
+_alley = _As("braustuble_alley", "Braustuble Alley", "hdris", "", "CC0", "", tags="urban, alley",
+             category="outdoor, urban, morning-afternoon")
+_meadow = _As("meadow_2", "Meadow 2", "hdris", "", "CC0", "", tags="field, grass, sunrise",
+              category="outdoor, nature, skies, sunrise-sunset")
+ok(not sky_fits(_alley, "early morning village") and sky_fits(_alley, "city street morning"),
+   "міська вулиця не стає небом села (а для міста — можна)")
+ok(sky_fits(_meadow, "early morning village", strict=True) and sky_rank(_meadow, "morning") > sky_rank(_alley, "morning"),
+   "для села — небо з природи тієї ж пори дня")
+from haviton.core import model_check as _mc, dressing as _dr
+with _tf.TemporaryDirectory() as _d:
+    _g = _P(_d) / "dido.gltf"
+    _g.write_text(json.dumps({"asset": {"version": "2.0"}, "images": [{"uri": "textures/head%20skin.png"},
+                                                                      {"uri": "textures/body.png"}],
+                              "buffers": [{"uri": "dido.bin", "byteLength": 4}]}), encoding="utf-8")
+    (_P(_d) / "dido.bin").write_bytes(b"1234")
+    (_P(_d) / "textures").mkdir()
+    (_P(_d) / "textures" / "body.png").write_bytes(b"x")
+    ok(_mc.gaps(_g) == ["textures/head skin.png"], "модель без текстури голови — неповна (буде біла пляма)")
+    (_P(_d) / "textures" / "head skin.png").write_bytes(b"x")
+    ok(_mc.gaps(_g) == [], "повна модель проходить перевірку")
+    _bad = _P(_d) / "x.glb"; _bad.write_bytes(b"glTF")
+    ok(_mc.gaps(_bad) == ["x.glb"] and _mc.gaps(_P(_d) / "ok.glb") == ["ok.glb"], "битий файл моделі — відкидаємо")
+    (_P(_d) / "ok.glb").write_bytes(_GLB)
+    ok(_mc.gaps(_P(_d) / "ok.glb") == [], "справжній .glb — повний")
+ok(_dr.material_query({"id": "stina_liva"}) == "plaster" and _dr.material_query({"id": "pich"}) == "plaster"
+   and _dr.material_query({"id": "lava_2"}) == "wood planks" and _dr.material_query({"id": "dakh"}) == "thatch"
+   and _dr.material_query({"id": "tyn"}) == "wood" and _dr.material_query({"id": "kolobok"}) == "",
+   "матеріал фігури за назвою: стіна — побілка, лава — дошки, дах — солома")
+ok(_dr.biome("Колобок у хаті діда й баби, двір") == "village" and _dr.biome("Зайчик у лісі") == "forest"
+   and _dr.biome("Кухня, шафи з дерева (wood)") == "", "біом гри за словами дизайну (не за частиною слова)")
+_vt = _ag.wanted_textures("## Рівні\n1. Хата діда й баби\n2. Двір\n\n## Текстури\n- wood floor | підлога хати\n")
+ok([q for q, _ in _vt][:1] == ["wood floor"] and {"plaster", "thatch", "grass"} <= {q for q, _ in _vt},
+   f"село без побілки, соломи й трави виглядає бідно — їх докладено: {_vt}")
+_walls = [{"id": "stina_l", "role": "obstacle", "position": [-4, 1, 0], "size": [0.3, 2, 8]},
+          {"id": "stina_r", "role": "obstacle", "position": [4, 1, 0], "size": [0.3, 2, 8]},
+          {"id": "stina_z", "role": "obstacle", "position": [0, 1, -4], "size": [8, 2, 0.3]}]
+ok(_dr.floor_area(_walls) == [-4.15, -4.15, 4.15, 4.0] and _dr.floor_area(_walls[:1]) is None,
+   "підлога хати — у межах стін")
+with _tf.TemporaryDirectory() as _d:
+    root = _P(_d)
+    texs, notes = [], {}
+    for f, q in (("Plaster001", "plaster"), ("WoodFloor041", "wood floor"), ("Grass004", "grass")):
+        (root / "assets" / "textures" / f).mkdir(parents=True)
+        (root / "assets" / "textures" / f / f"{f}_Color.png").write_bytes(b"x")
+        texs.append(f"assets/textures/{f}/{f}_Color.png")
+        notes[f] = {"query": q, "why": q}
+    st = {"root": str(root), "textures": texs, "texture_notes": notes}
+    ag = _ag.Agent.__new__(_ag.Agent)
+    objs = [dict(o) for o in _walls] + [{"id": "kolobok", "role": "player", "position": [0, 0, 0]}]
+    lvl = {"floor": "res://assets/textures/WoodFloor041.png"}
+    _n = _dr.dress_level(ag, st, root / "godot", lvl, objs, "Хата діда й баби, двір")
+    ok(all(o.get("texture", "").endswith("Plaster001.png") for o in objs[:3]) and "texture" not in objs[3],
+       "стіни отримали побілку, герой — ні")
+    ok(lvl.get("floor_area") and lvl.get("ground", "").endswith("Grass004.png") and lvl.get("scatter") == "village",
+       f"довкола хати — трава, розсип і обрій села: {lvl} {_n}")
+    lvl2 = {"floor": "res://assets/textures/WoodFloor041.png"}
+    _dr.dress_level(ag, st, root / "godot", lvl2, [{"id": "kolobok", "role": "player", "position": [0, 0, 0]}],
+                    "Двір діда й баби")
+    ok(lvl2["floor"].endswith("Grass004.png") and "floor_area" not in lvl2, "двір без стін — земля трав'яна, не дошка")
+ok(_ag.HEIGHT_LIMITS["npc"][1] < 2.6, "дід не може бути вищим за хату")
+from haviton.core.agent import shot_files as _sf
+with _tf.TemporaryDirectory() as _d:
+    (_P(_d) / "logs" / "shots").mkdir(parents=True)
+    for n in ("ch1_l1_hero.png", "ch1_l1_top.png", "ch2_l1_hero.png"):
+        (_P(_d) / "logs" / "shots" / n).write_bytes(b"x")
+    ok([f.name for f in _sf(_d, 1)] == ["ch1_l1_hero.png", "ch1_l1_top.png"] and _sf(None, 1) == [],
+       "на картці Оцінки — знімки саме цього розділу")
 
 print(f"ЯДРО OK: перевірок {checks}")

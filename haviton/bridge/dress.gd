@@ -1,0 +1,219 @@
+extends RefCounted
+## Оздоблення рівня, яке гра малює сама: трава, квіти й камінці навколо (MultiMesh — тисячі штук без
+## гальмування), обрій із дерев і пагорбів, щоб за тином не було порожньої площини, і підлога хати
+## лише всередині стін.
+
+const Props = preload("res://haviton/props.gd")
+
+const DENSITY := [0.35, 0.7, 1.0]         # якість графіки 0/1/2 — скільки розсипу (планшет — менше)
+
+
+static func floor_patch(area: Array, mat: Material) -> MeshInstance3D:
+	## Підлога хати: тонка плита в межах стін (трохи вище за землю, щоб не мерехтіло).
+	var x0 := float(area[0])
+	var z0 := float(area[1])
+	var x1 := float(area[2])
+	var z1 := float(area[3])
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(maxf(0.5, x1 - x0), maxf(0.5, z1 - z0))
+	var mi := MeshInstance3D.new()
+	mi.name = "FloorPatch"
+	mi.mesh = pm
+	mi.material_override = mat
+	mi.position = Vector3((x0 + x1) * 0.5, 0.012, (z0 + z1) * 0.5)
+	return mi
+
+
+static func _palette(kind: String) -> Dictionary:
+	match kind:
+		"winter":
+			return {"grass": Color(0.86, 0.9, 0.95), "flowers": [], "tree": "pine", "leaf": Color(0.82, 0.88, 0.9),
+					"hill": Color(0.9, 0.93, 0.97), "grass_n": 0.25}
+		"forest":
+			return {"grass": Color(0.24, 0.46, 0.2), "flowers": [Color(0.95, 0.95, 0.9), Color(0.6, 0.5, 0.9)],
+					"tree": "mix", "leaf": Color(0.2, 0.45, 0.22), "hill": Color(0.22, 0.38, 0.2), "grass_n": 1.0}
+		"castle":
+			return {"grass": Color(0.33, 0.52, 0.25), "flowers": [Color(0.95, 0.85, 0.3)], "tree": "pine",
+					"leaf": Color(0.18, 0.4, 0.24), "hill": Color(0.34, 0.46, 0.3), "grass_n": 0.6}
+		_:
+			return {"grass": Color(0.36, 0.6, 0.26), "flowers": [Color(0.98, 0.98, 0.95), Color(0.98, 0.85, 0.2),
+					Color(0.85, 0.25, 0.3), Color(0.45, 0.55, 0.95)], "tree": "tree", "leaf": Color(0.3, 0.56, 0.25),
+					"hill": Color(0.38, 0.58, 0.3), "grass_n": 1.0}
+
+
+static func _tuft() -> ArrayMesh:
+	## Пучок трави: три перехрещені травинки, знизу темніші (виглядає об'ємно без тіней).
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 3:
+		var a := PI * float(i) / 3.0
+		var d := Vector3(cos(a), 0, sin(a)) * 0.09
+		var lean := Vector3(sin(a * 2.0), 0, cos(a * 3.0)) * 0.05
+		# нормаль угору: травинка освітлена як земля під нею (а не чорна з тіньового боку)
+		st.set_normal(Vector3.UP)
+		st.set_color(Color(0.7, 0.72, 0.62))
+		st.add_vertex(-d)
+		st.set_normal(Vector3.UP)
+		st.set_color(Color(0.7, 0.72, 0.62))
+		st.add_vertex(d)
+		st.set_normal(Vector3.UP)
+		st.set_color(Color(1.25, 1.25, 1.1))
+		st.add_vertex(Vector3(0, 0.32, 0) + lean)
+	return st.commit()
+
+
+static func _mm(mesh: Mesh, count: int, colors: bool) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = colors
+	mm.mesh = mesh
+	mm.instance_count = count
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mmi
+
+
+static func _free(p: Vector2, blocked: Array) -> bool:
+	for r in blocked:
+		if (r as Rect2).has_point(p):
+			return false
+	return true
+
+
+static func scatter(kind: String, bounds: Rect2, blocked: Array, quality: int, seed: int) -> Node3D:
+	## Трава, квіти й камінці на землі навколо гри; не під стінами, меблями й не в хаті.
+	var root := Node3D.new()
+	root.name = "Scatter"
+	var pal := _palette(kind)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var area := bounds.grow(6.0)
+	var dens: float = DENSITY[clampi(quality, 0, 2)]
+	var n_grass := int(clampf(area.get_area() * 1.6 * dens * float(pal["grass_n"]), 0, 9000))
+	var grass_pts := []
+	var tries := 0
+	while grass_pts.size() < n_grass and tries < n_grass * 3:
+		tries += 1
+		var p := Vector2(rng.randf_range(area.position.x, area.end.x), rng.randf_range(area.position.y, area.end.y))
+		if _free(p, blocked):
+			grass_pts.append(p)
+	if not grass_pts.is_empty():
+		var mat := StandardMaterial3D.new()
+		mat.vertex_color_use_as_albedo = true
+		# без освітлення: тонка травинка з обох боків однакова (інакше зворотний бік — чорний)
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = (pal["grass"] as Color).lightened(0.12)
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var tuft := _tuft()
+		tuft.surface_set_material(0, mat)
+		var g := _mm(tuft, grass_pts.size(), true)
+		g.name = "Grass"
+		for i in grass_pts.size():
+			var p: Vector2 = grass_pts[i]
+			var s := rng.randf_range(0.6, 1.5)
+			var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.8, 1.4), s))
+			g.multimesh.set_instance_transform(i, Transform3D(b, Vector3(p.x, 0, p.y)))
+			var v := rng.randf_range(0.8, 1.15)
+			g.multimesh.set_instance_color(i, Color(v, v * rng.randf_range(0.95, 1.08), v))
+		root.add_child(g)
+	var flowers: Array = pal["flowers"]
+	if not flowers.is_empty():
+		var n_fl := int(n_grass * 0.08)
+		var fm := SphereMesh.new()
+		fm.radius = 0.05
+		fm.height = 0.07
+		fm.radial_segments = 6
+		fm.rings = 3
+		var fmat := StandardMaterial3D.new()
+		fmat.vertex_color_use_as_albedo = true
+		fmat.roughness = 0.7
+		fm.material = fmat
+		var f := _mm(fm, n_fl, true)
+		f.name = "Flowers"
+		var k := 0
+		var t2 := 0
+		while k < n_fl and t2 < n_fl * 4:
+			t2 += 1
+			var p := Vector2(rng.randf_range(area.position.x, area.end.x), rng.randf_range(area.position.y, area.end.y))
+			if not _free(p, blocked):
+				continue
+			f.multimesh.set_instance_transform(k, Transform3D(Basis(), Vector3(p.x, rng.randf_range(0.14, 0.3), p.y)))
+			f.multimesh.set_instance_color(k, flowers[rng.randi() % flowers.size()])
+			k += 1
+		f.multimesh.visible_instance_count = k
+		root.add_child(f)
+	var n_st := int(clampf(area.get_area() * 0.04 * dens, 0, 300))
+	if n_st > 0:
+		var sm := SphereMesh.new()
+		sm.radius = 0.5
+		sm.height = 1.0
+		sm.radial_segments = 6
+		sm.rings = 3
+		var smat := StandardMaterial3D.new()
+		smat.vertex_color_use_as_albedo = true
+		smat.roughness = 0.95
+		sm.material = smat
+		var stn := _mm(sm, n_st, true)
+		stn.name = "Pebbles"
+		var j := 0
+		var t3 := 0
+		while j < n_st and t3 < n_st * 4:
+			t3 += 1
+			var p := Vector2(rng.randf_range(area.position.x, area.end.x), rng.randf_range(area.position.y, area.end.y))
+			if not _free(p, blocked):
+				continue
+			var r := rng.randf_range(0.05, 0.22)
+			var bs := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(r * 1.3, r * 0.6, r))
+			stn.multimesh.set_instance_transform(j, Transform3D(bs, Vector3(p.x, r * 0.15, p.y)))
+			var gcol := rng.randf_range(0.42, 0.62)
+			stn.multimesh.set_instance_color(j, Color(gcol, gcol * 0.98, gcol * 0.94))
+			j += 1
+		stn.multimesh.visible_instance_count = j
+		root.add_child(stn)
+	return root
+
+
+static func horizon(kind: String, bounds: Rect2, quality: int, seed: int) -> Node3D:
+	## Обрій: кільце дерев і пологих пагорбів за межами гри — світ не обривається порожнечею.
+	var root := Node3D.new()
+	root.name = "Horizon"
+	var pal := _palette(kind)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed + 7
+	var c := bounds.get_center()
+	var r0 := maxf(bounds.size.x, bounds.size.y) * 0.5 + 7.0
+	if r0 > 33.0:
+		return root
+	var n: int = [18, 30, 44][clampi(quality, 0, 2)]
+	for i in n:
+		var a := TAU * float(i) / float(n) + rng.randf_range(-0.08, 0.08)
+		var r := rng.randf_range(r0, minf(r0 + 9.0, 37.0))
+		var h := rng.randf_range(3.0, 6.5)
+		var shape := str(pal["tree"])
+		if shape == "mix":
+			shape = "pine" if rng.randf() < 0.5 else "tree"
+		var t := Props.make_prop(shape, {"size": [h * 0.6, h, h * 0.6], "color": "#" + (pal["leaf"] as Color)
+				.lightened(rng.randf_range(-0.12, 0.12)).to_html(false)})
+		t.position = Vector3(c.x + cos(a) * r, h * 0.5, c.y + sin(a) * r)
+		t.rotation.y = rng.randf() * TAU
+		root.add_child(t)
+	var hm := StandardMaterial3D.new()
+	hm.albedo_color = pal["hill"]
+	hm.roughness = 1.0
+	for i in 7:
+		var a := TAU * float(i) / 7.0 + rng.randf()
+		var sm := SphereMesh.new()
+		sm.radius = 1.0
+		sm.height = 2.0
+		sm.radial_segments = 16
+		sm.rings = 8
+		var hill := MeshInstance3D.new()
+		hill.mesh = sm
+		hill.material_override = hm
+		var w := rng.randf_range(7.0, 12.0)
+		hill.scale = Vector3(w, rng.randf_range(2.0, 4.0), w * rng.randf_range(0.6, 1.0))
+		hill.position = Vector3(c.x + cos(a) * 39.0, -0.6, c.y + sin(a) * 39.0)
+		hill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(hill)
+	return root

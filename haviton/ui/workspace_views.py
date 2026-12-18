@@ -338,7 +338,12 @@ class DecisionCard(QFrame):
         row.addWidget(self.b2)
         row.addWidget(self.b3)
         row.addStretch()
-        for wdg in (self.title, self.text, self.tip, self.feedback, self.from_idea):
+        self.shots = QHBoxLayout()           # знімки рівнів, які зробив агент на «Перевірці»
+        self.shots.setSpacing(6)
+        self.shots_box = QFrame()
+        self.shots_box.setLayout(self.shots)
+        self.shots.setContentsMargins(0, 0, 0, 0)
+        for wdg in (self.title, self.text, self.shots_box, self.tip, self.feedback, self.from_idea):
             lay.addWidget(wdg)
         lay.addLayout(row)
         self.b1.clicked.connect(self._b1)
@@ -445,6 +450,8 @@ class DecisionCard(QFrame):
             self.from_idea.hide()
             self.b1.setText("▶ Продовжити з цього місця")
             self.b2.setText("Залишити на паузі")
+        elif mode == "budget":
+            self.title.setText("💰  Бюджет на цю гру вичерпано")
             self.text.setText(run.events[-1].text if run.events else "Агент зупинився, щоб не витратити більше, ніж ви дозволили.")
             self.feedback.hide()
             self.from_idea.hide()
@@ -459,7 +466,38 @@ class DecisionCard(QFrame):
             self.from_idea.hide()
             self.b1.setText("Спробувати ще раз")
             self.b2.setText("Відкрити паспорт")
+        self._fill_shots(run if mode == "review" else None)
         self.show()
+
+    def _fill_shots(self, run) -> None:
+        """Мініатюри знімків агента (очима героя й згори) — видно одразу, без пошуку теки logs/shots."""
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices, QPixmap
+        from PySide6.QtWidgets import QToolButton
+        from ..core.agent import shot_files
+        files = shot_files(getattr(run, "root", None), run.version + 1) if run is not None else []
+        key = tuple((f.name, f.stat().st_mtime) for f in files[:4] if f.exists())
+        if key == getattr(self, "_shots_key", None):
+            return                                  # картка оновлюється часто — ті самі знімки не перемальовуємо
+        self._shots_key = key
+        while self.shots.count():
+            it = self.shots.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        for f in files[:4]:
+            pm = QPixmap(str(f))
+            if pm.isNull():
+                continue
+            b = QToolButton()
+            b.setIcon(pm.scaledToWidth(200))
+            b.setIconSize(pm.scaledToWidth(200).size())
+            b.setToolTip(f"{f.name} — натисніть, щоб відкрити повністю")
+            b.setAutoRaise(True)
+            b.clicked.connect(lambda _=False, p=str(f): QDesktopServices.openUrl(QUrl.fromLocalFile(p)))
+            self.shots.addWidget(b)
+        if self.shots.count():
+            self.shots.addStretch()
+        self.shots_box.setVisible(self.shots.count() > 0)
 
     def _b1(self):
         txt = self.feedback.toPlainText().strip()

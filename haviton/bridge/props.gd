@@ -317,6 +317,62 @@ static func fit_model(n: Node3D, size: Vector3, floor_y: float) -> Node3D:
 	return holder
 
 
+static func _to_root(n: Node) -> Transform3D:
+	var tr := Transform3D.IDENTITY
+	while n and n.get_parent():
+		if n is Node3D:
+			tr = (n as Node3D).transform * tr
+		n = n.get_parent()
+	return tr
+
+
+static func _skinned_aabb(mi: MeshInstance3D, t: Transform3D) -> AABB:
+	## Модель зі скелетом: вершини малюються через кістки (там буває масштаб 0.01 чи 100), тож рамка
+	## самої сітки бреше в десятки разів — рахуємо, де вершини опиняються насправді (у позі спокою).
+	if not mi.skin or mi.skeleton.is_empty():
+		return AABB()
+	var sk := mi.get_node_or_null(mi.skeleton) as Skeleton3D
+	if not sk or sk.get_bone_count() == 0:
+		return AABB()
+	var skin := mi.skin
+	var mats := []
+	for b in skin.get_bind_count():
+		var bone := skin.get_bind_bone(b)
+		if bone < 0:
+			bone = sk.find_bone(skin.get_bind_name(b))
+		mats.append(sk.get_bone_global_rest(bone) * skin.get_bind_pose(b) if bone >= 0 else Transform3D.IDENTITY)
+	# вершини живуть у просторі скелета; t — простір батька сітки
+	var sk_t := t * _to_root(mi.get_parent()).affine_inverse() * _to_root(sk)
+	var out := AABB()
+	var has := false
+	for si in mi.mesh.get_surface_count():
+		var arr := mi.mesh.surface_get_arrays(si)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var bones = arr[Mesh.ARRAY_BONES]
+		var weights = arr[Mesh.ARRAY_WEIGHTS]
+		if bones == null or weights == null or verts.is_empty():
+			continue
+		var per := int(bones.size() / verts.size())
+		if per <= 0:
+			continue
+		var step := maxi(1, verts.size() / 3000)
+		for vi in range(0, verts.size(), step):
+			var best := 0
+			var bw := -1.0
+			for j in per:
+				if weights[vi * per + j] > bw:
+					bw = weights[vi * per + j]
+					best = int(bones[vi * per + j])
+			var m: Transform3D = mats[best] if best < mats.size() else Transform3D.IDENTITY
+			var w := sk_t * (m * verts[vi])
+			if has:
+				out = out.expand(w)
+			else:
+				out = AABB(w, Vector3.ZERO)
+				has = true
+	return out
+
+
 static func _aabb_of(n: Node, t: Transform3D) -> AABB:
 	var out := AABB()
 	var has := false
@@ -324,7 +380,8 @@ static func _aabb_of(n: Node, t: Transform3D) -> AABB:
 	if n is Node3D:
 		here = t * (n as Node3D).transform
 	if n is MeshInstance3D and (n as MeshInstance3D).mesh:
-		out = here * (n as MeshInstance3D).mesh.get_aabb()
+		var sk_box := _skinned_aabb(n as MeshInstance3D, t)
+		out = sk_box if sk_box.size != Vector3.ZERO else here * (n as MeshInstance3D).mesh.get_aabb()
 		has = true
 	for ch in n.get_children():
 		var sub := _aabb_of(ch, here)
