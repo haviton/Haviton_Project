@@ -1,0 +1,31 @@
+name: Жива перевірка покажчиків
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Залежності
+        run: pip install -r requirements.txt
+      - name: Пошук потреб через покажчики (Sketchfab, Poly Haven)
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python -u tests/index_live.py
+      - name: Зберегти звіт у гілку audit-index
+        if: always()
+        run: |
+          dir="$RUNNER_TEMP/rep"; git init -q -b audit-index "$dir"
+          cp screenshots/index_live.txt "$dir/" 2>/dev/null || echo "звіту немає" > "$dir/index_live.txt"
+          git -C "$dir" add -A
+          git -C "$dir" -c user.name="haviton-bot" -c user.email="haviton@users.noreply.github.com" commit -q -m "index ${{ github.run_number }}"
+          git -C "$dir" push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" audit-index
