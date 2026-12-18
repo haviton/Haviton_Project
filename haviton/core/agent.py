@@ -106,6 +106,17 @@ def texture_files(root: Path) -> list[str]:
         if best:
             out.append(best.relative_to(root).as_posix())
     return out
+def _img_ext(data: bytes) -> str:
+    """Розширення за вмістом: Claude Code (підписка) відкриває картинку лише з правильним .png/.jpg/.webp."""
+    if data[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if data[8:12] == b"WEBP":
+        return ".webp"
+    if data[:4] == b"GIF8":
+        return ".gif"
+    return ".png"
+
+
 def model_notes(root: Path) -> dict:
     """design/models.json: тека моделі → для чого вона й за яким запитом знайдена."""
     try:
@@ -933,7 +944,7 @@ class Agent:
                 if s.get("vision") and o.get("thumb_url") and r["kind"] in ("texture", "model", "sky") and len(images) < 20:
                     try:
                         data = _get(o["thumb_url"], timeout=20, raw=True)
-                        f = thumbs_dir / f"r{ri}_{oi}.img"
+                        f = thumbs_dir / f"r{ri}_{oi}{_img_ext(data)}"
                         f.write_bytes(data)
                         images.append(str(f))
                         pic = f" [картинка №{len(images)}]"
@@ -1070,8 +1081,9 @@ class Agent:
             if not url:
                 continue
             try:
-                f = tdir / f"eye_{len(images) + 1}.img"
-                f.write_bytes(_get(url, timeout=20, raw=True))
+                raw = _get(url, timeout=20, raw=True)
+                f = tdir / f"eye_{len(images) + 1}{_img_ext(raw)}"
+                f.write_bytes(raw)
                 images.append(str(f))
                 shown.append(c)
             except Exception:  # noqa: BLE001

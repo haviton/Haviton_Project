@@ -76,7 +76,7 @@ def needs(design_text: str) -> list[dict]:
     for i, (q, why) in enumerate(wanted_textures(design_text)):
         main = bool(re.search(r"підлог|земл|ґрунт|floor|ground|grass|трав", f"{why} {q}", re.I)) or i == 0
         out.append({"key": f"texture:{q}", "kind": "texture", "query": q, "why": why, "main": main})
-    for i, (q, why) in enumerate(wanted_models(design_text)):
+    for q, why in wanted_models(design_text):
         main = bool(re.search(r"геро|player|гравц", why, re.I))
         out.append({"key": f"model:{q}", "kind": "model", "query": q, "why": why, "main": main})
     for ev, q, why in wanted_sounds(design_text):

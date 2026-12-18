@@ -35,7 +35,12 @@ def save_state(root: Path, st: dict) -> None:
 
 
 def stamp(s: dict) -> str:
-    return f"{s.get('design_file', '')}|розділ {s.get('chapter', 1)}|коло {s.get('lap', 1)}"
+    """Новий кадр — лише коли змінився сам набір потреб (новий розділ чи інші моделі/текстури),
+    а не на кожному колі: коло покращень без нових ресурсів не питає підтвердження вдруге."""
+    import hashlib
+    from . import resources
+    keys = sorted(n["key"] for n in resources.needs(s.get("design_text", "")))
+    return f"розділ {s.get('chapter', 1)}|" + hashlib.sha1("|".join(keys).encode("utf-8")).hexdigest()[:12]
 
 
 def approve(root: Path) -> None:

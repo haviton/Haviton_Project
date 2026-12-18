@@ -1192,8 +1192,9 @@ with _tf.TemporaryDirectory() as _d:
     ok(_st["rounds"][-1]["feedback"] == "заміни ялинку на березу", "правки записано до кадру")
     _wp.approve(_root)
     ok(_ag2._preview_wait(_s) is None, "після «Підтвердити» агент будує гру")
-    _s2 = dict(_s, lap=2)
-    ok(_ag2._preview_wait(_s2) is not None, "нове коло — новий кадр на затвердження")
+    ok(_ag2._preview_wait(dict(_s, lap=2)) is None, "нове коло з тими самими ресурсами — кадр удруге не питає")
+    _s2 = dict(_s, lap=2, design_text=_s["design_text"] + "- birch tree | береза\n")
+    ok(_ag2._preview_wait(_s2) is not None, "з'явилися нові ресурси — новий кадр на затвердження")
     _res.set_mode(_root, "agent")
     ok(_ag2._preview_wait(dict(_s, lap=3)) is None, "повний автомат — без кадру, як раніше")
     _lr = _lc.run(None, _PM())
@@ -1255,5 +1256,10 @@ with _tf.TemporaryDirectory() as _d:
     import time as _tm
     ok(len(_aix.weekly([_PHw()], Path(_d), now=_tm.time() + 8 * 86400)) == 1, "через 8 днів — оновлює знову")
     ok(_aix.weekly([_PHw()], Path(_d), stop=lambda: True, now=_tm.time() + 20 * 86400) == [], "закриття Haviton зупиняє")
+
+# --- мініатюри для «на око»: правильне розширення (Claude Code відкриває лише .png/.jpg/.webp) ---
+from haviton.core.agent import _img_ext
+ok(_img_ext(b"\xff\xd8\xff\xe0rest") == ".jpg" and _img_ext(b"RIFF1234WEBPVP8 ") == ".webp"
+   and _img_ext(b"\x89PNG\r\n") == ".png", "мініатюри зберігаються з правильним розширенням")
 
 print(f"ЯДРО OK: перевірок {checks}")
