@@ -355,6 +355,22 @@ if godot_exe:
     assert pdlg.table.rowCount() == len(_rnd["items"]) and pdlg.rounds.count() == 1, "у вікні кадру — список ресурсів"
     pdlg._change()
     assert pdlg.result_kind == "change" and "берези" in pdlg.feedback
+    # Майстерня моделей: вікно відкривається, без Blender чесно пише, що його бракує; з бібліотеки — знімки
+    from haviton.core import workshop as _wsm  # noqa: E402
+    from haviton.ui.workshop_dialog import WorkshopDialog  # noqa: E402
+    _wres = _wsm.Result(True, "smoke_well", str(_proot / "x.glb"), [], "from hv_blender import *\nfinish('a','b')\n",
+                        [2.0, 2.0, 2.5], 100)
+    (_proot / "x.glb").write_bytes(b"glTF")
+    _wsm.save_to_library(_wres, "smoke well", "перевірка")
+    wdlg = WorkshopDialog(win.orc, parent=win)
+    wdlg.what.setText("хата-мазанка з синіми віконницями")
+    wdlg.show()
+    QTest.qWait(500)
+    assert wdlg.lib.count() >= 1, "бібліотека Майстерні видна у вікні"
+    if not wdlg._blender():
+        assert "Blender не знайдено" in wdlg.status.text() and not wdlg.make_btn.isEnabled()
+    shot(wdlg, "50_maisternia.png")
+    wdlg.close()
     from haviton.ui.connector_dialog import ConnectorDialog  # noqa: E402
     cdlg = ConnectorDialog(win.orc.connector("godot"), win)
     cdlg.show()

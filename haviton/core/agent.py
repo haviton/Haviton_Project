@@ -1429,6 +1429,13 @@ class Agent:
                 continue
             if got >= MAX_FETCH:
                 break
+            if not self._pending_pick(s, key) and self._workshop_exe(s):
+                from . import workshop
+                if workshop.suits(query, self._schema(s)) and s.setdefault("_ws_made", 0) < workshop.MAX_WORKSHOP:
+                    rel = self._from_workshop(s, query, why, log)
+                    if rel:
+                        got += 1
+                        continue
             if not libs and not s.get("model_makers") and not self._pending_pick(s, key):
                 if animal_kind(query):
                     log.append(("info", f"Модель «{query}» ({why}): бібліотеки моделей не підключено — гра намалює тварину сама"))
@@ -1519,6 +1526,76 @@ class Agent:
             self._blender_pass(s, log)          # надто важкі моделі — спростити, щоб гра йшла плавно
         s["assets"].sort()
         return log
+
+    def _workshop_exe(self, s: dict) -> str:
+        """Blender для Майстерні: роз'єм увімкнено, програму знайдено й Майстерню не вимкнено в його налаштуваннях."""
+        b = s.get("blender")
+        if not b or not hasattr(b, "find"):
+            return ""
+        flag = str(b.value("workshop") if hasattr(b, "value") else "так").strip().lower()
+        if flag in ("ні", "no", "0", "false", "вимк"):
+            return ""
+        try:
+            return b.find()
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _note_model(self, s: dict, rel: str, query: str, why: str, source: str, name: str) -> None:
+        root = Path(s["root"])
+        if rel not in s["assets"]:
+            s["assets"].append(rel)
+        try:
+            mnotes = json.loads((root / MODEL_NOTES).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            mnotes = {}
+        mnotes[Path(rel).parent.name] = {"query": query, "why": why, "source": source, "name": name}
+        (root / MODEL_NOTES).parent.mkdir(parents=True, exist_ok=True)
+        (root / MODEL_NOTES).write_text(json.dumps(mnotes, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    def _from_workshop(self, s: dict, query: str, why: str, log: list) -> str:
+        """Модель світу з Майстерні: спершу бібліотека Haviton (зроблене раніше), інакше агент будує в Blender."""
+        from . import workshop
+        root = Path(s["root"])
+        style = str((s.get("passport_values") or {}).get("visual_style") or "")
+        try:
+            item = workshop.find_in_library(query)
+            if item:
+                rel = workshop.to_game(item, root)
+                self._note_model(s, rel, query, why, workshop.CREDIT, Path(rel).stem)
+                log.append(("ok", f"Модель «{query}» ({why}) — з бібліотеки Майстерні (зроблена раніше)"))
+                return rel
+            prov, model, key = s.get("provider", ""), s.get("model", ""), s.get("api_key", "")
+            if str(prov).startswith("Тест"):
+                return ""                          # тестовий режим без ШІ — скриптів не пише
+
+            def ask_fn(system, messages):
+                r = ask(prov, model, key, system, messages, max_tokens=4000, timeout=300)
+                if not r.ok:
+                    raise RuntimeError(r.text)
+                return r.text
+
+            see_fn = None
+            if s.get("vision"):
+                def see_fn(prompt, images):
+                    r = ask_images(prov, model, key, "Ти художник ігор.", prompt, images, max_tokens=300)
+                    return r.text if r.ok else ""
+            self._say(f"Будівництво · Майстерня Blender робить «{query}»")
+            res = workshop.build(ask_fn, self._workshop_exe(s), query, why, root / "agent" / "workshop", style,
+                                 see=see_fn, say=self._say)
+        except Exception as exc:  # noqa: BLE001
+            log.append(("warn", f"Майстерня: «{query}» не вийшла ({str(exc)[:160]}) — шукаю в бібліотеках"))
+            return ""
+        if not res.ok:
+            log.append(("warn", f"Майстерня: «{query}» не вийшла ({'; '.join(res.notes)[:160]}) — шукаю в бібліотеках"))
+            return ""
+        workshop.save_to_library(res, query, why, style)
+        rel = workshop.to_game(res, root)
+        s["_ws_made"] = s.get("_ws_made", 0) + 1
+        self._note_model(s, rel, query, why, workshop.CREDIT, res.name)
+        extra = f"; око агента: {res.notes[-1]}" if res.notes else ""
+        log.append(("ok", f"Модель «{query}» ({why}) — зроблено в Майстерні Blender за {res.seconds:.0f} с, "
+                          f"{res.triangles} трикутників, розмір {' × '.join(str(v) for v in res.size_m)} м{extra}"))
+        return rel
 
     def _blender_pass(self, s: dict, log: list) -> list[Path]:
         """Blender: FBX/OBJ → .glb і спрощення важких моделей. Спрощена модель (_opt) заміняє оригінал у грі."""

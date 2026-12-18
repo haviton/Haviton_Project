@@ -225,7 +225,7 @@ def _setup_render(res):
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
     sc.cycles.device = "CPU"
-    sc.cycles.samples = 24
+    sc.cycles.samples = int(os.environ.get("HV_SAMPLES", "24"))
     sc.cycles.use_denoising = True
     sc.render.resolution_x, sc.render.resolution_y = res
     sc.render.film_transparent = False
@@ -245,8 +245,11 @@ def _setup_render(res):
     return sun
 
 
-def render_views(prefix: str, res=(640, 480), ground: bool = True) -> list[str]:
+def render_views(prefix: str, res=None, ground: bool = True) -> list[str]:
     """Знімки з трьох боків (спереду-збоку, збоку, згори) — їх бачить і агент, і розробник."""
+    if res is None:
+        w, _, h = os.environ.get("HV_RES", "640x480").partition("x")
+        res = (int(w), int(h))
     lo, hi = _bounds()
     center = (lo + hi) / 2
     size = max((hi - lo).length, 0.5)

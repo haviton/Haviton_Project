@@ -370,6 +370,7 @@ class MainWindow(QMainWindow):
         res_menu.addSeparator()
         act(res_menu, "Відкрити вибір ресурсів…", self.open_resources)
         act(res_menu, "👁 Пробний кадр світу…", self._open_preview_any)
+        act(res_menu, "🛠 Майстерня моделей (Blender)…", self.open_workshop)
         act(res_menu, "Ресурси гри: що в грі й звідки…", self.open_game_resources)
         act(res_menu, "Вибрати ресурси заново (на наступному будівництві)", self._reset_resources)
         res_menu.aboutToShow.connect(self._sync_res_menu)
@@ -1581,6 +1582,10 @@ class MainWindow(QMainWindow):
                 st["status"] = "new_pick"       # вибір змінено — агент зніме новий кадр
                 wp.save_state(self.orc.project.root, st)
                 self._resume_after_resources("👤 Ресурси вибрано вручну — агент знімає новий кадр")
+
+    def open_workshop(self):
+        from .workshop_dialog import WorkshopDialog
+        WorkshopDialog(self.orc, parent=self).exec()
 
     def _open_preview_any(self):
         if not self.orc.project:

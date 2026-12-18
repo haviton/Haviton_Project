@@ -33,11 +33,20 @@ jobs:
             echo "$s: $(( $(date +%s) - start )) с" | tee -a "$HV_OUT/times.txt"
           done
           ls -la "$HV_OUT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Жива перевірка Майстерні (помилка → виправлення → модель → бібліотека → гра)
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          pip install -q -r requirements.txt
+          python -u tests/workshop_live.py
       - name: Зберегти результат у гілку workshop
         if: always()
         run: |
           dir="$RUNNER_TEMP/rep"; git init -q -b workshop "$dir"
-          cp -r workshop_out/* "$dir/" 2>/dev/null || echo "порожньо" > "$dir/empty.txt"
+          cp -r workshop_out/* "$dir/" 2>/dev/null; rm -f "$dir"/live/*.py || echo "порожньо" > "$dir/empty.txt"
           git -C "$dir" add -A
           git -C "$dir" -c user.name="haviton-bot" -c user.email="haviton@users.noreply.github.com" commit -q -m "workshop ${{ github.run_number }}"
           git -C "$dir" push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" workshop

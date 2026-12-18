@@ -236,15 +236,18 @@ class BlenderConnector(Connector):
     id: str = "blender"
     name: str = "Blender"
     kind: Kind = Kind.MODELS_3D
-    description: str = ("Безкоштовна програма на вашому ПК: переводить моделі FBX і OBJ у формат гри (.glb) "
-                        "і спрощує надто важкі моделі, щоб гра йшла плавно.")
-    capabilities: list[str] = field(default_factory=lambda: ["FBX/OBJ → glTF", "спрощення моделей"])
+    description: str = ("Безкоштовна програма на вашому ПК. Майстерня: агент сам будує в Blender моделі світу "
+                        "(хати, криниці, паркани, меблі, дерева) в одному стилі гри. Ще переводить моделі FBX і OBJ "
+                        "у формат гри (.glb) і спрощує надто важкі.")
+    capabilities: list[str] = field(default_factory=lambda: ["Майстерня моделей світу", "FBX/OBJ → glTF",
+                                                             "спрощення моделей"])
     icon: str = "🟠"
     pricing: str = FREE
     website: str = "https://www.blender.org"
     settings: list[Setting] = field(default_factory=lambda: [
         Setting("blender_path", "Шлях до blender.exe", default=""),
         Setting("max_triangles", "Найбільше трикутників у моделі", default="50000"),
+        Setting("workshop", "Майстерня: агент будує моделі світу (так / ні)", default="так"),
     ])
 
     def find(self) -> str:

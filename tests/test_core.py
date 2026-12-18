@@ -1399,4 +1399,84 @@ for _i in range(3):
 _ag.search_warn(_lg6, _L5(), "«x»", RuntimeError("сервіс відповів помилкою 500"))
 ok(len(_lg6) == 2, f"«забагато запитів» — один запис на будівництво: {_lg6}")
 
+# --- Майстерня Blender: агент пише скрипт, Blender будує, помилку ШІ виправляє, око просить поправку ---
+import os as _os
+from haviton.core import workshop as _ws
+ok(_ws.suits("wooden table") and _ws.suits("stone well") and not _ws.suits("girl red hood")
+   and not _ws.suits("rabbit") and not _ws.suits("old woman"), "Майстерня — для світу, персонажі й тварини — з бібліотек")
+ok(_ws.extract_script("ось:\n```python\nfrom hv_blender import *\nfinish('a','b')\n```") != ""
+   and _ws.extract_script("просто текст") == "", "код з відповіді ШІ")
+ok(_ws.unsafe("import subprocess") and _ws.unsafe("open('x')") and not _ws.unsafe("box('a',(1,1,1),(0,0,0))"),
+   "скрипт ШІ — лише моделювання, без файлів і мережі")
+with _tf.TemporaryDirectory() as _d:
+    _old_appdata = _os.environ.get("APPDATA")
+    _os.environ["APPDATA"] = _d
+    _old_run = _ws.run_blender
+    _runs = []
+    def _fake_run(blender, code, out_dir, name, timeout=300, fast=True):
+        _runs.append(code)
+        if "BROKEN" in code:
+            return None, "NameError: name 'boxx' is not defined"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / f"{name}.glb").write_bytes(_GLB)
+        shots = []
+        for t in ("front", "side", "top"):
+            (out_dir / f"{name}_{t}.png").write_bytes(b"png")
+            shots.append(str(out_dir / f"{name}_{t}.png"))
+        return {"glb": str(out_dir / f"{name}.glb"), "shots": shots, "size_m": [2.3, 1.8, 2.6], "triangles": 900}, ""
+    _ws.run_blender = _fake_run
+    _asks = []
+    def _ask(system, messages):
+        _asks.append(messages[-1]["content"])
+        n = len(_asks)
+        body = "BROKEN\n" if n == 1 else ""
+        return f"```python\nimport os\nfrom hv_blender import *\n{body}reset(1)\nfinish('x', os.environ['HV_OUT'])\n```"
+    _seen = []
+    def _see(prompt, images):
+        _seen.append(len(images))
+        return '{"добре": false, "виправити": "дах вищий"}' if len(_seen) == 1 else '{"добре": true}'
+    try:
+        r = _ws.build(_ask, "blender", "stone well", "криниця в селі", _P(_d) / "out", see=_see)
+        ok(r.ok and len(_runs) == 3 and "NameError" in _asks[1] and "дах вищий" in _asks[2] and _seen == [3],
+           f"помилка Blender → ШІ виправляє; око → поправка: {r.ok} {len(_runs)} {_seen} {r.notes}")
+        item = _ws.save_to_library(r, "stone well", "криниця")
+        ok((item / "script.py").exists() and (item / "meta.json").exists() and _ws.find_in_library("stone well"),
+           "готова модель — у бібліотеці Майстерні")
+        ok(_ws.find_in_library("old stone well") is None and _ws.find_in_library("well") is not None,
+           "з бібліотеки — лише коли всі слова запиту збігаються")
+        game = _P(_d) / "game"
+        rel = _ws.to_game(_ws.find_in_library("stone well"), game)
+        cr = json.loads((game / "assets" / "credits.json").read_text(encoding="utf-8"))
+        ok(rel == "assets/models/stone_well/stone_well.glb" and cr[0]["author"] == _ws.CREDIT,
+           f"модель з Майстерні — у теці гри й у титрах: {rel}")
+        # агент: Майстерня перед бібліотеками; для персонажа — бібліотеки
+        class _B:
+            def find(self): return "blender"
+            def value(self, k): return "так"
+            def candidates(self, root): return []
+        ag = _ag.Agent.__new__(_ag.Agent)
+        ag._say = lambda *_a, **_k: None
+        _old_ask_ag = _ag.ask
+        _asks.clear()
+        _ag.ask = lambda *a, **k: _aic.AIReply(True, _ask(a[3], a[4]))
+        try:
+            root = _P(_d) / "g2"
+            (root / "design").mkdir(parents=True)
+            st = {"root": str(root), "assets": [], "model_libs": [], "blender": _B(), "provider": "Claude (моя підписка)",
+                  "model": "x", "api_key": "", "vision": False,
+                  "design_text": "## Моделі\n- wooden table | стіл у хаті\n- stone well | криниця\n"}
+            lg = ag._fetch_models(st)
+            ok(any("assets/models/stone_well/" in a for a in st["assets"])
+               and any("assets/models/wooden_table/" in a for a in st["assets"])
+               and any("бібліотеки Майстерні" in t for _k, t in lg) and any("Майстерні Blender" in t for _k, t in lg),
+               f"агент бере світ з Майстерні (готове — з бібліотеки, нове — будує): {lg}")
+        finally:
+            _ag.ask = _old_ask_ag
+    finally:
+        _ws.run_blender = _old_run
+        if _old_appdata is None:
+            _os.environ.pop("APPDATA", None)
+        else:
+            _os.environ["APPDATA"] = _old_appdata
+
 print(f"ЯДРО OK: перевірок {checks}")
