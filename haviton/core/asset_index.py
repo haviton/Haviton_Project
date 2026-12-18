@@ -172,11 +172,16 @@ class AssetIndex:
                     pk = picks.get(h.uid, (0, 0))
                     if strict and not (in_name or in_tags or pk[0]):
                         continue
+                    if not in_name and not pk[0] and path and not (h.path == path or h.path.startswith(path + "/")):
+                        continue                       # лише тег, ще й з іншої теки (булава з тегом knight) — ні
                     if pk[1] > pk[0]:
                         continue                       # людина відкидала цей варіант для цієї потреби
+                    tw_all = tw | nw
+                    style = 1.0 if tw_all & {"lowpoly", "low", "stylized", "cartoon", "cartoony", "toon"} else 0.0
+                    light = 0.5 if 0 < (h.faces or 0) <= 20000 else 0.0     # легка модель — для планшета краще
                     h.score = (6 * bool(in_name) + 3 * bool(in_tags) + 8 * min(pk[0], 3)
                                + 2 * len(qwords & nw) - 4 * bool(nw & others)
-                               + (2 if h.path == path else 0) + depth * 0.5)
+                               + (2 if h.path == path else 0) + depth * 0.5 + style + light)
                     h.why = ("обирали раніше · " if pk[0] else "") + ("назва" if in_name else "теги" if in_tags else "тека")
                     hits.append(h)
                 if hits:

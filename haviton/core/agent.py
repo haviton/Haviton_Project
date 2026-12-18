@@ -1039,7 +1039,8 @@ class Agent:
             idx = AssetIndex(getattr(lib, "id", "") or str(getattr(lib, "name", "lib")), folder)
             hits = idx.search(kind, path, names, term, limit=limit, query=query)
             fresh_live = 0
-            if len(hits) < 3 and not idx.seeded_fresh(term, kind):
+            strong = [h for h in hits if "назва" in h.why or "обирали" in h.why]
+            if len(strong) < 3 and not idx.seeded_fresh(term, kind):
                 words_ = list(dict.fromkeys([query] + (t.en[:3] if t else [])))
                 for w in words_:
                     self._say(f"Пошук · «{w}» у {lib.name}")
@@ -1052,8 +1053,8 @@ class Agent:
                     idx.add(found, kind)
                     fresh_live += len(found)
                     hits = idx.search(kind, path, names, term, limit=limit, query=query)
-                    if len(hits) >= 3:
-                        break                              # досить — інші синоніми не питаємо
+                    if sum(1 for h in hits if "назва" in h.why) >= 3:
+                        break                              # досить схожих назвою — інші синоніми не питаємо
                 idx.mark_seeded(term, kind, fresh_live)
             report.append(f"{lib.name} {len(hits)}" + (f" (живий пошук +{fresh_live})" if fresh_live else ""))
             if fresh_live and not hits and log is not None:
