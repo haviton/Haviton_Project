@@ -228,7 +228,7 @@ def run_blender(blender: str, code: str, out_dir: Path, name: str, timeout: int 
 
 def build(ask, blender: str, query: str, why: str, out_dir: Path, style: str = "", feedback: str = "",
           prev_script: str = "", see=None, say=lambda _t: None, tries: int = 3, look_rounds: int = 1,
-          alive: str = "") -> Result:
+          alive: str = "", sketch_svg: str = "", sketch_png: str = "") -> Result:
     """Повний цикл однієї моделі. ask(system, messages) → текст; see(prompt, images) → текст (або None — без зору)."""
     t0 = time.time()
     name = slug(query)
@@ -236,6 +236,9 @@ def build(ask, blender: str, query: str, why: str, out_dir: Path, style: str = "
     task = f"Зроби модель: «{query}»" + (f" — {why}" if why else "") + "."
     if alive in ALIVE_RULES:
         task += "\n" + ALIVE_RULES[alive]
+    if sketch_svg:                      # ескіз, який розробник затвердив у «Характеристиці гри»
+        task += ("\nРозробник затвердив ескіз (SVG). Бери з нього силует, пропорції, кольори й характерні деталі, "
+                 "переклади фігури ескізу в об'ємні частини hv_blender:\n```svg\n" + sketch_svg[:7000] + "\n```")
     if prev_script and feedback:
         task += f"\nОсь попередній скрипт:\n```python\n{prev_script}```\nРозробник просить змінити: {feedback}"
     elif feedback:
@@ -268,9 +271,13 @@ def build(ask, blender: str, query: str, why: str, out_dir: Path, style: str = "
                      int(info.get("triangles", 0)), notes, 0.0)
         if see is not None and look < look_rounds and res.shots:
             look += 1
-            verdict = see(f"Це знімки 3D-моделі «{query}» ({why}) з трьох боків. Стиль гри: {style or STYLE_DEFAULT}. "
-                          'Чи впізнається річ, чи правильні пропорції й кольори? Відповідай ЛИШЕ JSON: '
-                          '{"добре": true/false, "виправити": "коротко що змінити"}', res.shots)
+            ref = [sketch_png] if sketch_png and Path(sketch_png).is_file() else []
+            verdict = see(("Перше зображення — ескіз, який затвердив розробник; далі — " if ref else "Це ")
+                          + f"знімки 3D-моделі «{query}» ({why}) з трьох боків. Стиль гри: {style or STYLE_DEFAULT}. "
+                          + ("Чи модель схожа на ескіз (силует, пропорції, кольори, деталі)? " if ref else
+                             "Чи впізнається річ, чи правильні пропорції й кольори? ")
+                          + 'Відповідай ЛИШЕ JSON: {"добре": true/false, "виправити": "коротко що змінити"}',
+                          ref + list(res.shots))
             m = re.search(r"\{.*\}", verdict or "", re.S)
             try:
                 v = json.loads(m.group(0)) if m else {}

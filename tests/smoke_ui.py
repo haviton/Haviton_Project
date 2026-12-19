@@ -387,6 +387,60 @@ if godot_exe:
     rdlg.close()
     win._show_ready_chip(_rep)
     assert "Не готово" in win.ready_button.text(), "готовність: позначка в рядку стану"
+    # --- «Характеристика гри»: розділи, персонажі з ескізами, об'єкти, місця, предмети ---
+    from haviton.core import bible as _bbm  # noqa: E402
+    from haviton.core.corridor import WAITING as _W  # noqa: E402
+    _svg = ('<svg viewBox="0 0 512 512"><rect width="512" height="512" fill="#eef"/>'
+            '<ellipse cx="256" cy="300" rx="150" ry="110" fill="#888"/><circle cx="256" cy="170" r="80" fill="#999"/>'
+            '<polygon points="200,110 215,40 240,100" fill="#777"/><polygon points="272,100 297,40 312,110" fill="#777"/>'
+            '<circle cx="230" cy="160" r="10" fill="#222"/><circle cx="282" cy="160" r="10" fill="#222"/>'
+            '<path d="M226 200 Q256 225 286 200" stroke="#222" stroke-width="6" fill="none"/></svg>')
+    _bd = _bbm.normalize({
+        "status": _bbm.DRAFT, "source": "book",
+        "chapters": [{"title": "Хатинка", "summary": "Колобок тікає з хати баби й діда", "mood": "весело"},
+                     {"title": "Ліс", "summary": "зустріч із вовком на стежці", "mood": "тривожно"}],
+        "characters": [{"name": "Вовк", "en": "grey wolf", "desc": "веселий сірий вовк", "role": "ворог",
+                        "alive": "чотирилапе", "chapters": [2], "sketches": [{"svg": _svg, "desc": "сірий вовк"},
+                                                                              {"svg": _svg, "desc": "веселий сірий вовк"}],
+                        "pick": 1},
+                       {"name": "Колобок", "en": "kolobok", "desc": "круглий жовтий хлібчик", "role": "герой",
+                        "alive": "котиться"}],
+        "objects": [{"name": "Хата баби", "en": "old cottage", "desc": "біла мазанка під солом'яним дахом"}],
+        "places": [{"name": "Ліс", "desc": "ялинки, стежка, вечір"}],
+        "items": [{"name": "Ромашка", "en": "daisy", "desc": "квітка-бонус"}]})
+    _bbm.save(win.orc.project.root, _bd)
+    from haviton.ui.bible_dialog import BibleDialog  # noqa: E402
+    bdlg = BibleDialog(win.orc, win, log=print)
+    bdlg.tabs.setCurrentIndex(1)
+    bdlg.show()
+    QTest.qWait(500)
+    _wolf = _bd["characters"][0]["id"]
+    assert not bdlg.rows[_wolf]["pic"].pixmap().isNull(), "характеристика: ескіз SVG показано"
+    assert bdlg.rows[_wolf]["ver"].text() == "ескіз 2 з 2", "характеристика: версії ескізу"
+    shot(bdlg, "52_kharakterystyka.png")
+    bdlg._pick(_wolf, -1)
+    assert bdlg.rows[_wolf]["ver"].text() == "ескіз 1 з 2", "характеристика: попередній ескіз"
+    bdlg._add("items")
+    assert len(bdlg.b["items"]) == 2, "характеристика: + Додати"
+    bdlg._remove("items", bdlg.b["items"][-1]["id"])
+    bdlg.tabs.setCurrentIndex(0)
+    QTest.qWait(200)
+    shot(bdlg, "53_kharakterystyka_rozdily.png")
+    bdlg.reject()
+    _keep_status = win.orc.corridor.status
+    _keep_stage = win.orc.corridor.current().id if win.orc.corridor.current() else None
+    win.orc.corridor.goto("idea")
+    win.orc.corridor.set_status(_W)
+    win.refresh_all()
+    win.tabs.setCurrentIndex(0)
+    QTest.qWait(200)
+    assert win.overview.decision.mode == "bible", "характеристика: картка рішення на «Огляді»"
+    shot(win, "54_kharakterystyka_kartka.png")
+    (win.orc.project.root / _bbm.FILE).unlink()
+    if _keep_stage:
+        win.orc.corridor.goto(_keep_stage)
+    win.orc.corridor.set_status(_keep_status)
+    win.refresh_all()
     from haviton.ui.connector_dialog import ConnectorDialog  # noqa: E402
     cdlg = ConnectorDialog(win.orc.connector("godot"), win)
     cdlg.show()

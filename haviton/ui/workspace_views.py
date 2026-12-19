@@ -309,6 +309,8 @@ class DecisionCard(QFrame):
     auto_resources = Signal()         # «хай вибере агент усе» (варіанти з ★)
     open_preview = Signal()           # пробний кадр світу перед будівництвом
     approve_preview = Signal()        # «підтвердити кадр як є»
+    open_bible = Signal()             # «Характеристика гри» на затвердження
+    approve_bible = Signal()
     keep_paused = Signal()
 
     def __init__(self, parent=None):
@@ -358,6 +360,12 @@ class DecisionCard(QFrame):
         mode = ""
         if run.status == WAITING and stage and stage.id == "idea":
             mode = "idea"
+            try:
+                from ..core import bible
+                if getattr(run, "root", None) and bible.is_pending(run.root):
+                    mode = "bible"
+            except Exception:  # noqa: BLE001
+                pass
         elif run.status == WAITING and stage and stage.id == "review":
             mode = "review"
         elif run.status == WAITING and stage and stage.id == "build":
@@ -398,6 +406,17 @@ class DecisionCard(QFrame):
             self.feedback.hide()
             self.from_idea.hide()
             self.b1.setText("Відкрити паспорт")
+            self.b2.setText("✓ Затвердити як є")
+        elif mode == "bible":
+            from ..core import bible
+            b = bible.load(run.root) or {}
+            self.title.setText("📋  Потрібне ваше рішення: характеристика гри")
+            self.text.setText("Агент " + ("прочитав книгу" if b.get("source") == "book" else "склав за паспортом")
+                              + " і підготував чернетку: " + bible.summary(b) + ". Перегляньте, поправте описи, "
+                              "подивіться ескізи персонажів і об'єктів — і затвердьте. Розділи гри братимуть усе звідси.")
+            self.feedback.hide()
+            self.from_idea.hide()
+            self.b1.setText("📋 Відкрити характеристику")
             self.b2.setText("✓ Затвердити як є")
         elif mode == "resources":
             self.title.setText("🎨  Виберіть ресурси для гри")
@@ -515,6 +534,8 @@ class DecisionCard(QFrame):
             self.open_resources.emit()
         elif self.mode == "preview":
             self.open_preview.emit()
+        elif self.mode == "bible":
+            self.open_bible.emit()
         elif self.mode == "done":
             if txt:
                 self.send_back.emit(txt, self.from_idea.isChecked())
@@ -540,6 +561,8 @@ class DecisionCard(QFrame):
             self.auto_resources.emit()
         elif self.mode == "preview":
             self.approve_preview.emit()
+        elif self.mode == "bible":
+            self.approve_bible.emit()
         else:
             self.open_passport.emit()
 

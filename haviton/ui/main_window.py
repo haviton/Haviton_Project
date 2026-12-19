@@ -238,6 +238,8 @@ class MainWindow(QMainWindow):
         d.open_resources.connect(self.open_resources)
         d.auto_resources.connect(self.auto_resources)
         d.open_preview.connect(self.open_preview)
+        d.open_bible.connect(self.open_bible)
+        d.approve_bible.connect(self.approve_bible)
         d.approve_preview.connect(self.approve_preview)
         d.raise_budget.connect(self.raise_budget)
         d.open_settings.connect(lambda: self._edit_connector_id("ai_model"))
@@ -363,6 +365,7 @@ class MainWindow(QMainWindow):
         game.addSeparator()
         act(game, "Джерела задуму…", self._open_sources, "Ctrl+D")
         act(game, "Паспорт гри…", self._open_passport, "Ctrl+P")
+        act(game, "📋 Характеристика гри…", self.open_bible, "Ctrl+Shift+P")
         act(game, "Бібліотека ресурсів…", lambda: self.open_library("polyhaven"), "Ctrl+L")
         res_menu = game.addMenu("🎨 Ресурси гри (текстури, моделі, музика)")
         self._res_mode_actions = {}
@@ -1645,6 +1648,40 @@ class MainWindow(QMainWindow):
                 st["status"] = "new_pick"       # вибір змінено — агент зніме новий кадр
                 wp.save_state(self.orc.project.root, st)
                 self._resume_after_resources("👤 Ресурси вибрано вручну — агент знімає новий кадр")
+
+    # ================================================================ «Характеристика гри»
+    def open_bible(self):
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу відкрийте гру.")
+            return
+        from ..core import bible
+        if bible.status(self.orc.project.root) in ("", bible.SKIPPED):
+            QMessageBox.information(self, APP_NAME, "Характеристики ще немає: агент складе її після затвердження "
+                                                    "паспорта — з книги або за паспортом.")
+            return
+        from .bible_dialog import BibleDialog
+        dlg = BibleDialog(self.orc, self, log=self._append_log)
+        if dlg.exec() and not dlg.was_approved:
+            self.approve_bible()
+        self.refresh_all()
+
+    def approve_bible(self):
+        from ..core import bible
+        from ..core.corridor import PAUSED, WAITING
+        if not self.orc.project:
+            return
+        b = bible.approve(self.orc.project.root)
+        if not b:
+            return
+        self.orc.refresh_chapters()
+        run = self.orc.corridor
+        text = f"👤 Характеристику гри затверджено ({bible.summary(b)}) — агент будує розділ 1"
+        self.agent_log.appendPlainText(text)
+        if run.status == WAITING and run.current() and run.current().id == "idea":
+            run.log("human", text.lstrip("👤 "))
+            run.set_status(PAUSED)
+            self.agent.start()
+        self.refresh_all()
 
     def open_workshop(self):
         from .workshop_dialog import WorkshopDialog

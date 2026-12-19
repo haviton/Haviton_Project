@@ -94,6 +94,11 @@ say("паспорт:", {k: v[:60] for k, v in win.orc.passport.values.items() if
                  ("genre", "camera", "scale", "setting", "levels", "enemies")})
 win.approve_passport_and_continue()
 run = run_agent("коло 1")
+from haviton.core import bible as _bb  # noqa: E402
+if run.status == WAITING and run.current().id == "idea" and _bb.is_pending(run.root):
+    say("характеристика:", _bb.summary(_bb.load(run.root)))
+    win.approve_bible()
+    run = run_agent("коло 1 після характеристики")
 win.refresh_all()
 win.tabs.setCurrentIndex(0)
 shot(win, "real_1_ohliad.png")

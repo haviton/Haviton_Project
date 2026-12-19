@@ -778,6 +778,9 @@ class Agent:
             return StepResult("next", [("ok", f"Розділ {s['chapter']} «{s['version_title']}»: загальне (паспорт, меню, "
                                               f"налаштування, власник) уже є — беру сюжет розділу: {s['version_goal']}")])
         if s["passport_approved"]:
+            ch = self._characteristics(s)        # «Характеристика гри»: розробник бачить і править усе до будівництва
+            if ch is not None:
+                return ch
             if not s.get("chapters"):            # сюжету з розділами немає (без джерел) — ділимо гру самі
                 return self._plan_chapters(s)
             return StepResult("next", [("ok", "Паспорт гри затверджено — переходжу до дизайну")])
@@ -798,6 +801,50 @@ class Agent:
                                           + ", ".join(f.label for f in wanted if f.key in updates)),
                                    ("human", "Перевірте паспорт (Ctrl+P), за потреби виправте й натисніть «Затвердити паспорт».")],
                           passport_updates=updates, tokens=tokens)
+
+    def _characteristics(self, s: dict) -> StepResult | None:
+        """Після паспорта: чернетка «Характеристики» (розділи, персонажі, об'єкти, місця, предмети) на затвердження.
+        None — вже затверджено чи пропущено, можна йти далі."""
+        from . import bible
+        from . import story as story_mod
+        root = Path(s["root"])
+        b = bible.load(root)
+        if b and b["status"] in (bible.APPROVED, bible.SKIPPED):
+            return None
+        if b and b["status"] == bible.DRAFT:
+            return StepResult("wait", [("human", "📋 Характеристика гри чекає на вас — «Відкрити характеристику» "
+                                                 "на «Огляді»: перевірте розділи, персонажів, об'єкти й ескізи")])
+        if str(s.get("provider", "")).startswith("Тест"):
+            bible.skip(root, "test")              # тестовий режим без ШІ — характеристику не складаємо
+            return None
+        pv = s.get("passport_values") or {}
+        self._say("Задум · складаю характеристику гри")
+        ok, text, tokens = self._ask(s, bible.draft_prompt(s.get("story_md", ""), s.get("passport_md", ""),
+                                                           story_mod.chapters_rule(pv.get("scale", ""))))
+        draft = bible.parse_draft(text) if ok else None
+        if not draft:
+            bible.skip(root, "failed")
+            warn = ("warn", "Характеристику гри скласти не вдалося — агент іде звичним шляхом"
+                            + (f" ({text[:120]})" if not ok else ""))
+            if s.get("chapters"):
+                return StepResult("next", [warn, ("ok", "Паспорт гри затверджено — переходжу до дизайну")],
+                                  tokens=tokens)
+            res = self._plan_chapters(s)
+            res.log.insert(0, warn)
+            res.tokens = (res.tokens[0] + tokens[0], res.tokens[1] + tokens[1])
+            return res
+        limit = story_mod.scale_plan(pv.get("scale", ""))[0]
+        if limit:
+            draft["chapters"] = draft["chapters"][:limit]
+        draft["status"] = bible.DRAFT
+        draft["source"] = "book" if s.get("story_md", "").strip() else "passport"
+        draft["style"] = str(pv.get("visual_style") or "")
+        bible.save(root, draft)
+        return StepResult("wait", [("ai", "📋 Агент склав характеристику гри: " + bible.summary(draft)
+                                          + (" — з книги" if draft["source"] == "book" else " — за паспортом")),
+                                   ("human", "Відкрийте «Характеристику гри»: поправте описи, подивіться ескізи "
+                                             "персонажів і об'єктів (↻ новий ескіз, ✓ прийняти) і натисніть "
+                                             "«Затвердити характеристику».")], tokens=tokens)
 
     def _plan_chapters(self, s: dict) -> StepResult:
         """Гра без джерел задуму: агент сам ділить її на розділи за паспортом і записує в design/story.md."""
@@ -862,6 +909,8 @@ class Agent:
                   "Додай розділ «## Небо»: один рядок «- англійський запит | яке небо», напр. «- sunny meadow | ясний "
                   "день над лугом», «- sunset | захід сонця», «- night | зоряна ніч». Haviton візьме справжнє небо-"
                   "панораму з Poly Haven.")
+        from . import bible
+        prompt += bible.design_context(bible.load(Path(s["root"])), n)
         if n > 1:
             prompt += ("\nМеню, налаштування, власник, попередження й загальні правила гри вже зроблені в розділі 1 — "
                        "не проєктуй їх. Продовжуй історію з того місця, де скінчився попередній розділ; герой, керування "
@@ -1470,6 +1519,9 @@ class Agent:
                 continue
             if got >= MAX_FETCH:
                 break
+            if self._from_characteristics(s, query, why, log):
+                got += 1
+                continue
             if not self._pending_pick(s, key) and self._workshop_exe(s):
                 from . import workshop
                 if workshop.suits(query, self._schema(s)) and s.setdefault("_ws_made", 0) < workshop.MAX_WORKSHOP:
@@ -1593,6 +1645,21 @@ class Agent:
         (root / MODEL_NOTES).parent.mkdir(parents=True, exist_ok=True)
         (root / MODEL_NOTES).write_text(json.dumps(mnotes, ensure_ascii=False, indent=1), encoding="utf-8")
 
+    def _from_characteristics(self, s: dict, query: str, why: str, log: list) -> str:
+        """Модель, яку розробник уже затвердив у «Характеристиці гри» (Майстерня зробила її за ескізом)."""
+        from . import bible
+        root = Path(s["root"])
+        hit = bible.find_entry(bible.load(root), query)
+        if not hit:
+            return ""
+        _sec, e = hit
+        rel = e.get("model") or ""
+        if rel and (root / rel).is_file():
+            self._note_model(s, rel, query, why, "Характеристика гри", e.get("name", query))
+            log.append(("ok", f"Модель «{e.get('name', query)}» — затверджена в характеристиці гри (за ескізом)"))
+            return rel
+        return ""
+
     def _from_workshop(self, s: dict, query: str, why: str, log: list) -> str:
         """Модель світу з Майстерні: спершу бібліотека Haviton (зроблене раніше), інакше агент будує в Blender."""
         from . import workshop
@@ -1622,8 +1689,18 @@ class Agent:
                     return r.text if r.ok else ""
             self._say(f"Будівництво · Майстерня Blender робить «{query}»")
             alive = workshop.living_kind(query, self._schema(s), why)
+            from . import bible
+            hit = bible.find_entry(bible.load(root), query)
+            ref_svg, ref_png = "", ""
+            if hit:                              # опис і ескіз з «Характеристики» — головне джерело
+                sec, e = hit
+                why = bible.workshop_why(e)
+                ref_svg = bible.sketch(e)
+                ref_png = bible.sketch_png(root, e)
+                if sec == "characters":
+                    alive = e.get("alive") or alive
             res = workshop.build(ask_fn, self._workshop_exe(s), query, why, root / "agent" / "workshop", style,
-                                 see=see_fn, say=self._say, alive=alive)
+                                 see=see_fn, say=self._say, alive=alive, sketch_svg=ref_svg, sketch_png=ref_png)
         except Exception as exc:  # noqa: BLE001
             log.append(("warn", f"Майстерня: «{query}» не вийшла ({str(exc)[:160]}) — шукаю в бібліотеках"))
             return ""

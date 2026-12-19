@@ -968,6 +968,8 @@ with _tf.TemporaryDirectory() as _d:
           "title": "Зайчик", "chapter": 1, "chapter_count": 1, "chapters": [], "passport_approved": True,
           "passport_values": {"title": "Зайчик", "genre": "пригоди"}, "provider": "", "model": "", "api_key": "",
           "root": str(root), "passport_md": "", "sources_md": "", "feedback": "", "errors": []}
+    from haviton.core import bible as _bbx
+    _bbx.skip(root, "test")              # характеристику перевіряємо окремо — тут старий шлях без неї
     r = ag._idea(st)
     story_txt = (root / _st.STORY_FILE).read_text(encoding="utf-8")
     ok(r.then == "next" and [c["title"] for c in _st.chapters(story_txt)] == ["Нора", "Поле", "Ліс"],
@@ -1574,5 +1576,100 @@ ok([p.name for p in _ag.shot_files(_shroot, 1)] == ["ch1_l1_hero.png", "ch1_l1_t
    "картка оцінки показує героя й огляд, без кадру заставки")
 ok("--haviton-menu-shot=" in (Path(_ag.__file__).parents[1] / "bridge" / "game.gd").read_text(encoding="utf-8"),
    "гра вміє зняти своє меню із заставкою")
+
+# --- «Характеристика гри»: розділи, персонажі, об'єкти, місця, предмети; ескізи SVG; модель за ескізом ---
+from haviton.core import bible as _bb
+from haviton.core import story as _st2
+_broot = TMP / "bible_game"
+(_broot / "design").mkdir(parents=True, exist_ok=True)
+_draft_json = json.dumps({
+    "chapters": [{"title": "Хатинка", "summary": "Колобок тікає з хати", "mood": "весело"},
+                 {"title": "Ліс", "summary": "зустріч із вовком", "mood": "тривожно"},
+                 {"title": "Лисиця", "summary": "хитра лиса", "mood": "казково"}],
+    "characters": [{"name": "Колобок", "en": "kolobok bun", "desc": "круглий жовтий хлібчик", "role": "герой",
+                    "alive": "котиться", "chapters": [1, 2, 3]},
+                   {"name": "Вовк", "en": "grey wolf", "desc": "сірий вовк", "role": "ворог", "alive": "чотирилапе",
+                    "chapters": "2"}],
+    "objects": [{"name": "Хата баби", "en": "old cottage", "desc": "біла мазанка", "chapters": [1]}],
+    "places": [{"name": "Ліс", "desc": "ялинки, вечір", "chapters": [2]}],
+    "items": [{"name": "Ромашка", "en": "daisy", "desc": "квітка для бонусу"}]}, ensure_ascii=False)
+_d = _bb.parse_draft("Ось:\n```json\n" + _draft_json + "\n```")
+ok(_d and len(_d["chapters"]) == 3 and _d["characters"][1]["alive"] == "чотирилапе"
+   and _d["characters"][1]["chapters"] == [2] and _d["characters"][0]["role"] == "герой", "чернетка характеристики")
+ok(all(e.get("id") for sec, _t in _bb.SECTIONS for e in _d[sec]), "у кожного запису є id")
+ok(_bb.parse_draft("не json") is None, "зіпсована відповідь — None")
+_bad = ('<svg viewBox="0 0 512 512" onload="alert(1)"><script>alert(2)</script><rect width="10" height="10" '
+        'fill="red"/><circle r="5"/><ellipse rx="3" ry="2"/><image href="http://x/y.png"/>'
+        '<a href="http://evil">x</a><polygon points="1,2 3,4 5,6" onclick="z()"/></svg>')
+_clean = _bb.extract_svg("```svg\n" + _bad + "\n```")
+ok(_clean and "script" not in _clean and "onload" not in _clean and "onclick" not in _clean
+   and "http://x" not in _clean and "http://evil" not in _clean and "<rect" in _clean and "xmlns" in _clean,
+   "ескіз SVG очищено: без скриптів, подій і зовнішніх посилань")
+ok(_bb.extract_svg("<svg><rect/></svg>") == "", "порожній ескіз (менше 3 фігур) відкинуто")
+_sp = _bb.sketch_prompt("characters", _d["characters"][1], "low poly", "<svg/>", "веселий сірий вовк")
+ok("веселий сірий вовк" in _sp and "чотирилапе" in _sp and "```svg" in _sp, "запит нового ескізу з правкою")
+_d["characters"][1]["sketches"] = [{"svg": _clean, "desc": "сірий вовк"}]
+_d["characters"][1]["pick"] = 0
+_d["status"] = _bb.DRAFT
+_bb.save(_broot, _d)
+ok(_bb.is_pending(_broot) and _bb.design_context(_bb.load(_broot), 2) == "", "чернетка: ще не джерело для дизайну")
+_bb.approve(_broot)
+_bl = _bb.load(_broot)
+_ctx2 = _bb.design_context(_bl, 2)
+ok("grey wolf" in _ctx2 and "kolobok bun" in _ctx2 and "old cottage" not in _ctx2 and "ялинки" in _ctx2
+   and "тривожно" in _ctx2, "дизайн розділу 2: вовк і колобок, без хати з розділу 1, місце й настрій")
+ok("old cottage" in _bb.design_context(_bl, 1) and "daisy" in _bb.design_context(_bl, 3),
+   "предмет без розділів — у всіх розділах")
+_sttxt = (_broot / _st2.STORY_FILE).read_text(encoding="utf-8")
+ok(len(_st2.chapters(_sttxt)) == 3 and "Хатинка" in _sttxt, "затверджені розділи → design/story.md")
+_hit = _bb.find_entry(_bl, "grey wolf")
+ok(_hit and _hit[1]["name"] == "Вовк" and _bb.find_entry(_bl, "wolf")[1]["name"] == "Вовк"
+   and _bb.find_entry(_bl, "dragon") is None, "модель з дизайну → запис характеристики")
+ok(_bb.sketch(_hit[1]) == _clean, "вибраний ескіз")
+
+# агент: після паспорта складає чернетку й чекає; затверджено — іде далі; тестовий ШІ — пропускає
+_ag2 = _agent_mod.Agent.__new__(_agent_mod.Agent)
+_broot2 = TMP / "bible_game2"
+_broot2.mkdir(exist_ok=True)
+_old_ask2 = _agent_mod.ask
+_agent_mod.ask = lambda p, m, k, system, msgs, **kw: type("R", (), {"ok": True, "truncated": False,
+    "input_tokens": 5, "output_tokens": 7, "text": _draft_json})()
+_s2 = {"stage": "idea", "attempt": 1, "lap": 1, "version_code": "v1", "version_title": "П", "version_goal": "",
+       "title": "Колобок", "passport_md": "# Паспорт", "sources_md": "", "rules_md": "", "provider": "Claude (моя підписка)",
+       "model": "", "api_key": "", "root": str(_broot2), "passport_approved": True, "chapter": 1,
+       "passport_values": {"scale": "1 рівень"}, "story_md": "", "chapters": []}
+_r = _ag2._idea(_s2)
+_b2 = _bb.load(_broot2)
+ok(_r.then == "wait" and _b2["status"] == _bb.DRAFT and _b2["source"] == "passport" and len(_b2["chapters"]) == 1,
+   "після паспорта — чернетка характеристики на затвердження (масштаб «1 рівень» → 1 розділ)")
+ok(_ag2._idea(_s2).then == "wait", "доки не затверджено — агент чекає")
+_bb.approve(_broot2)
+_s2["chapters"] = [{"title": "Хатинка"}]
+ok(_ag2._idea(_s2).then == "next", "затверджено — до дизайну")
+_agent_mod.ask = _old_ask2
+_broot3 = TMP / "bible_game3"
+_broot3.mkdir(exist_ok=True)
+_r3 = _ag2._idea(dict(_s2, root=str(_broot3), provider="Тест (без ШІ)", chapters=[{"title": "x"}]))
+ok(_r3.then == "next" and _bb.status(_broot3) == _bb.SKIPPED, "тестовий ШІ — без характеристики")
+
+# модель, затверджена в характеристиці, береться в гру без пошуку
+(_broot / "assets" / "models" / "grey_wolf").mkdir(parents=True, exist_ok=True)
+(_broot / "assets" / "models" / "grey_wolf" / "grey_wolf.glb").write_bytes(b"glTF")
+_bl["characters"][1]["model"] = "assets/models/grey_wolf/grey_wolf.glb"
+_bb.save(_broot, _bl)
+_lg: list = []
+_sx = {"root": str(_broot), "assets": []}
+ok(_ag2._from_characteristics(_sx, "grey wolf", "ворог", _lg) == "assets/models/grey_wolf/grey_wolf.glb"
+   and "assets/models/grey_wolf/grey_wolf.glb" in _sx["assets"], "затверджена модель за ескізом — у гру")
+
+# Майстерня отримує ескіз: у завданні ШІ — SVG, у перевірці оком — спершу ескіз
+_seen_task: dict = {}
+_ws_b = __import__("haviton.core.workshop", fromlist=["x"])
+_old_run = _ws_b.run_blender
+_ws_b.run_blender = lambda exe, code, out, name, **kw: (None, "стоп")
+_ws_b.build(lambda system, messages: (_seen_task.update(t=messages[0]["content"]) or ""), "blender", "grey wolf",
+            "сірий вовк", TMP / "wsb", sketch_svg=_clean, tries=1, look_rounds=0)
+_ws_b.run_blender = _old_run
+ok("```svg" in _seen_task.get("t", "") and "<rect" in _seen_task.get("t", ""), "Майстерня будує за ескізом")
 
 print(f"ЯДРО OK: перевірок {checks}")

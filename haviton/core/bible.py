@@ -1,0 +1,394 @@
+"""«Характеристика гри» — біблія гри, яку розробник бачить і править ДО будівництва.
+
+Після затвердження паспорта агент читає книгу (або, без книги, паспорт) і складає чернетку:
+розділи гри, персонажі, об'єкти, місця, предмети. Для персонажів і об'єктів той самий ШІ, що й агент
+(підписка Claude, ключ API чи Ollama), малює ескіз — векторний малюнок SVG. Розробник править опис →
+новий ескіз → «Прийняти». Майстерня Blender будує модель за прийнятим ескізом і описом.
+Розділи гри беруть усе звідси: агент не вигадує по-своєму те, що розробник уже описав.
+
+Файл: design/characteristics.json (у теці гри).
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+FILE = "design/characteristics.json"
+SKETCH_DIR = "design/sketches"
+DRAFT, APPROVED, SKIPPED = "draft", "approved", "skipped"
+
+SECTIONS = [
+    ("chapters", "📖 Розділи гри"),
+    ("characters", "🧍 Персонажі"),
+    ("objects", "🏠 Об'єкти"),
+    ("places", "🌲 Місця"),
+    ("items", "🧺 Предмети"),
+]
+SKETCHED = ("characters", "objects")           # тут ескіз і модель Майстерні
+LIMITS = {"chapters": 12, "characters": 12, "objects": 16, "places": 8, "items": 10}
+MOTIONS = ("людина", "чотирилапе", "птах", "котиться", "стрибає")
+ROLES = ("герой", "друг", "ворог", "нейтральний")
+
+
+# ---------------------------------------------------------------- файл
+def path(root) -> Path:
+    return Path(root) / FILE
+
+
+def load(root) -> dict | None:
+    p = path(root)
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return normalize(data) if isinstance(data, dict) else None
+
+
+def save(root, b: dict) -> None:
+    p = path(root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(b, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def status(root) -> str:
+    b = load(root)
+    return b.get("status", DRAFT) if b else ""
+
+
+def is_pending(root) -> bool:
+    """Агент чекає, поки розробник перегляне й затвердить характеристику."""
+    return status(root) == DRAFT
+
+
+# ---------------------------------------------------------------- дані
+def _s(v, n: int = 600) -> str:
+    return re.sub(r"\s+", " ", str(v or "")).strip()[:n]
+
+
+def _en(name: str, en: str) -> str:
+    """Англійська назва для Майстерні й дизайну (латиниця); немає — транслітерація української."""
+    en = re.sub(r"[^A-Za-z0-9 \-]+", " ", str(en or "")).strip().lower()
+    en = re.sub(r"\s+", " ", en)
+    if en:
+        return en[:40]
+    table = str.maketrans({"а": "a", "б": "b", "в": "v", "г": "h", "ґ": "g", "д": "d", "е": "e", "є": "ie", "ж": "zh",
+                           "з": "z", "и": "y", "і": "i", "ї": "i", "й": "i", "к": "k", "л": "l", "м": "m", "н": "n",
+                           "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "kh", "ц": "ts",
+                           "ч": "ch", "ш": "sh", "щ": "shch", "ь": "", "ю": "iu", "я": "ia", "'": "", "’": ""})
+    t = re.sub(r"[^a-z0-9 ]+", " ", str(name or "").lower().translate(table))
+    return re.sub(r"\s+", " ", t).strip()[:40] or "thing"
+
+
+def _chapters_of(v) -> list[int]:
+    if isinstance(v, (list, tuple)):
+        nums = v
+    else:
+        nums = re.findall(r"\d+", str(v or ""))
+    out = []
+    for x in nums:
+        try:
+            n = int(x)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= n <= 99 and n not in out:
+            out.append(n)
+    return out
+
+
+def _motion(v) -> str:
+    low = str(v or "").lower()
+    for m in MOTIONS:
+        if m[:6] in low:
+            return m
+    return ""
+
+
+def _new_id() -> str:
+    import uuid
+    return uuid.uuid4().hex[:8]
+
+
+def new_entry(section: str, name: str = "", desc: str = "") -> dict:
+    e: dict = {"id": _new_id(), "name": _s(name, 80), "desc": _s(desc)}
+    if section == "chapters":
+        e.update({"title": e.pop("name"), "summary": e.pop("desc"), "mood": ""})
+    else:
+        e["chapters"] = []
+    if section in ("characters", "objects", "items"):
+        e["en"] = _en(name, "")
+    if section == "characters":
+        e.update({"alive": "людина", "role": "нейтральний"})
+    if section in SKETCHED:
+        e.update({"sketches": [], "pick": -1, "approved": False, "model": "", "model_note": "", "model_shot": ""})
+    return e
+
+
+def normalize(b: dict) -> dict:
+    out = {"status": b.get("status", DRAFT) if b.get("status") in (DRAFT, APPROVED, SKIPPED) else DRAFT,
+           "source": _s(b.get("source", ""), 20), "style": _s(b.get("style", ""), 200)}
+    for sec, _t in SECTIONS:
+        rows = []
+        for raw in (b.get(sec) or [])[:LIMITS[sec]]:
+            if not isinstance(raw, dict):
+                continue
+            if sec == "chapters":
+                title = _s(raw.get("title") or raw.get("name"), 80)
+                if not title:
+                    continue
+                rows.append({"id": _s(raw.get("id"), 12) or _new_id(), "title": title,
+                             "summary": _s(raw.get("summary") or raw.get("desc") or raw.get("goal")),
+                             "mood": _s(raw.get("mood"), 120)})
+                continue
+            name = _s(raw.get("name"), 80)
+            if not name:
+                continue
+            e = new_entry(sec, name, raw.get("desc") or raw.get("description") or "")
+            e["id"] = _s(raw.get("id"), 12) or e["id"]
+            e["chapters"] = _chapters_of(raw.get("chapters"))
+            if "en" in e:
+                e["en"] = _en(name, raw.get("en", ""))
+            if sec == "characters":
+                e["alive"] = _motion(raw.get("alive") or raw.get("moves")) or (
+                    "" if str(raw.get("alive", "")).lower().startswith(("річ", "ні", "не")) else "людина")
+                role = _s(raw.get("role"), 30).lower()
+                e["role"] = next((r for r in ROLES if r[:4] in role), "нейтральний")
+            if sec in SKETCHED:
+                e["sketches"] = [{"svg": str(x.get("svg", "")), "desc": _s(x.get("desc"))}
+                                 for x in (raw.get("sketches") or []) if isinstance(x, dict) and x.get("svg")][-8:]
+                pick = raw.get("pick", len(e["sketches"]) - 1)
+                e["pick"] = pick if isinstance(pick, int) and -1 <= pick < len(e["sketches"]) else len(e["sketches"]) - 1
+                e["approved"] = bool(raw.get("approved")) and e["pick"] >= 0
+                e["model"] = _s(raw.get("model"), 200)
+                e["model_note"] = _s(raw.get("model_note"), 200)
+                e["model_shot"] = _s(raw.get("model_shot"), 400)
+            rows.append(e)
+        out[sec] = rows
+    return out
+
+
+def sketch(e: dict) -> str:
+    """Поточний (вибраний) ескіз запису."""
+    sk = e.get("sketches") or []
+    i = e.get("pick", -1)
+    return sk[i]["svg"] if sk and 0 <= i < len(sk) else ""
+
+
+# ---------------------------------------------------------------- запити до ШІ
+JSON_SHAPE = (
+    '{"chapters": [{"title": "коротка назва", "summary": "що відбувається, де, мета гравця", '
+    '"mood": "настрій і музика: тривожно / весело / казково…"}], '
+    '"characters": [{"name": "ім\'я українською", "en": "english name for 3D", "desc": "зовнішність: зріст, '
+    'кольори, одяг, що в руках, характер", "role": "герой|друг|ворог|нейтральний", '
+    '"alive": "людина|чотирилапе|птах|котиться|стрибає", "chapters": [1, 2]}], '
+    '"objects": [{"name": "…", "en": "…", "desc": "вигляд, матеріал, кольори, розмір", "chapters": [1]}], '
+    '"places": [{"name": "…", "desc": "земля, рослини, небо, пора дня, погода", "chapters": [1]}], '
+    '"items": [{"name": "…", "en": "…", "desc": "що це й навіщо герою", "chapters": [1]}]}'
+)
+
+
+def draft_prompt(story_md: str, passport_md: str, chapters_rule: str) -> str:
+    src = ("Ось сюжет гри, складений з книги:\n" + story_md[:9000]) if story_md.strip() else \
+        "Книги чи тексту немає — вигадай усе в дусі паспорта гри, не відходь від нього."
+    return ("[[plan:characteristics]] Склади «Характеристику гри» — її побачить і поправить розробник ДО будівництва, "
+            "а потім усі розділи гри братимуть персонажів, об'єкти й місця лише звідси.\n"
+            f"{src}\n\nПаспорт гри:\n{passport_md[:5000]}\n\n"
+            f"Розділи: {chapters_rule}. Персонажі: усі, хто діє (герой, друзі, вороги), до 10. Об'єкти: будівлі й "
+            "великі речі світу (хати, криниця, міст, піч), до 12. Місця: де відбуваються рівні, до 6. Предмети: що "
+            "герой збирає чи використовує, до 8. Опис зовнішності — конкретний (кольори, зріст, одяг, що в руках), "
+            "щоб за ним можна було намалювати. «alive» — як рухається персонаж; якщо в казці річ оживає й говорить "
+            "(піч, колобок) — вона персонаж. «chapters» — номери розділів, де з'являється.\n"
+            "Відповідай ЛИШЕ JSON такого вигляду:\n" + JSON_SHAPE)
+
+
+def propose_prompt(b: dict, section: str) -> str:
+    title = dict(SECTIONS).get(section, section)
+    have = ", ".join(e.get("name") or e.get("title", "") for e in b.get(section) or []) or "нічого"
+    shape = re.search(r'"' + section + r'": (\[.*?\}\])', JSON_SHAPE)
+    return (f"[[plan:characteristics_more]] Запропонуй ще 2–4 записи для розділу «{title}» Характеристики гри, "
+            f"щоб пасували до сюжету й паспорта. Уже є: {have} — їх не повторюй.\n"
+            f"Відповідай ЛИШЕ JSON: {{\"{section}\": {shape.group(1) if shape else '[]'}}}")
+
+
+def parse_draft(text: str) -> dict | None:
+    data = _json(text)
+    if not isinstance(data, dict) or not any(data.get(s) for s, _t in SECTIONS):
+        return None
+    return normalize(data)
+
+
+def parse_more(text: str, section: str) -> list[dict]:
+    data = _json(text)
+    if not isinstance(data, dict):
+        return []
+    return normalize({section: data.get(section) or []}).get(section, [])
+
+
+def _json(text: str):
+    t = str(text or "")
+    m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", t, re.S)
+    raw = m.group(1) if m else t[t.find("{"): t.rfind("}") + 1] if "{" in t else ""
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
+
+
+SKETCH_SYSTEM = ("Ти — художник концепт-артів для 3D-ігор. Малюєш ескізи у форматі SVG простими фігурами "
+                 "(кола, еліпси, прямокутники, многокутники, контури) з пласкими кольорами — так, щоб за ескізом "
+                 "3D-художник міг зібрати низькополігональну модель із простих форм.")
+
+
+def sketch_prompt(section: str, e: dict, style: str = "", prev_svg: str = "", change: str = "") -> str:
+    kind = "персонажа" if section == "characters" else "об'єкта"
+    motion = f" Рухається: {e['alive']}." if section == "characters" and e.get("alive") else ""
+    p = (f"Намалюй ескіз {kind} гри «{e.get('name', '')}»: {e.get('desc', '')}.{motion}\n"
+         f"Стиль гри: {style or 'казковий низькополігональний, м’які кольори, як у мультфільмі'}.\n"
+         "Вимоги: SVG viewBox=\"0 0 512 512\"; увесь " + ("персонаж на повний зріст, спереду, трохи збоку"
+                                                        if section == "characters" else "об'єкт цілком, спереду-збоку")
+         + "; світлий однотонний фон; 15–60 фігур; характерні деталі й кольори з опису; без тексту й підписів; "
+           "кольори — атрибутом fill (без <style> і <use>); без зображень, шрифтів, скриптів і посилань.")
+    if prev_svg and change:
+        p += f"\nПопередній ескіз:\n```svg\n{prev_svg[:6000]}\n```\nРозробник просить: {change}. Зміни ескіз відповідно."
+    p += "\nВідповідай ЛИШЕ кодом SVG у блоці ```svg … ```."
+    return p
+
+
+_SVG_BAD = re.compile(r"<\s*(script|foreignObject|iframe|object|embed|image|use|style)\b.*?(</\s*\1\s*>|/>)",
+                      re.I | re.S)
+
+
+def extract_svg(text: str) -> str:
+    """SVG з відповіді ШІ, очищений: без скриптів, подій, зовнішніх посилань і вбудованих картинок."""
+    t = str(text or "")
+    m = re.search(r"<svg\b.*?</svg\s*>", t, re.S | re.I)
+    if not m:
+        return ""
+    svg = m.group(0)
+    for _ in range(3):
+        svg = _SVG_BAD.sub("", svg)
+    svg = re.sub(r"\son\w+\s*=\s*(\"[^\"]*\"|'[^']*')", "", svg, flags=re.I)
+    svg = re.sub(r"\s(?:xlink:)?href\s*=\s*(\"[^\"#][^\"]*\"|'[^'#][^']*')", "", svg, flags=re.I)
+    svg = re.sub(r"<!DOCTYPE[^>]*>|<!ENTITY[^>]*>", "", svg, flags=re.I)
+    if "xmlns=" not in svg[:200]:
+        svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+    if "viewBox" not in svg[:300]:
+        svg = svg.replace("<svg", '<svg viewBox="0 0 512 512"', 1)
+    return svg if len(re.findall(r"<(rect|circle|ellipse|polygon|path|line|polyline)\b", svg, re.I)) >= 3 else ""
+
+
+# ---------------------------------------------------------------- зв'язок із розділами й агентом
+def approve(root, b: dict | None = None) -> dict | None:
+    """Розробник затвердив: розділи → design/story.md (саме їх гра й будуватиме)."""
+    b = b or load(root)
+    if not b:
+        return None
+    b["status"] = APPROVED
+    save(root, b)
+    write_story(root, b)
+    return b
+
+
+def skip(root, why: str = "") -> None:
+    save(root, {"status": SKIPPED, "source": why})
+
+
+def write_story(root, b: dict) -> None:
+    if not b.get("chapters"):
+        return
+    from . import story as story_mod
+    block = "## Розділи\n" + "\n".join(
+        f"{i}. **{c['title']}** — {c.get('summary', '')}" + (f" (настрій: {c['mood']})" if c.get("mood") else "")
+        for i, c in enumerate(b["chapters"], 1))
+    p = Path(root) / story_mod.STORY_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    old = p.read_text(encoding="utf-8") if p.exists() else "# Сюжет гри\n"
+    old = re.sub(r"^#{2,3}\s*Розділи[^\n]*\n.*?(?=^#{1,3}\s|\Z)", "", old, flags=re.M | re.S).rstrip()
+    p.write_text(old + "\n\n" + block + "\n", encoding="utf-8")
+
+
+def _in_chapter(e: dict, n: int) -> bool:
+    ch = e.get("chapters") or []
+    return not ch or n in ch
+
+
+def design_context(b: dict | None, n: int) -> str:
+    """Для дизайну розділу n: кого й що розробник затвердив — брати саме це, з цими англійськими назвами."""
+    if not b or b.get("status") != APPROVED:
+        return ""
+    lines = []
+    for e in b.get("characters") or []:
+        if _in_chapter(e, n):
+            mv = f"живий: {e['alive']}" if e.get("alive") else "річ"
+            lines.append(f"- {e['en']} | {e['name']} — {e.get('role', '')}: {e.get('desc', '')[:160]} | {mv}")
+    for e in b.get("objects") or []:
+        if _in_chapter(e, n):
+            lines.append(f"- {e['en']} | {e['name']}: {e.get('desc', '')[:160]} | річ")
+    for e in b.get("items") or []:
+        if _in_chapter(e, n):
+            lines.append(f"- {e['en']} | {e['name']} — предмет: {e.get('desc', '')[:120]} | річ")
+    places = [f"- {e['name']}: {e.get('desc', '')[:200]}" for e in b.get("places") or [] if _in_chapter(e, n)]
+    if not lines and not places:
+        return ""
+    out = ("\n\nХАРАКТЕРИСТИКА ГРИ (затвердив розробник — це головне джерело). У «## Моделі» використай ці рядки "
+           "саме з цими англійськими назвами (можна додати дрібні речі, яких тут немає):\n" + "\n".join(lines))
+    if places:
+        out += "\nМісця розділу (земля, рослини, небо, пора дня — бери звідси для «## Текстури» й «## Небо»):\n" + \
+               "\n".join(places)
+    ch = (b.get("chapters") or [])[n - 1:n]
+    if ch and ch[0].get("mood"):
+        out += f"\nНастрій розділу: {ch[0]['mood']} — під нього музика й небо."
+    return out
+
+
+def find_entry(b: dict | None, query: str) -> tuple[str, dict] | None:
+    """Запис характеристики для моделі з дизайну («grey wolf» → вовк)."""
+    if not b or b.get("status") != APPROVED:
+        return None
+    q = re.sub(r"[^a-z0-9 ]+", " ", str(query or "").lower()).split()
+    if not q:
+        return None
+    best = None
+    for sec in ("characters", "objects", "items"):
+        for e in b.get(sec) or []:
+            en = e.get("en", "").split()
+            if en == q:
+                return sec, e
+            if en and (set(en) <= set(q) or set(q) <= set(en)):
+                best = best or (sec, e)
+    return best
+
+
+def entry_by_id(b: dict, eid: str) -> tuple[str, dict] | None:
+    for sec, _t in SECTIONS:
+        for e in b.get(sec) or []:
+            if e.get("id") == eid:
+                return sec, e
+    return None
+
+
+def sketch_file(root, e: dict, ext: str = "png") -> Path:
+    return Path(root) / SKETCH_DIR / f"{e.get('en', 'x').replace(' ', '_')}.{ext}"
+
+
+def workshop_why(e: dict) -> str:
+    return (f"{e.get('name', '')}: {e.get('desc', '')}").strip()[:400]
+
+
+def sketch_png(root, e: dict) -> str:
+    """Знімок прийнятого ескізу (PNG поруч з SVG), якщо станція його зберегла."""
+    p = sketch_file(root, e)
+    return str(p) if p.is_file() else ""
+
+
+def summary(b: dict | None) -> str:
+    if not b:
+        return ""
+    parts = []
+    for sec, title in SECTIONS:
+        n = len(b.get(sec) or [])
+        if n:
+            parts.append(f"{title.split(' ', 1)[1].lower()}: {n}")
+    return ", ".join(parts)
