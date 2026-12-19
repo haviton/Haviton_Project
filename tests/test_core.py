@@ -1503,4 +1503,49 @@ ok("РІВНО 1 розділ" in _stm.reduce_prompt(["x"], "1 рівень") an
    "ШІ просимо рівно стільки розділів, скільки в паспорті")
 ok("РІВНО 1 рівень" in _ag._levels_rule({"passport_values": {"scale": "1 рівень"}}, 1), "і рівно 1 рівень у розділі")
 
+# --- готовність до роботи: 🟢 / 🟡 / 🔴 перед початком ---
+from haviton.connectors import default_connectors as _dc
+from haviton.core import readiness as _rd
+
+
+class _Orc:
+    def __init__(self):
+        self.connectors = _dc()
+
+    def connector(self, cid):
+        return next(c for c in self.connectors if c.id == cid)
+
+
+_o = _Orc()
+_o.connector("storage").values["folder"] = str(TMP / "games_ready")
+_o.connector("ai_model").values["provider"] = "Тест (без ШІ)"
+_r = _rd.assess(_o)
+ok(_r.level == _rd.RED and "Тест" in _r.of(_rd.RED)[0].text, "тестовий ШІ — червоне: гри за паспортом не вийде")
+_fake_godot = TMP / "godot_fake.exe"
+_fake_godot.write_text("x")
+_g = _o.connector("godot")
+_g.check = lambda: _rd.Status and type("R", (), {"status": _rd.Status.READY, "message": "Godot 4.5"})()
+_o.connector("ai_model").values.update({"provider": "Anthropic (Claude)", "api_key": "k", "model": "claude-opus-5-5"})
+_b = _o.connector("blender")
+_b.find = lambda: str(_fake_godot)
+_b.values["enabled"] = "1"
+_r = _rd.assess(_o)
+ok(_r.level in (_rd.GREEN, _rd.YELLOW) and not _r.of(_rd.RED), "сильна модель + Godot + Blender — без червоного")
+ok(any(i.title == "Моделі світу" and i.level == _rd.GREEN for i in _r.items), "Майстерня Blender — зелене")
+_o.connector("ai_model").values["model"] = "claude-haiku-4-5"
+ok(next(i for i in _rd.assess(_o).items if i.title == "ШІ-агент").level == _rd.YELLOW, "слабка модель — жовте")
+_o.connector("ai_model").values["model"] = "claude-opus-5-5"
+_b.values["workshop"] = "ні"
+ok(next(i for i in _rd.assess(_o).items if i.title == "Моделі світу").level == _rd.YELLOW,
+   "Майстерню вимкнено — жовте (стиль різнобійний)")
+_b.find = lambda: ""
+for _cid in ("polypizza", "sketchfab", "meshy", "tripo"):
+    _o.connector(_cid).values["enabled"] = "0"
+_it = next(i for i in _rd.assess(_o).items if i.title == "Моделі світу")
+ok(_it.level == _rd.RED and _it.connector == "blender", "ні Blender, ні бібліотек моделей — червоне, підказка на Blender")
+_o.connector("ai_model").values.update({"provider": "Ollama (локально)"})
+_o.connector("ollama").values["model"] = "qwen2.5:14b"
+ok(next(i for i in _rd.assess(_o).items if i.title == "ШІ-агент").level == _rd.YELLOW, "Ollama 14b — жовте")
+ok("🔴" in _rd.assess(_o).text(), "звіт для журналу з кольорами")
+
 print(f"ЯДРО OK: перевірок {checks}")

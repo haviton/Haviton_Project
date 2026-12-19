@@ -73,6 +73,7 @@ def shot(widget, name):
     widget.grab().save(os.path.join(SHOTS, name))
 
 
+os.environ["HAVITON_NO_READINESS"] = "1"     # вікно готовності перевіряємо окремо
 win = MainWindow()
 win.orc.connector("storage").values["folder"] = os.path.join(tmp, "store")
 win.orc.open_project("Острів скарбів")
@@ -371,6 +372,21 @@ if godot_exe:
         assert "Blender не знайдено" in wdlg.status.text() and not wdlg.make_btn.isEnabled()
     shot(wdlg, "50_maisternia.png")
     wdlg.close()
+    # вікно «Готовність до роботи» — три кольори
+    from haviton.core import readiness as _rdm  # noqa: E402
+    _rep = _rdm.Report([_rdm.Item(_rdm.GREEN, "Рушій Godot", "Godot 4.5"),
+                        _rdm.Item(_rdm.YELLOW, "Моделі світу", "лише з бібліотек", "Встановіть Blender", "blender"),
+                        _rdm.Item(_rdm.RED, "ШІ-агент", "вибрано «Тест (без ШІ)»", "Виберіть Claude", "ai_model")])
+    rdlg = win._readiness_dialog(_rep, gate=True)
+    rdlg.show()
+    QTest.qWait(300)
+    from PySide6.QtWidgets import QPushButton as _QPB  # noqa: E402
+    assert rdlg.go_btn.text() == "Все одно почати", "готовність: при червоному — «Все одно почати»"
+    assert sum(b.text() == "Налаштувати" for b in rdlg.findChildren(_QPB)) == 2, "готовність: «Налаштувати» біля жовтого й червоного"
+    shot(rdlg, "51_gotovnist.png")
+    rdlg.close()
+    win._show_ready_chip(_rep)
+    assert "Не готово" in win.ready_button.text(), "готовність: позначка в рядку стану"
     from haviton.ui.connector_dialog import ConnectorDialog  # noqa: E402
     cdlg = ConnectorDialog(win.orc.connector("godot"), win)
     cdlg.show()

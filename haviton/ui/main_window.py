@@ -137,6 +137,9 @@ class MainWindow(QMainWindow):
         self._build_menu()
         self._restore_layout()
         QTimer.singleShot(400, self._show_recovery_notes)
+        self._readiness = None                   # останній звіт готовності (🟢/🟡/🔴)
+        if not os.environ.get("HAVITON_NO_READINESS"):
+            QTimer.singleShot(1200, self._startup_readiness)
         # автоматичні оновлення: Haviton (з GitHub) і джерела задуму — за 8 с після запуску, потім кожні 6 год
         self._update_ready = None
         self._auto_timer = QTimer(self)
@@ -334,6 +337,11 @@ class MainWindow(QMainWindow):
         self.issues_button.setToolTip("Відкрити вкладку «Помилки»")
         self.issues_button.clicked.connect(self.show_issues)
         sb.addPermanentWidget(self.issues_button)
+        self.ready_button = QPushButton("● Готовність…")
+        self.ready_button.setObjectName("flat")
+        self.ready_button.setToolTip("Чи вистачить роз'ємів для якісної гри — відкрити перевірку")
+        self.ready_button.clicked.connect(self.open_readiness)
+        sb.addPermanentWidget(self.ready_button)
         sb.addPermanentWidget(self.sources_label)
         sb.addPermanentWidget(self.passport_label)
         sb.addPermanentWidget(self.stage_label)
@@ -391,6 +399,7 @@ class MainWindow(QMainWindow):
         station = bar.addMenu("Станція")
         act(station, "Каталог роз'ємів…", self.open_catalog, "Ctrl+K")
         act(station, "Перевірити роз'єми", self._check_all)
+        act(station, "🚦 Готовність до роботи…", self.open_readiness)
         act(station, "Відкрити папку сховища", self._open_storage_folder)
         station.addSeparator()
         act(station, "Вихід", self.close, "Ctrl+Q")
@@ -1164,6 +1173,7 @@ class MainWindow(QMainWindow):
             self.orc.save_settings()
             self._append_log(f"Роз'єм «{connector.name}» збережено: {connector.check().message}")
             self.refresh_all()
+            self.refresh_readiness()
 
     def _check_all(self):
         self.orc.check_all()
@@ -1187,10 +1197,63 @@ class MainWindow(QMainWindow):
         SourcesDialog(self.orc.sources, log=self._append_log, parent=self).exec()
         self.refresh_all()
 
+    # ================================================================ готовність до роботи (🟢/🟡/🔴)
+    def _readiness_dialog(self, report=None, gate=False):
+        from .readiness_dialog import ReadinessDialog
+        return ReadinessDialog(self.orc, report, open_connector=self._edit_connector_id,
+                               open_catalog=self.open_catalog, gate=gate, parent=self)
+
+    def _show_ready_chip(self, rep):
+        from ..core import readiness
+        from .readiness_dialog import COLORS
+        self._readiness = rep
+        word = {readiness.GREEN: "Готово до якісної роботи", readiness.YELLOW: "Мінімум є — можна покращити",
+                readiness.RED: "Не готово до побудови гри"}[rep.level]
+        self.ready_button.setText(f"● {word}")
+        self.ready_button.setStyleSheet(f"color: {COLORS[rep.level]}; font-weight: 600;")
+
+    def refresh_readiness(self, then=None):
+        from ..core import readiness
+
+        def done(rep, err):
+            if rep is not None:
+                self._show_ready_chip(rep)
+                self._append_log(rep.text())
+            if then:
+                then(rep)
+        run_bg(lambda: readiness.assess(self.orc), done)
+
+    def _startup_readiness(self):
+        from .readiness_dialog import startup_wanted
+
+        def show(rep):
+            if rep is not None and startup_wanted(rep.level):
+                d = self._readiness_dialog(rep)
+                d.setModal(False)
+                d.finished.connect(lambda *_: d.report and self._show_ready_chip(d.report))
+                d.show()                 # не блокує станцію
+                self._ready_dialog = d
+        self.refresh_readiness(show)
+
+    def open_readiness(self):
+        d = self._readiness_dialog(self._readiness)
+        d.exec()
+        if d.report:
+            self._show_ready_chip(d.report)
+
     def _start(self):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
             return
+        from ..core import readiness
+        rep = readiness.assess(self.orc)
+        self._show_ready_chip(rep)
+        if rep.level == readiness.RED and not getattr(self, "_quiet", False):
+            d = self._readiness_dialog(rep, gate=True)
+            if not d.exec():
+                self._append_log("Старт скасовано: роз'єми не відповідають вимогам (див. «Готовність до роботи»)")
+                return
+            self._append_log("⚠ Агента запущено попри червоні вимоги — гра може не вдатися")
         self.console.setCurrentWidget(self.agent_log)
         self.agent.start()
 

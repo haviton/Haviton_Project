@@ -285,6 +285,7 @@ def walk_tabs(win, label):
         walk_buttons(win, label, win.tabs.widget(i), win.tabs.tabText(i).strip())
 
 
+os.environ["HAVITON_NO_READINESS"] = "1"     # вікно готовності перевіряємо окремо
 win = MainWindow()
 win.resize(1600, 950)
 win.show()

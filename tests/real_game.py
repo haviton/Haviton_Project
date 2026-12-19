@@ -49,6 +49,7 @@ def shot(widget, name):
     widget.grab().save(os.path.join(SHOTS, name))
 
 
+os.environ["HAVITON_NO_READINESS"] = "1"     # вікно готовності перевіряємо окремо
 win = MainWindow()
 win.resize(1600, 900)
 win.orc.connector("storage").values["folder"] = os.path.join(tmp, "store")
