@@ -859,6 +859,20 @@ if godot_exe:
     shot(win.scene_tab, "13_scena_v2.png")
     win.tabs.setCurrentIndex(0)
     shot(win, "13_v2_ohliad.png")
+    # --- гру завершено: зрозуміло, що далі (Пограти, Зібрати, Нове коло), «Старт» з поясненням ---
+    _ks = run.status
+    run.set_status(R_DONE)
+    win.refresh_all()
+    QTest.qWait(200)
+    _dc = win.overview.decision
+    assert _dc.mode == "done" and not _dc.b_play.isHidden() and not _dc.b_build.isHidden(), \
+        "завершена гра: кнопки «Пограти» й «Зібрати гру» на «Огляді»"
+    assert "завершено" in win.btn_play.text() and "Пограти" in win.btn_play.toolTip(), \
+        "завершена гра: «Старт» пояснює, що робити"
+    shot(win, "55_gru_zaversheno.png")
+    run.set_status(_ks)
+    win.refresh_all()
+    assert win.overview.decision.b_play.isHidden(), "на інших картках кнопок завершеної гри немає"
     # --- ліміт бюджету ---
     print(f"[{time.monotonic() - _T0:6.0f} с] крок: ліміт бюджету")
     from haviton.core.corridor import BUDGET as R_BUDGET  # noqa: E402

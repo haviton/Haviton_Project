@@ -239,6 +239,8 @@ class MainWindow(QMainWindow):
         d.auto_resources.connect(self.auto_resources)
         d.open_preview.connect(self.open_preview)
         d.open_bible.connect(self.open_bible)
+        d.play_game.connect(lambda: self.tabs.setCurrentWidget(self.game_tab))
+        d.build_game.connect(self.build_game)
         d.approve_bible.connect(self.approve_bible)
         d.approve_preview.connect(self.approve_preview)
         d.raise_budget.connect(self.raise_budget)
@@ -565,7 +567,13 @@ class MainWindow(QMainWindow):
         run = orc.corridor
         busy = self.agent.busy or run.status == RUNNING
         self.btn_play.setEnabled(has_project and not busy and run.status not in (WAITING, DONE))
-        self.btn_play.setText("▶  Продовжити" if run.status in ("пауза", STUCK) else "▶  Старт")
+        self.btn_play.setText("▶  Продовжити" if run.status in ("пауза", STUCK) else
+                              ("🏁  Гру завершено" if run.status == DONE else "▶  Старт"))
+        self.btn_play.setToolTip(
+            "Гру завершено. На «Огляді»: ▶ Пограти, 📦 Зібрати гру або напишіть побажання й «↺ Нове коло»"
+            if run.status == DONE else
+            ("Агент чекає вашого рішення — картка на «Огляді»" if run.status == WAITING else
+             "Агент іде коридором-спіраллю: Задум → Дизайн → Будівництво → Перевірка → Оцінка"))
         self.btn_pause.setEnabled(busy)
         self.btn_step.setEnabled(has_project and not busy and run.status not in (WAITING, DONE))
 

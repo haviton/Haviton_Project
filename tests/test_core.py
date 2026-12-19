@@ -1672,4 +1672,6 @@ _ws_b.build(lambda system, messages: (_seen_task.update(t=messages[0]["content"]
 _ws_b.run_blender = _old_run
 ok("```svg" in _seen_task.get("t", "") and "<rect" in _seen_task.get("t", ""), "Майстерня будує за ескізом")
 
+ok(_bb._en("Хата матері", "mother's house") == "mothers house", "англійська назва без «mother s house»")
+
 print(f"ЯДРО OK: перевірок {checks}")

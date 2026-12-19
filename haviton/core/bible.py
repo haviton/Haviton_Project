@@ -70,7 +70,8 @@ def _s(v, n: int = 600) -> str:
 
 def _en(name: str, en: str) -> str:
     """Англійська назва для Майстерні й дизайну (латиниця); немає — транслітерація української."""
-    en = re.sub(r"[^A-Za-z0-9 \-]+", " ", str(en or "")).strip().lower()
+    en = re.sub(r"['’`]", "", str(en or ""))          # mother's house → mothers house, не «mother s house»
+    en = re.sub(r"[^A-Za-z0-9 \-]+", " ", en).strip().lower()
     en = re.sub(r"\s+", " ", en)
     if en:
         return en[:40]

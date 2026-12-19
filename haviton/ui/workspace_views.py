@@ -310,6 +310,8 @@ class DecisionCard(QFrame):
     open_preview = Signal()           # пробний кадр світу перед будівництвом
     approve_preview = Signal()        # «підтвердити кадр як є»
     open_bible = Signal()             # «Характеристика гри» на затвердження
+    play_game = Signal()              # гру завершено: «▶ Пограти»
+    build_game = Signal()             # гру завершено: «📦 Зібрати гру»
     approve_bible = Signal()
     keep_paused = Signal()
 
@@ -333,6 +335,19 @@ class DecisionCard(QFrame):
         self.b2 = QPushButton()
         self.b3 = QPushButton()
         self.b3.clicked.connect(self.take_feedback)
+        self.b_play = QPushButton("▶ Пограти")
+        self.b_play.setObjectName("primary")
+        self.b_play.setToolTip("Відкрити вкладку «Гра» й зіграти")
+        self.b_play.clicked.connect(self.play_game)
+        self.b_build = QPushButton("📦 Зібрати гру (інсталятор)")
+        self.b_build.setObjectName("primary")
+        self.b_build.setToolTip("Haviton збере .exe та інсталятор у теці гри «builds»")
+        self.b_build.clicked.connect(self.build_game)
+        done_row = QHBoxLayout()
+        done_row.addWidget(self.b_play)
+        done_row.addWidget(self.b_build)
+        done_row.addStretch()
+        self.done_row = done_row
         self.tip = QLabel()
         self.tip.setWordWrap(True)
         self.tip.setStyleSheet(f"color: {theme.WARN};")
@@ -347,6 +362,7 @@ class DecisionCard(QFrame):
         self.shots.setContentsMargins(0, 0, 0, 0)
         for wdg in (self.title, self.text, self.shots_box, self.tip, self.feedback, self.from_idea):
             lay.addWidget(wdg)
+        lay.addLayout(done_row)
         lay.addLayout(row)
         self.b1.clicked.connect(self._b1)
         self.b2.clicked.connect(self._b2)
@@ -398,6 +414,8 @@ class DecisionCard(QFrame):
         self.tip.setVisible(bool(tip))
         self.b3.setVisible(mode in ("review", "done") and new_feedback > 0)
         self.b2.setVisible(mode != "done")
+        self.b_play.setVisible(mode == "done")
+        self.b_build.setVisible(mode == "done")
         self.b3.setText(f"💬 З відгуків гравців ({new_feedback})")
         self.setStyleSheet(f"QFrame#decision {{ background: {c['panel_2']}; border: 2px solid {border}; border-radius: 10px; }}")
         if mode == "idea":
@@ -439,9 +457,14 @@ class DecisionCard(QFrame):
             self.b1.setText("👁 Відкрити кадр")
             self.b2.setText("✓ Підтвердити як є")
         elif mode == "done":
-            self.title.setText("✓  Гру завершено — можна покращувати")
-            self.text.setText("Пограйте у вкладці «Гра». Щоб покращити гру, напишіть, що змінити, і натисніть "
-                              "«↺ Нове коло» — агент перебудує останній розділ (нові моделі й текстури підтягне сам).")
+            self.title.setText("🏁  Гру завершено! Що далі?")
+            self.text.setText("<b>▶ Пограти</b> — зіграти гру у вкладці «Гра».<br>"
+                              "<b>📦 Зібрати гру</b> — Haviton зробить .exe та інсталятор (тека гри → <i>builds</i>), "
+                              "щоб грати без станції чи дати гру іншим.<br>"
+                              "<b>↺ Покращити</b> — напишіть нижче, що змінити, і натисніть «Нове коло з побажаннями»: "
+                              "агент перебудує розділ. Галочка — почати з «Задуму» (змінити паспорт).<br>"
+                              "<b>＋ Нова гра</b> — кнопка вгорі. «▶ Старт» для завершеної гри вимкнено — "
+                              "агентові нема чого продовжувати.")
             self.feedback.show()
             self.feedback.setPlaceholderText("Що змінити? Наприклад: «Додай текстури: трава, дерев'яні містки, "
                                              "камінь», «Ціль ближче»…")
