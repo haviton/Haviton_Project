@@ -1491,4 +1491,16 @@ with _tf.TemporaryDirectory() as _d:
         else:
             _os.environ["APPDATA"] = _old_appdata
 
+# --- «Масштаб» паспорта: 1 рівень — рівно 1 розділ і 1 рівень (а не 5 розділів) ---
+from haviton.core import story as _stm
+ok(_stm.scale_plan("1 РІВЕНЬ") == (1, 1) and _stm.scale_plan("одне коло") == (1, 1)
+   and _stm.scale_plan("3 рівні по 5 хв") == (3, 1) and _stm.scale_plan("2 розділи по 2 рівні") == (2, 2)
+   and _stm.scale_plan("коротка гра") == (None, None), "масштаб з паспорта → розділи й рівні")
+_md5 = "## Розділи\n" + "".join(f"{i}. **Р{i}** — подія\n" for i in range(1, 6))
+ok(len(_stm.chapters(_md5, "", "1 рівень")) == 1 and len(_stm.chapters(_md5, "", "")) == 5,
+   "сюжет з 5 розділів, а в паспорті 1 рівень — у грі 1 розділ")
+ok("РІВНО 1 розділ" in _stm.reduce_prompt(["x"], "1 рівень") and "3–8" in _stm.reduce_prompt(["x"], ""),
+   "ШІ просимо рівно стільки розділів, скільки в паспорті")
+ok("РІВНО 1 рівень" in _ag._levels_rule({"passport_values": {"scale": "1 рівень"}}, 1), "і рівно 1 рівень у розділі")
+
 print(f"ЯДРО OK: перевірок {checks}")

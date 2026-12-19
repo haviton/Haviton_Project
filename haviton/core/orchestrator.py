@@ -128,7 +128,8 @@ class Orchestrator:
         path = self.project.root / story_mod.STORY_FILE
         text = path.read_text(encoding="utf-8") if path.exists() else ""
         levels = self.passport.values.get("levels", "") if self.passport else ""
-        ch = story_mod.chapters(text, levels)
+        scale = self.passport.values.get("scale", "") if self.passport else ""
+        ch = story_mod.chapters(text, levels, scale)
         self.corridor.set_chapters(ch)
         return ch
 

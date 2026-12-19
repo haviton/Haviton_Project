@@ -258,6 +258,15 @@ def search_warn(log: list, lib, what: str, exc: Exception) -> None:
     log.append(("warn", f"{lib.name}: пошук {what} не вдався ({msg})"))
 
 
+def _levels_rule(s: dict, n: int) -> str:
+    """Скільки рівнів у розділі: за «Масштабом» паспорта (1 рівень — рівно 1), інакше звичне."""
+    from .story import scale_plan
+    _ch, per = scale_plan((s.get("passport_values") or {}).get("scale", ""))
+    if per:
+        return f"РІВНО {per} рівень/рівні (так задано в паспорті, «Масштаб»)"
+    return "1–2 рівні (перший розділ — вступний, коротший)" if n == 1 else "1–3 рівні"
+
+
 def shot_files(root, chapter: int) -> list[Path]:
     """Знімки рівнів розділу, які агент зробив на «Перевірці»: logs/shots/ch<розділ>_l<рівень>_hero|top.png."""
     if not root:
@@ -726,7 +735,7 @@ class Agent:
             if not ok:
                 return [("fail", f"Сюжет з книги не складено: {out}")], (tin, tout)
             notes.append(out.strip())
-        ok, out, (a, b) = self._ask(dict(s, stage="story_reduce"), story.reduce_prompt(notes))
+        ok, out, (a, b) = self._ask(dict(s, stage="story_reduce"), story.reduce_prompt(notes, (s.get("passport_values") or {}).get("scale", "")))
         tin, tout = tin + a, tout + b
         if not ok:
             return [("fail", f"Сюжет з книги не складено: {out}")], (tin, tout)
@@ -770,7 +779,8 @@ class Agent:
         """Гра без джерел задуму: агент сам ділить її на розділи за паспортом і записує в design/story.md."""
         from . import story as story_mod
         passport = "\n".join(f"- {k}: {v}" for k, v in (s.get("passport_values") or {}).items() if str(v).strip())
-        ok, text, tokens = self._ask(s, "[[plan:chapters]] Поділи цю гру на розділи, як книжку: 3–8 розділів, кожен — "
+        rule = story_mod.chapters_rule((s.get("passport_values") or {}).get("scale", ""))
+        ok, text, tokens = self._ask(s, "[[plan:chapters]] Поділи цю гру на розділи, як книжку: " + rule + ", кожен — "
                                         "завершена частина історії з власною метою гравця. Перший розділ — коротший, "
                                         "вступний. Спирайся на паспорт гри:\n" + passport[:5000] +
                                         "\nВідповідай ЛИШЕ JSON: {\"chapters\": [{\"title\": \"коротка назва\", "
@@ -785,7 +795,8 @@ class Agent:
         if not items:
             return StepResult("next", [("warn", "Не вдалося поділити гру на розділи — будую її одним розділом"),
                                        ("ok", "Паспорт гри затверджено — переходжу до дизайну")], tokens=tokens)
-        items = items[:story_mod.MAX_CHAPTERS]
+        items = items[:story_mod.scale_plan((s.get("passport_values") or {}).get("scale", ""))[0]
+                      or story_mod.MAX_CHAPTERS]
         block = "## Розділи\n" + "\n".join(
             f"{i}. **{str(c['title']).strip()[:60]}** — {str(c.get('goal', '')).strip()[:500]}"
             for i, c in enumerate(items, 1))
@@ -805,7 +816,7 @@ class Agent:
                   f"сюжету: {s['version_goal']}\n"
                   "Обов'язкові розділи (заголовки другого рівня): " + ", ".join(f"## {x}" for x in DESIGN_SECTIONS) +
                   ". У «## Рівні» — нумерований список рівнів цього розділу: "
-                  + ("1–2 рівні (перший розділ — вступний, коротший)" if n == 1 else "1–3 рівні") +
+                  + _levels_rule(s, n) +
                   ". Коротко й конкретно, щоб за ним можна було збудувати сцену.\n"
                   "Додай ще розділ «## Моделі»: хто й що з'являється в рівнях — герой, вороги, персонажі, важливі "
                   "предмети, будівлі й речі світу — по одному рядку «- англійська назва | хто це | як рухається». "
@@ -1897,6 +1908,11 @@ class Agent:
         from ..bridge.level_view import load_levels, view_commands
         ensure_viewer(godot_dir, s["title"])
         plan = level_plan(s["design_text"], "" if int(s.get("chapter", 1)) > 1 else s.get("story_md", ""))
+        from .story import scale_plan
+        per = scale_plan((s.get("passport_values") or {}).get("scale", ""))[1]
+        if per and len(plan) > per:                   # «Масштаб: 1 рівень» — будуємо рівно стільки, скільки задано
+            self._say(f"Будівництво · за паспортом «Масштаб» — {per} рівень(і) у розділі (у дизайні було {len(plan)})")
+            plan = plan[:per]
         chapter = int(s.get("chapter", 1))
         everything = load_levels(godot_dir)            # уся гра: рівні всіх розділів
         before = [x for x in everything if int(x.get("chapter", 1)) < chapter]   # готові розділи — не чіпаємо

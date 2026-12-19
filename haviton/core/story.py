@@ -48,6 +48,40 @@ def chunks(text: str, size: int = CHUNK_CHARS, limit: int = MAX_CHUNKS) -> list[
     return pieces
 
 
+def scale_plan(scale: str) -> tuple[int | None, int | None]:
+    """Поле паспорта «Масштаб» → (скільки розділів, скільки рівнів у розділі). None — не сказано.
+    «1 рівень» / «одне коло» → (1, 1); «3 рівні по 5 хв» → (3, 1); «2 розділи по 2 рівні» → (2, 2)."""
+    low = str(scale or "").lower()
+    words = {"один": 1, "одне": 1, "одна": 1, "два": 2, "дві": 2, "три": 3, "чотири": 4, "п'ять": 5, "пять": 5}
+    for w, n in words.items():
+        low = re.sub(rf"\b{w}\b", str(n), low)
+    ch = re.search(r"(\d+)\s*(розділ|глав|частин|кол)", low)
+    lv = re.search(r"(\d+)\s*(?:рівен|рівн|level|етап)", low)
+    per = re.search(r"по\s*(\d+)\s*(?:рівен|рівн)", low)
+    if ch:
+        n_ch = max(1, min(int(ch.group(1)), MAX_CHAPTERS))
+        n_lv = int(per.group(1)) if per else (max(1, round(int(lv.group(1)) / n_ch)) if lv else
+                                              (1 if ch.group(2) == "кол" else None))
+        return n_ch, (max(1, min(n_lv, 3)) if n_lv else None)
+    if lv:
+        total = int(lv.group(1))
+        if total <= MAX_CHAPTERS:
+            return max(1, total), 1                # кожен рівень — окремий розділ історії
+        return MAX_CHAPTERS, min(3, -(-total // MAX_CHAPTERS))
+    return None, None
+
+
+def chapters_rule(scale: str) -> str:
+    """Скільки розділів просити в ШІ: за «Масштабом» паспорта, або звичні 3–8."""
+    n, _ = scale_plan(scale)
+    if n == 1:
+        return ("РІВНО 1 розділ (розробник у паспорті задав масштаб «" + str(scale).strip() + "» — уся гра в одному "
+                "розділі; бери найважливіший епізод історії)")
+    if n:
+        return f"РІВНО {n} розділ(и/ів) (так задано в паспорті: «{str(scale).strip()}»)"
+    return "3–8 розділів"
+
+
 def needed(root: Path, text: str) -> bool:
     return len(text) >= MIN_CHARS and not (Path(root) / STORY_FILE).exists()
 
@@ -58,11 +92,11 @@ def map_prompt(idx: int, total: int, chunk: str) -> str:
             "Маркованим списком, без вступу.\n\n" + chunk)
 
 
-def reduce_prompt(notes: list[str]) -> str:
+def reduce_prompt(notes: list[str], scale: str = "") -> str:
     joined = "\n\n".join(f"### Частина {i + 1}\n{n}" for i, n in enumerate(notes))
     return ("З нотаток до частин книги склади сюжет 3D-гри у форматі Markdown. Перший рядок — «# Сюжет гри». "
             "Обов'язкові розділи другого рівня: " + ", ".join(f"## {s}" for s in STORY_SECTIONS) +
-            ". У «Розділи» — 3–8 розділів гри, як розділи книги, нумерованим списком у форматі "
+            ". У «Розділи» — " + chapters_rule(scale) + " гри, як розділи книги, нумерованим списком у форматі "
             "«1. **Назва** — що відбувається, де, мета гравця, перешкоди». Перший розділ — коротший, вступний. "
             "Гру будуватимуть розділ за розділом, тож кожен розділ має бути завершеною частиною історії. "
             "Пиши стисло й конкретно — за цим документом будуватимуть сцени.\n\n" + joined)
@@ -84,8 +118,9 @@ def _split(item: str, i: int) -> dict:
     return {"title": (head.strip() or f"Розділ {i}")[:60], "goal": rest.strip()[:600]}
 
 
-def chapters(story_md: str, passport_levels: str = "") -> list[dict]:
-    """Розділи гри: «## Розділи» сюжету, або старі «## Рівні гри», або рядки поля паспорта «Рівні»."""
+def chapters(story_md: str, passport_levels: str = "", scale: str = "") -> list[dict]:
+    """Розділи гри: «## Розділи» сюжету, або старі «## Рівні гри», або рядки поля паспорта «Рівні».
+    «Масштаб» паспорта — межа: задано 1 рівень — лишається 1 розділ, навіть якщо сюжет має більше."""
     items = _items(story_md, "Розділи") or _items(story_md, "Рівні гри")
     if not items and passport_levels:
         text = passport_levels.strip()
@@ -94,4 +129,5 @@ def chapters(story_md: str, passport_levels: str = "") -> list[dict]:
         else:
             parts = text.splitlines()
         items = [re.sub(r"^\s*\d+[.)]\s*", "", ln).strip(" ;,") for ln in parts if ln.strip(" ;,")]
-    return [_split(x, i) for i, x in enumerate(items[:MAX_CHAPTERS], 1)]
+    limit = scale_plan(scale)[0] or MAX_CHAPTERS
+    return [_split(x, i) for i, x in enumerate(items[:min(limit, MAX_CHAPTERS)], 1)]
