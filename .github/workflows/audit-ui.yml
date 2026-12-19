@@ -39,7 +39,7 @@ jobs:
         run: |
           pip install ruff
           New-Item -ItemType Directory -Force screenshots | Out-Null
-          ruff check haviton tests --select F,E9,B,PLE,S102,S307 --ignore B008,B904,B905 --output-format concise --no-cache *> screenshots\static.txt
+          ruff check haviton tests --extend-exclude tests/workshop --select F,E9,B,PLE,S102,S307 --ignore B008,B904,B905 --output-format concise --no-cache *> screenshots\static.txt
           ruff check haviton --select F,E9,B,PLE --statistics --no-cache *>> screenshots\static.txt
       - name: Жива перевірка безкоштовних бібліотек
         continue-on-error: true

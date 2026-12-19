@@ -19,6 +19,6 @@ blob("wing_r", 0.11, (-0.13, 0.04, 0.38), material("червоний", 0.04), sc
 for side, x in (("l", 0.05), ("r", -0.05)):
     cyl(f"leg_{side}", 0.012, 0.22, (x, 0.02, 0.12), material("охра"), 6)
     box(f"leg_{side}_foot", (0.05, 0.08, 0.015), (x, -0.01, 0.008), material("охра"))
-for i, (c, ang) in enumerate((("зелений", 20), ("синій", 40), ("дерево_темне", 60))):
+for i, c in enumerate(("зелений", "синій", "дерево_темне")):
     blob(f"tail{i}", 0.08, (0, 0.22 + i * 0.02, 0.5 + i * 0.04), material(c, 0.03), scale=(0.3, 0.7, 1.4), wobble=0.05)
 finish("piven", os.environ["HV_OUT"])

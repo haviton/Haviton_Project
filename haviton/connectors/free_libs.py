@@ -17,7 +17,7 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
@@ -42,8 +42,15 @@ def _get(url: str, timeout: int = 40, raw: bool = False, headers: dict | None = 
         raise RuntimeError(RATE_MSG)
     req = Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
     try:
-        with urlopen(req, timeout=timeout) as resp:  # noqa: S310 — адреси сервісів фіксовані
-            data = resp.read()
+        try:
+            with urlopen(req, timeout=timeout) as resp:  # noqa: S310 — адреси сервісів фіксовані
+                data = resp.read()
+        except HTTPError:
+            raise
+        except (URLError, TimeoutError, OSError):
+            time.sleep(2)                             # мережа «моргнула» — ще одна спроба, перш ніж здатися
+            with urlopen(req, timeout=timeout) as resp:  # noqa: S310
+                data = resp.read()
     except HTTPError as exc:
         if exc.code in (401, 403):
             raise RuntimeError("доступ не дозволено — перевірте ключ (токен) у налаштуваннях роз'єму") from exc
