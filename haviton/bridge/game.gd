@@ -205,6 +205,12 @@ var _hidden := false              # гра у вкладці Haviton (вікно
 var _came_from := "menu"
 var info := {}                    # власник і права з паспорта гри (game_info.json)
 var menu_footer: Label
+var menu_cover: TextureRect      # заставка меню — знімок гри, який агент зробив на «Перевірці»
+var menu_dim: ColorRect
+var menu_center: CenterContainer
+var menu_top_title: Label         # назва гри вгорі екрана (на заставці)
+var _over_game := false           # меню поверх гри (пауза, перемога) — тоді видно саму гру, без заставки
+const COVER_PATH := "res://haviton/cover.png"
 var _screen_token := 0
 var _taps := []                    # натискання між кадрами: не губляться навіть за низької частоти кадрів
 var _jump_tap := false
@@ -347,6 +353,10 @@ func _ready() -> void:
 			state = "play"
 			_hide_menu()
 			_take_shots(a.get_slice("=", 1))
+			return
+		if a.begins_with("--haviton-menu-shot="):  # знімок головного меню (заставка) — для перевірки й вийти
+			_show_screen("menu")
+			_menu_shot(a.get_slice("=", 1))
 			return
 	if Engine.has_meta("hv_skip_menu") and _needs_chapter_screen():
 		Engine.remove_meta("hv_skip_menu")
@@ -1820,8 +1830,26 @@ func _sees(n: Node3D, sight: float) -> bool:
 func _take_shots(base: String) -> void:
 	for i in 40:                              # тіні, небо й матеріали встигають з'явитися
 		await get_tree().process_frame
+	var ui_layer: CanvasLayer = hud.get_parent() as CanvasLayer if hud else null
+	if ui_layer:                               # чистий кадр без написів і мапи — заставка головного меню
+		ui_layer.visible = false
+	for n in [hud, hint, banner, minimap]:
+		if n:
+			n.visible = false
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(base + "_cover.png")
+	if ui_layer:
+		ui_layer.visible = true
+	if minimap:
+		minimap.visible = bool(settings.get("minimap", true))
+	if hint:
+		hint.visible = true
 	if hud:
 		hud.visible = true
+	for i in 2:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(base + "_hero.png")
 	if cam and player:                        # огляд згори навскіс: видно весь рівень
 		var box := AABB(player.global_position, Vector3.ZERO)
@@ -2540,13 +2568,59 @@ func _build_menu() -> void:
 	overlay = Control.new()
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(overlay)
+	menu_cover = TextureRect.new()
+	menu_cover.set_anchors_preset(Control.PRESET_FULL_RECT)
+	menu_cover.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	menu_cover.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	menu_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu_cover.texture = _load_cover()
+	menu_cover.visible = false
+	overlay.add_child(menu_cover)
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.45)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(dim)
+	menu_dim = dim
+	for top in [true, false]:                # темніше вгорі (назва) й унизу (Haviton), щоб текст читався
+		var g := Gradient.new()
+		g.set_color(0, Color(0, 0, 0, 0.75))
+		g.set_color(1, Color(0, 0, 0, 0.0))
+		var gt := GradientTexture2D.new()
+		gt.gradient = g
+		gt.fill_from = Vector2(0.5, 0.0 if top else 1.0)
+		gt.fill_to = Vector2(0.5, 1.0 if top else 0.0)
+		var band := TextureRect.new()
+		band.texture = gt
+		band.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		band.stretch_mode = TextureRect.STRETCH_SCALE
+		band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		band.set_anchors_preset(Control.PRESET_TOP_WIDE if top else Control.PRESET_BOTTOM_WIDE)
+		band.anchor_bottom = 0.35 if top else 1.0
+		band.anchor_top = 0.0 if top else 0.8
+		band.offset_top = 0
+		band.offset_bottom = 0
+		band.set_meta("hv_cover_band", true)
+		band.visible = false
+		overlay.add_child(band)
+	menu_top_title = Label.new()
+	menu_top_title.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	menu_top_title.anchor_top = 0.06
+	menu_top_title.anchor_bottom = 0.06
+	menu_top_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu_top_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	menu_top_title.add_theme_font_size_override("font_size", 64)
+	menu_top_title.add_theme_color_override("font_color", Color(1, 0.95, 0.86))
+	menu_top_title.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	menu_top_title.add_theme_constant_override("outline_size", 10)
+	menu_top_title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
+	menu_top_title.add_theme_constant_override("shadow_offset_y", 4)
+	menu_top_title.visible = false
+	overlay.add_child(menu_top_title)
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	overlay.add_child(center)
+	menu_center = center
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", _panel_style())
 	center.add_child(panel)
@@ -2568,12 +2642,65 @@ func _build_menu() -> void:
 	menu_box.add_child(menu_text)
 	menu_footer = Label.new()                 # власник і права внизу екрана
 	menu_footer.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	menu_footer.offset_top = -40
+	menu_footer.offset_top = -64
 	menu_footer.offset_bottom = -14
+	menu_footer.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	menu_footer.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	menu_footer.add_theme_constant_override("outline_size", 4)
 	menu_footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu_footer.add_theme_font_size_override("font_size", 15)
 	menu_footer.add_theme_color_override("font_color", Color(0.85, 0.86, 0.9, 0.85))
 	overlay.add_child(menu_footer)
+
+
+func _menu_shot(path: String) -> void:
+	for _i in 8:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(path)
+	get_tree().quit()
+
+
+## Знімок гри для заставки меню (Haviton кладе його в res://haviton/cover.png).
+func _load_cover() -> Texture2D:
+	if ResourceLoader.exists(COVER_PATH):
+		var t = load(COVER_PATH)
+		if t is Texture2D:
+			return t
+	if FileAccess.file_exists(COVER_PATH):
+		var img := Image.load_from_file(COVER_PATH)
+		if img and not img.is_empty():
+			return ImageTexture.create_from_image(img)
+	return null
+
+
+func _hide_empty_text() -> void:
+	menu_text.visible = menu_text.text != ""
+
+
+## Заставка — на екранах до гри (меню, заставка, налаштування з меню); поверх гри — сама гра.
+func _apply_cover(kind: String) -> void:
+	if kind in ["pause", "win", "lose", "chapter", "inventory", "feedback", "thanks"]:
+		_over_game = true
+	elif kind in ["menu", "splash", "epilepsy"]:
+		_over_game = false
+	var on: bool = menu_cover != null and menu_cover.texture != null and not _over_game
+	if menu_cover:
+		menu_cover.visible = on
+	if menu_dim:
+		menu_dim.color = Color(0, 0, 0, 0.12 if on else 0.45)
+	for n in overlay.get_children():
+		if n.has_meta("hv_cover_band"):
+			n.visible = on
+	menu_text.visible = true
+	if on and kind == "menu":
+		_hide_empty_text.call_deferred()
+	var top: bool = on and kind == "menu"          # головне меню: назва вгорі, меню під нею, Haviton внизу
+	menu_top_title.visible = top
+	menu_title.visible = not top
+	var h := get_viewport().get_visible_rect().size.y
+	menu_center.offset_top = h * 0.16 if top else 0.0
+	menu_top_title.add_theme_font_size_override("font_size", 44 if _small else 64)
 
 
 func _hide_menu() -> void:
@@ -2643,12 +2770,14 @@ func _show_screen(kind: String, text: String = "") -> void:
 	_clear_items()
 	menu_text.text = ""
 	menu_footer.text = _copyright()
+	menu_footer.add_theme_font_size_override("font_size", 15)
 	_screen_token += 1
 	_screen_frame = Engine.get_process_frames()
 	menu_box.custom_minimum_size = Vector2(460, 0)
 	menu_title.add_theme_font_size_override("font_size", 40)
 	var small := get_viewport().get_visible_rect().size.y < 620     # невелике вікно — дрібніший текст
 	_small = small
+	_apply_cover(kind)
 	menu_box.add_theme_constant_override("separation", 6 if small else 12)
 	menu_text.add_theme_font_size_override("font_size", 15 if small else 19)
 	var game_title := title if title != "" else "Гра"
@@ -2674,7 +2803,12 @@ func _show_screen(kind: String, text: String = "") -> void:
 			Engine.set_meta("hv_intro_done", true)
 			menu_title.add_theme_font_size_override("font_size", 34 if small else 46)
 			menu_title.text = game_title
+			menu_top_title.text = game_title
 			menu_text.text = "Зібрано в Haviton"
+			if menu_top_title.visible:          # на заставці «Зібрано в Haviton» — у самому низу екрана
+				menu_text.text = ""
+				menu_footer.text = "Зібрано в Haviton" + ("\n" + _copyright() if _copyright() != "" else "")
+				menu_footer.add_theme_font_size_override("font_size", 17)
 			if levels.size() > 1:
 				menu_text.text = "Рівень %d з %d" % [level_index + 1, levels.size()] + \
 					(" · " + level_title if level_title != "" else "")

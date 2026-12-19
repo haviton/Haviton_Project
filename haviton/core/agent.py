@@ -267,6 +267,28 @@ def _levels_rule(s: dict, n: int) -> str:
     return "1–2 рівні (перший розділ — вступний, коротший)" if n == 1 else "1–3 рівні"
 
 
+def set_cover(godot_dir, images: list, chapter: int = 1) -> Path | None:
+    """Знімок гри очима героя — заставкою головного меню (res://haviton/cover.png).
+    Перший розділ — те, що гравець побачить першим, тому він головний; інші розділи ставлять
+    заставку, лише коли її ще немає."""
+    import shutil as _sh
+    clean = [Path(str(p)[:-len("_hero.png")] + "_cover.png") for p in images if str(p).endswith("_hero.png")]
+    hero = [Path(p) for p in images if str(p).endswith("_hero.png") and Path(p).is_file()]
+    pick = ([p for p in clean if p.is_file()] or hero or [Path(p) for p in images if Path(p).is_file()])[:1]
+    if not pick:
+        return None
+    dest = Path(godot_dir) / "haviton" / "cover.png"
+    if chapter > 1 and dest.is_file():
+        return None
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        _sh.copyfile(pick[0], dest)
+    except OSError:
+        return None
+    (dest.parent / "cover.png.import").unlink(missing_ok=True)      # нове зображення — Godot перечитає
+    return dest
+
+
 def shot_files(root, chapter: int) -> list[Path]:
     """Знімки рівнів розділу, які агент зробив на «Перевірці»: logs/shots/ch<розділ>_l<рівень>_hero|top.png."""
     if not root:
@@ -2462,7 +2484,7 @@ class Agent:
         images = []
         for n in levels:
             base = shots / f"ch{s.get('chapter', 1)}_l{n}"
-            for suf in ("_hero.png", "_top.png"):
+            for suf in ("_hero.png", "_top.png", "_cover.png"):
                 Path(str(base) + suf).unlink(missing_ok=True)
             self._say(f"Перевірка · агент дивиться на рівень {n}")
             proc.run([exe, "--path", str(godot_dir), "--resolution", "960x540", "--position", "-4000,-4000",
@@ -2470,6 +2492,9 @@ class Agent:
             images += [p for p in (Path(str(base) + "_hero.png"), Path(str(base) + "_top.png")) if p.is_file()]
         if not images:
             return [("info", "Знімки рівня не вдалися (немає відеокарти чи вікна) — агент оцінить гру лише кодом")], (0, 0)
+        cover = set_cover(godot_dir, images, int(s.get("chapter", 1)))
+        if cover:
+            self._say("Перевірка · знімок гри поставлено заставкою головного меню")
         prompt = ("Ти перевіряєш, як ВИГЛЯДАЄ рівень 3D-гри (знімки очима героя й згори, рівні розділу "
                   f"{s.get('chapter', 1)}). Знайди помітні гравцеві проблеми: предмети висять у повітрі чи провалилися "
                   "в землю, героя чи ціль не видно, надто темно чи пересвічено, порожньо й нудно, усе одного кольору, "

@@ -1548,4 +1548,22 @@ _o.connector("ollama").values["model"] = "qwen2.5:14b"
 ok(next(i for i in _rd.assess(_o).items if i.title == "ШІ-агент").level == _rd.YELLOW, "Ollama 14b — жовте")
 ok("🔴" in _rd.assess(_o).text(), "звіт для журналу з кольорами")
 
+# --- заставка меню: чистий знімок гри → res://haviton/cover.png ---
+_cg = TMP / "cover_game"
+(_cg / "haviton").mkdir(parents=True, exist_ok=True)
+_sh = TMP / "cover_shots"
+_sh.mkdir(exist_ok=True)
+for _n, _b in (("ch1_l1_hero.png", b"H"), ("ch1_l1_cover.png", b"C"), ("ch1_l1_top.png", b"T")):
+    (_sh / _n).write_bytes(_b)
+_dst = _ag.set_cover(_cg, [_sh / "ch1_l1_hero.png", _sh / "ch1_l1_top.png"], 1)
+ok(_dst and _dst.read_bytes() == b"C", "заставка — чистий кадр без написів (cover), а не кадр з HUD")
+(_sh / "ch2_l1_cover.png").write_bytes(b"2")
+(_sh / "ch2_l1_hero.png").write_bytes(b"2")
+ok(_ag.set_cover(_cg, [_sh / "ch2_l1_hero.png"], 2) is None and _dst.read_bytes() == b"C",
+   "пізніші розділи не міняють заставку першого")
+(_sh / "ch1_l1_cover.png").unlink()
+ok(_ag.set_cover(_cg, [_sh / "ch1_l1_hero.png"], 1).read_bytes() == b"H", "без чистого кадру — знімок очима героя")
+ok("--haviton-menu-shot=" in (Path(_ag.__file__).parents[1] / "bridge" / "game.gd").read_text(encoding="utf-8"),
+   "гра вміє зняти своє меню із заставкою")
+
 print(f"ЯДРО OK: перевірок {checks}")
