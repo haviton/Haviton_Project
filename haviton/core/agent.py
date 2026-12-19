@@ -294,7 +294,9 @@ def shot_files(root, chapter: int) -> list[Path]:
     if not root:
         return []
     d = Path(root) / "logs" / "shots"
-    return sorted(d.glob(f"ch{chapter}_l*_*.png")) if d.is_dir() else []
+    if not d.is_dir():
+        return []                      # _cover.png — чистий кадр для заставки, на картці оцінки не дублюємо
+    return sorted(p for p in d.glob(f"ch{chapter}_l*_*.png") if p.name.endswith(("_hero.png", "_top.png")))
 
 
 def wanted_models(design_text: str) -> list[tuple[str, str]]:

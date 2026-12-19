@@ -177,8 +177,10 @@ def _world(orc) -> list[Item]:
         c = by_id.get(cid)
         return bool(c and c.enabled and (not need_key or _has_key(c)))
 
+    # те саме, що агент шукає (agent.MODEL_LIBS) + генератори моделей; Poly Haven працює без ключа
     model_libs = [n for cid, n, k in (("polypizza", "Poly Pizza", True), ("sketchfab", "Sketchfab", True),
-                                      ("meshy", "Meshy", True), ("tripo", "Tripo", True)) if on(cid, k)]
+                                      ("polyhaven", "Poly Haven", False), ("meshy", "Meshy", True),
+                                      ("tripo", "Tripo", True)) if on(cid, k)]
     tex_libs = [n for cid, n in (("polyhaven", "Poly Haven"), ("ambientcg", "ambientCG")) if on(cid)]
 
     if blender_ok and workshop_on:

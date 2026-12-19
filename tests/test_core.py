@@ -1539,14 +1539,17 @@ _b.values["workshop"] = "ні"
 ok(next(i for i in _rd.assess(_o).items if i.title == "Моделі світу").level == _rd.YELLOW,
    "Майстерню вимкнено — жовте (стиль різнобійний)")
 _b.find = lambda: ""
-for _cid in ("polypizza", "sketchfab", "meshy", "tripo"):
+for _cid in ("polypizza", "sketchfab", "polyhaven", "meshy", "tripo"):
     _o.connector(_cid).values["enabled"] = "0"
 _it = next(i for i in _rd.assess(_o).items if i.title == "Моделі світу")
 ok(_it.level == _rd.RED and _it.connector == "blender", "ні Blender, ні бібліотек моделей — червоне, підказка на Blender")
+_o.connector("polyhaven").values["enabled"] = "1"
+ok(next(i for i in _rd.assess(_o).items if i.title == "Моделі світу").level == _rd.YELLOW,
+   "без Blender, але з Poly Haven (без ключа) — жовте, не червоне")
 _o.connector("ai_model").values.update({"provider": "Ollama (локально)"})
 _o.connector("ollama").values["model"] = "qwen2.5:14b"
 ok(next(i for i in _rd.assess(_o).items if i.title == "ШІ-агент").level == _rd.YELLOW, "Ollama 14b — жовте")
-ok("🔴" in _rd.assess(_o).text(), "звіт для журналу з кольорами")
+ok("🟡" in _rd.assess(_o).text(), "звіт для журналу з кольорами")
 
 # --- заставка меню: чистий знімок гри → res://haviton/cover.png ---
 _cg = TMP / "cover_game"
@@ -1563,6 +1566,12 @@ ok(_ag.set_cover(_cg, [_sh / "ch2_l1_hero.png"], 2) is None and _dst.read_bytes(
    "пізніші розділи не міняють заставку першого")
 (_sh / "ch1_l1_cover.png").unlink()
 ok(_ag.set_cover(_cg, [_sh / "ch1_l1_hero.png"], 1).read_bytes() == b"H", "без чистого кадру — знімок очима героя")
+_shroot = TMP / "shroot"
+(_shroot / "logs" / "shots").mkdir(parents=True, exist_ok=True)
+for _n in ("ch1_l1_hero.png", "ch1_l1_top.png", "ch1_l1_cover.png"):
+    (_shroot / "logs" / "shots" / _n).write_bytes(b"x")
+ok([p.name for p in _ag.shot_files(_shroot, 1)] == ["ch1_l1_hero.png", "ch1_l1_top.png"],
+   "картка оцінки показує героя й огляд, без кадру заставки")
 ok("--haviton-menu-shot=" in (Path(_ag.__file__).parents[1] / "bridge" / "game.gd").read_text(encoding="utf-8"),
    "гра вміє зняти своє меню із заставкою")
 
