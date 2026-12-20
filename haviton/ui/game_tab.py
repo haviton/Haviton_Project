@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from .workspace_views import SceneView
 
@@ -124,12 +124,24 @@ class GameTab(QWidget):
         for w in (self.btn_here, self.btn_window, self.levels, self.btn_restart, self.btn_stop, self.btn_build,
                   self.btn_feedback):
             bl.addWidget(w)
-        bl.addSpacing(10)
-        bl.addWidget(self.state, 1)
-        hint = QLabel("Клацніть по картинці → WASD / стрілки, пробіл — стрибок, Q/E — камера, R — заново")
-        hint.setObjectName("muted")
-        bl.addWidget(hint)
+        bl.addStretch(1)
         lay.addWidget(bar)
+        # другий рядок: стан гри й підказка — переносяться, тож вкладка влазить і на вузький екран планшета
+        info = QWidget()
+        info.setObjectName("codebar")
+        il = QHBoxLayout(info)
+        il.setContentsMargins(10, 0, 10, 5)
+        il.setSpacing(12)
+        hint = QLabel("Клацніть по картинці гри, тоді: стрілки й Enter — меню; WASD / стрілки — рух, пробіл — стрибок, "
+                      "Q/E — камера, R — заново, Esc — пауза")
+        hint.setObjectName("muted")
+        for lab in (self.state, hint):
+            lab.setWordWrap(True)
+            lab.setMinimumWidth(80)
+            lab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        il.addWidget(self.state, 1)
+        il.addWidget(hint, 2)
+        lay.addWidget(info)
         self.view = GamePlayView(link)
         lay.addWidget(self.view, 1)
         link.frame.connect(self._on_frame)

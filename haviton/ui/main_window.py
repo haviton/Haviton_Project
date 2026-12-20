@@ -350,6 +350,13 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.passport_label)
         sb.addPermanentWidget(self.stage_label)
         sb.addPermanentWidget(QLabel(f"v{VERSION}"))
+        # на вузькому екрані (планшет) написи рядка стану стискаються, а не розпирають вікно за край;
+        # повний текст — у підказці
+        for w in (self.project_label, self.passport_label, self.sources_label, self.stage_label,
+                  self.ready_button, self.issues_button):
+            w.setMinimumWidth(36)
+            w.setSizePolicy(QSizePolicy.Ignored if w is self.project_label else QSizePolicy.Preferred,
+                            QSizePolicy.Preferred)
 
     def _build_menu(self):
         bar = self.menuBar()

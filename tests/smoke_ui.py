@@ -859,6 +859,15 @@ if godot_exe:
     shot(win.scene_tab, "13_scena_v2.png")
     win.tabs.setCurrentIndex(0)
     shot(win, "13_v2_ohliad.png")
+    # --- вікно влазить у вузький екран планшета (1280 логічних пікселів по горизонталі) ---
+    from PySide6.QtWidgets import QWidget as _QW  # noqa: E402
+    _need = win.minimumSizeHint().width()
+    _wide = sorted(((w.minimumSizeHint().width(), type(w).__name__, w.objectName(),
+                     (getattr(w, "text", lambda: "")() or "")[:50] if callable(getattr(w, "text", None)) else "")
+                    for w in win.findChildren(_QW) if w.isVisibleTo(win) and w.minimumSizeHint().width() > 700),
+                   reverse=True)[:12]
+    print("мінімальна ширина вікна:", _need, "· найширші:", _wide)
+    assert _need <= 1280, f"вікно ширше за екран планшета: {_need} px · {_wide}"
     # --- гру завершено: зрозуміло, що далі (Пограти, Зібрати, Нове коло), «Старт» з поясненням ---
     _ks = run.status
     run.set_status(R_DONE)
