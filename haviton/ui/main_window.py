@@ -40,6 +40,7 @@ from .game_tab import GameTab
 from .scene_tab import SceneTab
 from .sources_dialog import SourcesDialog
 from .bg import run_bg
+from .scroll_tabs import ScrollTabs
 from .theme_switch import ThemeSwitch
 from .versions_dialog import VersionsDialog
 from .workspace_views import OverviewView
@@ -223,7 +224,7 @@ class MainWindow(QMainWindow):
         return w
 
     def _build_center(self):
-        self.tabs = QTabWidget()
+        self.tabs = ScrollTabs()                # сторінки в прокрутці — вікно не ширше за екран
         self.tabs.setDocumentMode(True)
         self.overview = OverviewView()
         self.overview.card_passport.clicked.connect(self._open_passport)
