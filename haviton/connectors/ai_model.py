@@ -21,7 +21,8 @@ class AIModelConnector(Connector):
     core: bool = True
     settings: list[Setting] = field(default_factory=lambda: [
         Setting("provider", "Постачальник", default=PROVIDERS[0]),
-        Setting("model", "Модель", default="claude-opus-5-5"),
+        Setting("model", "Сильна модель (думання: сюжет, дизайн, ескізи)", default="claude-opus-5-5"),
+        Setting("model_eco", "Економна модель (рутинне будування; порожньо — та сама сильна)", default=""),
         Setting("api_key", "API-ключ", secret=True),
         Setting("budget_usd", "Бюджет на одну гру, $", default="20"),
         Setting("price_in", "Ціна вхідних токенів, $ за 1 млн (див. сайт постачальника)", default="5"),
@@ -36,6 +37,24 @@ class AIModelConnector(Connector):
         except ValueError:
             return None
         return v if v >= 0 else None
+
+    # розумна економна модель за замовчуванням для кожного постачальника (якщо поле порожнє)
+    _ECO_DEFAULT = {
+        "Anthropic (Claude)": "claude-haiku-5-5",
+        "Claude (моя підписка)": "claude-haiku-5-5",
+        "OpenAI (GPT)": "gpt-5-mini",
+    }
+
+    def eco_model(self) -> str:
+        """Модель для рутинного будування: задана користувачем, або розумний дешевший варіант, або сильна."""
+        chosen = str(self.value("model_eco") or "").strip()
+        if chosen:
+            return chosen
+        prov = str(self.value("provider") or "")
+        for key, eco in self._ECO_DEFAULT.items():
+            if prov.startswith(key):
+                return eco
+        return str(self.value("model") or "")      # Ollama/Тест чи невідоме — та сама модель
 
     def is_free(self) -> bool:
         return self.value("provider").startswith(("Тест", "Ollama", "Claude (моя"))

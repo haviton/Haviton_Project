@@ -1722,4 +1722,18 @@ ok("відповідає за такі списання" in _tm.TERMS_UK and "no
 from haviton.core import readiness as _rd2
 ok(callable(_rd2._hardware) and isinstance(_rd2._hardware(), list) and _rd2._hardware(), "апаратна перевірка (пам'ять, відеокарта)")
 
+# --- етап 5: економна модель для рутинного будування ---
+from haviton.connectors.ai_model import AIModelConnector as _AIM
+_aim = _AIM()
+_aim.values = {"provider": "Claude (моя підписка)", "model": "claude-opus-5-5", "model_eco": ""}
+ok(_aim.eco_model() == "claude-haiku-5-5", "підписка: економна модель за замовчуванням — дешевша")
+_aim.values["model_eco"] = "custom-model"
+ok(_aim.eco_model() == "custom-model", "задану економну модель поважаємо")
+_aim.values = {"provider": "Ollama (локально)", "model": "qwen", "model_eco": ""}
+ok(_aim.eco_model() == "qwen", "Ollama — та сама модель (нема дешевшої)")
+_agsrc = (Path(_ag.__file__)).read_text(encoding="utf-8")
+ok('"model_eco": ai.eco_model()' in _agsrc, "знімок стану несе економну модель")
+ok("економна модель не впоралася — беру сильну" in _agsrc and "ask(prov, cur[0], key" in _agsrc,
+   "рутина Майстерні — економна модель з відкотом на сильну")
+
 print(f"ЯДРО OK: перевірок {checks}")

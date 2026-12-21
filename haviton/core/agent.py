@@ -624,6 +624,7 @@ class Agent:
             "chapters": [dict(c) for c in run.chapters],
             "lap": run.lap, "attempt": run.attempts + 1, "feedback": run.feedback, "errors": list(run.last_errors),
             "provider": ai.value("provider"), "model": ai.value("model"), "api_key": ai.value("api_key"),
+            "model_eco": ai.eco_model(),       # рутинне будівництво — економнішою моделлю (економія ліміту)
             "passport_md": orc.passport.to_markdown() if orc.passport else "",
             "passport_values": dict(orc.passport.values) if orc.passport else {},
             "passport_approved": bool(orc.passport and orc.passport.approved),
@@ -1673,11 +1674,19 @@ class Agent:
                 log.append(("ok", f"Модель «{query}» ({why}) — з бібліотеки Майстерні (зроблена раніше)"))
                 return rel
             prov, model, key = s.get("provider", ""), s.get("model", ""), s.get("api_key", "")
+            eco = s.get("model_eco") or model      # рутинне будування — економною моделлю
             if str(prov).startswith("Тест"):
                 return ""                          # тестовий режим без ШІ — скриптів не пише
+            if eco != model:
+                self._say(f"Будівництво · Майстерня «{query}» — економна модель ({eco})")
+            cur = [eco]                            # якщо економна не впорається — далі одразу сильна
 
             def ask_fn(system, messages):
-                r = ask(prov, model, key, system, messages, max_tokens=4000, timeout=300)
+                r = ask(prov, cur[0], key, system, messages, max_tokens=4000, timeout=300)
+                if not r.ok and cur[0] != model:   # економна не впоралася — доробляє сильна (і далі теж)
+                    self._say("Будівництво · економна модель не впоралася — беру сильну")
+                    cur[0] = model
+                    r = ask(prov, model, key, system, messages, max_tokens=4000, timeout=300)
                 if not r.ok:
                     raise RuntimeError(r.text)
                 return r.text
