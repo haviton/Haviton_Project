@@ -137,6 +137,7 @@ class MainWindow(QMainWindow):
         self._build_statusbar()
         self._build_menu()
         self._restore_layout()
+        QTimer.singleShot(300, self._first_run_terms)
         QTimer.singleShot(400, self._show_recovery_notes)
         self._readiness = None                   # останній звіт готовності (🟢/🟡/🔴)
         if not os.environ.get("HAVITON_NO_READINESS"):
@@ -440,6 +441,10 @@ class MainWindow(QMainWindow):
         act(game, "Оновити джерела зараз", lambda: self._refresh_sources(manual=True))
 
         help_menu = bar.addMenu("Довідка")
+        act(help_menu, "Умови використання…", self._show_terms)
+        act(help_menu, "Політика конфіденційності…", self._show_privacy)
+        act(help_menu, "Системні вимоги…", self._show_requirements)
+        help_menu.addSeparator()
         act(help_menu, "Перевірити оновлення Haviton…", lambda: self._check_update(manual=True))
         self.act_auto_update = act(help_menu, "Оновлювати Haviton автоматично",
                                    lambda on: self._set_auto("auto_update", on))
@@ -1273,8 +1278,30 @@ class MainWindow(QMainWindow):
                 self._append_log("Старт скасовано: роз'єми не відповідають вимогам (див. «Готовність до роботи»)")
                 return
             self._append_log("⚠ Агента запущено попри червоні вимоги — гра може не вдатися")
+        if not getattr(self, "_quiet", False) and not self._confirm_paid_cost():
+            self._append_log("Старт скасовано.")
+            return
         self.console.setCurrentWidget(self.agent_log)
         self.agent.start()
+
+    def _confirm_paid_cost(self) -> bool:
+        """Перед дорогою дією з платним ключем API — попередження про орієнтовну вартість і підтвердження.
+        Підписка Claude й безкоштовні джерела попередження не потребують."""
+        try:
+            ai = self.orc.connector("ai_model")
+            prov = str(ai.value("provider") or "")
+        except Exception:  # noqa: BLE001
+            return True
+        if not ai.value("api_key") or prov.startswith(("Claude (моя", "Тест")):
+            return True                        # підписка чи тест — ліміт, не прямі гроші
+        ans = QMessageBox.question(
+            self, "Платний ключ API",
+            f"Побудова гри піде через платний ключ «{prov}». Кожен розділ — це багато запитів до ШІ, "
+            "тож з ключа спишуться реальні кошти (орієнтовно від кількох до десятків доларів за гру, "
+            "залежно від розміру).\n\nПорада: поставте межу бюджету в роз'ємі «ШІ-модель», а для проби — "
+            "«Масштаб: 1 рівень» у паспорті.\n\nПродовжити побудову?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        return ans == QMessageBox.Yes
 
     # ================================================================ агент: панель і рішення людини
     def _fill_agent_panel(self, has_project: bool):
@@ -1698,6 +1725,30 @@ class MainWindow(QMainWindow):
             run.set_status(PAUSED)
             self.agent.start()
         self.refresh_all()
+
+    def _show_terms(self):
+        from .terms_dialog import TermsDialog
+        from ..core import terms
+        dlg = TermsDialog(self, gate=not terms.accepted())
+        dlg.exec()
+
+    def _show_privacy(self):
+        from .terms_dialog import TextDialog
+        from ..core import terms
+        TextDialog("Політика конфіденційності", terms.PRIVACY_EN, terms.PRIVACY_UK, self).exec()
+
+    def _show_requirements(self):
+        from .terms_dialog import TextDialog
+        from ..core import terms
+        TextDialog("Системні вимоги", terms.REQUIREMENTS_UK, parent=self).exec()
+
+    def _first_run_terms(self):
+        from ..core import terms
+        if os.environ.get("HAVITON_NO_READINESS"):     # у тестах вікон діалоги не відкриваємо
+            return
+        if not terms.accepted():
+            from .terms_dialog import TermsDialog
+            TermsDialog(self, gate=False).exec()
 
     def open_workshop(self):
         from .workshop_dialog import WorkshopDialog

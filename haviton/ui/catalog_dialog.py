@@ -102,6 +102,11 @@ class ConnectorCard(QFrame):
         return b
 
     def _toggle(self):
+        from ..core import terms
+        if not self.c.enabled and terms.gated(self.c) and not terms.accepted():
+            from .terms_dialog import TermsDialog
+            if not TermsDialog(self, gate=True).exec():
+                return                         # умови не прийнято — платний роз'єм не вмикаємо
         self.c.set_enabled(not self.c.enabled)
         self.changed.emit()
 

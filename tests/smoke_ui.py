@@ -436,6 +436,23 @@ if godot_exe:
     QTest.qWait(200)
     assert win.overview.decision.mode == "bible", "характеристика: картка рішення на «Огляді»"
     shot(win, "54_kharakterystyka_kartka.png")
+    # --- етап 4: умови використання (дві колонки, галочка, гейт платних роз'ємів) ---
+    from haviton.ui.terms_dialog import TermsDialog  # noqa: E402
+    from haviton.core import terms as _tmu  # noqa: E402
+    tdlg = TermsDialog(win, gate=True)
+    tdlg.show()
+    QTest.qWait(200)
+    assert not tdlg.ok.isEnabled(), "умови: «Підтвердити» вимкнено без галочки"
+    tdlg.agree.setChecked(True)
+    assert tdlg.ok.isEnabled(), "умови: галочка вмикає «Підтвердити»"
+    shot(tdlg, "56_umovy.png")
+    tdlg.reject()
+    from haviton.ui.terms_dialog import TextDialog  # noqa: E402
+    rqd = TextDialog("Системні вимоги", _tmu.REQUIREMENTS_UK, parent=win)
+    rqd.show()
+    QTest.qWait(150)
+    shot(rqd, "57_systemni_vymohy.png")
+    rqd.reject()
     (win.orc.project.root / _bbm.FILE).unlink()
     if _keep_stage:
         win.orc.corridor.goto(_keep_stage)

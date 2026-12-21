@@ -216,6 +216,50 @@ def _world(orc) -> list[Item]:
     return out
 
 
+def _total_ram_gb() -> float | None:
+    """Обсяг оперативної пам'яті в ГБ (без зовнішніх залежностей). None — не вдалося визначити."""
+    import os
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class _MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            ms = _MS()
+            ms.dwLength = ctypes.sizeof(_MS)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+                return ms.ullTotalPhys / 1e9
+        else:
+            return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
+    except (OSError, ValueError, AttributeError):
+        return None
+    return None
+
+
+def _hardware() -> list[Item]:
+    """Мінімальні вимоги до комп'ютера — пам'ять і орієнтир по відеокарті (детальніше в «Системних вимогах»)."""
+    out = []
+    ram = _total_ram_gb()
+    if ram is not None:
+        if ram < 7.5:
+            out.append(Item(RED, "Оперативна пам'ять", f"{ram:.0f} ГБ — замало; станція й гра будуть нестабільні",
+                            "Потрібно щонайменше 8 ГБ, рекомендовано 16 ГБ (див. «Довідка → Системні вимоги»)"))
+        elif ram < 15.0:
+            out.append(Item(YELLOW, "Оперативна пам'ять", f"{ram:.0f} ГБ — працюватиме, але впритул",
+                            "Рекомендовано 16 ГБ для спокійної роботи"))
+        else:
+            out.append(Item(GREEN, "Оперативна пам'ять", f"{ram:.0f} ГБ"))
+    # відеокарту надійно виміряти без запуску гри не можна — лишаємо орієнтир
+    out.append(Item(GREEN, "Відеокарта", "для повної графіки (Forward+) — окрема відеокарта з Vulkan (GTX 1060/RTX "
+                                         "чи новіша); на слабкій гра перемкнеться на простий режим. Деталі — "
+                                         "«Довідка → Системні вимоги»"))
+    return out
+
+
 def assess(orc) -> Report:
     """Повна перевірка готовності (без мережі; Claude Code питаємо лише про версію)."""
     rep = Report()
@@ -226,4 +270,5 @@ def assess(orc) -> Report:
     if disk:
         rep.items.append(disk)
     rep.items.extend(_world(orc))
+    rep.items.extend(_hardware())
     return rep

@@ -1707,4 +1707,19 @@ ok("shape character" in _ctx3 and "Шапочка" in _ctx3.split("## Модел
 ok("grey wolf" in _ctx3, "тварина лишається моделлю/кіндом")
 ok("fairy" in _ctx3 and "shape character" in _ctx3, "людина з власною моделлю — лишається моделлю")
 
+# --- етап 4: умови використання, гейт платних роз'ємів, апаратна перевірка ---
+from haviton.core import terms as _tm
+import tempfile as _tf2, os as _os2
+_os2.environ["APPDATA"] = _tf2.mkdtemp()
+ok(not _tm.accepted(), "спершу умови не прийнято")
+class _Free: pricing = "Безкоштовно"
+class _Paid: pricing = "Платно (свій API-ключ)"
+ok(_tm.gated(_Paid()) and not _tm.gated(_Free()), "гейт лише на платні роз'єми")
+_tm.accept()
+ok(_tm.accepted() and _tm.record().get("version") == _tm.VERSION and _tm.record().get("date"), "згода збережена з датою й версією")
+ok("ПЕРЕВАЖАЄ" in _tm.TERMS_UK.upper() and "PREVAIL" in _tm.TERMS_EN.upper(), "умови: переважає українська")
+ok("відповідає за такі списання" in _tm.TERMS_UK and "not responsible for such charges" in _tm.TERMS_EN, "умови: відповідальність за платні сервіси")
+from haviton.core import readiness as _rd2
+ok(callable(_rd2._hardware) and isinstance(_rd2._hardware(), list) and _rd2._hardware(), "апаратна перевірка (пам'ять, відеокарта)")
+
 print(f"ЯДРО OK: перевірок {checks}")
