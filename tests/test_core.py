@@ -1674,4 +1674,13 @@ ok("```svg" in _seen_task.get("t", "") and "<rect" in _seen_task.get("t", ""), "
 
 ok(_bb._en("Хата матері", "mother's house") == "mothers house", "англійська назва без «mother s house»")
 
+# --- етап 1: графіка (повний режим Forward+, AGX-тон проти пересвічення, чиста заставка) ---
+from haviton.bridge import godot_files as _gf
+_pg = _gf.project_godot("Гра")
+ok("forward_plus" in _pg and 'rendering_method.mobile="gl_compatibility"' in _pg, "повний режим Forward+ з відкотом на простий")
+_gg = (Path(_ag.__file__).parents[1] / "bridge" / "game.gd").read_text(encoding="utf-8")
+ok("TONE_MAPPER_AGX" in _gg, "AGX-тонування — без пересвічення")
+ok("func _hide_world_labels" in _gg and "_hide_world_labels(self, hidden3d)" in _gg, "заставка без підписів над персонажами")
+ok("ssao_enabled" in _gg, "обʼємне затінення у повному режимі")
+
 print(f"ЯДРО OK: перевірок {checks}")

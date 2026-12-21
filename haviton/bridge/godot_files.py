@@ -30,17 +30,24 @@ config_version=5
 
 config/name="{safe}"
 run/main_scene="res://haviton/game.tscn"
-config/features=PackedStringArray("4.3", "GL Compatibility")
+config/features=PackedStringArray("4.3", "Forward Plus")
 
 [display]
 
-window/size/viewport_width=960
-window/size/viewport_height=540
+window/size/viewport_width=1280
+window/size/viewport_height=720
 
 [rendering]
 
-renderer/rendering_method="gl_compatibility"
+; Повний режим (Forward+) — світло, тіні, обʼємне затінення, сяйво. На слабкій відеокарті
+; без Vulkan Godot сам відкотиться на простий режим (gl_compatibility), гра не впаде.
+renderer/rendering_method="forward_plus"
 renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/anisotropic_filtering_level=4
+lights_and_shadows/directional_shadow/size=4096
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+anti_aliasing/quality/msaa_3d=2
+anti_aliasing/quality/screen_space_aa=1
 """
 
 
@@ -50,8 +57,15 @@ def ensure_viewer(godot_dir: Path, game_name: str) -> Path:
     godot_dir.mkdir(parents=True, exist_ok=True)
     proj = godot_dir / "project.godot"
     text = proj.read_text(encoding="utf-8") if proj.exists() else ""
-    if "config_version" not in text:
-        proj.write_text(project_godot(game_name), encoding="utf-8")
+    # перегенеровуємо, доки рядок рушія не стане повним режимом — щоб наявні ігри теж отримали
+    # Forward+ і нове світло (ім'я гри беремо зі старого файлу, якщо воно там є)
+    if "config_version" not in text or "forward_plus" not in text:
+        name = game_name
+        for line in text.splitlines():
+            if line.startswith("config/name="):
+                name = line.split("=", 1)[1].strip().strip('"') or game_name
+                break
+        proj.write_text(project_godot(name), encoding="utf-8")
     hv = godot_dir / "haviton"
     hv.mkdir(exist_ok=True)
     (hv / "viewer.gd").write_text((HERE / "viewer.gd").read_text(encoding="utf-8"), encoding="utf-8")

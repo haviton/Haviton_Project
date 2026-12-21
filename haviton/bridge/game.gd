@@ -446,35 +446,53 @@ func _add_joy(name: String, evs: Array) -> void:
 func _build_world() -> void:
 	env = Environment.new()
 	sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.36, 0.54, 0.80)
-	sky_mat.sky_horizon_color = Color(0.78, 0.84, 0.92)
+	sky_mat.sky_top_color = Color(0.28, 0.5, 0.86)
+	sky_mat.sky_horizon_color = Color(0.68, 0.8, 0.93)
+	sky_mat.ground_horizon_color = Color(0.68, 0.8, 0.93)
+	sky_mat.ground_bottom_color = Color(0.4, 0.46, 0.42)
+	sky_mat.sun_angle_max = 24.0
 	var sky := Sky.new()
 	sky_res = sky
 	sky.sky_material = sky_mat
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_color = Color(0.62, 0.63, 0.66)
-	env.ambient_light_energy = 0.5
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_white = 1.6
-	# атмосфера: легкий серпанок на відстані (обрій м'якшає, глибина), сяйво світлих місць
+	env.ambient_light_energy = 0.3
+	# AGX — м'який кінотон без пересвічення (раніше FILMIC+1.6 вибілював картинку)
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_white = 1.0
+	env.tonemap_exposure = 1.0
+	# тонкий серпанок лише вдалині, щоб обрій м'якшав, а не вибілював увесь рівень
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.78, 0.84, 0.92)
-	env.fog_density = 0.006
-	env.fog_sky_affect = 0.15
+	env.fog_light_color = Color(0.74, 0.82, 0.92)
+	env.fog_density = 0.0018
+	env.fog_sky_affect = 0.0
+	env.fog_aerial_perspective = 0.3
+	# глибина в кутах і біля стін (працює в повному режимі Forward+)
+	env.ssao_enabled = true
+	env.ssao_radius = 1.6
+	env.ssao_intensity = 2.2
+	env.ssao_power = 1.5
 	env.glow_enabled = true
-	env.glow_intensity = 0.35
-	env.glow_bloom = 0.05
+	env.glow_intensity = 0.5
+	env.glow_bloom = 0.1
+	env.glow_hdr_threshold = 1.1
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.12
-	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 1.32
+	env.adjustment_contrast = 1.12
+	env.adjustment_brightness = 0.98
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 	sun = DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-55, -30, 0)
+	sun.rotation_degrees = Vector3(-52, -43, 0)
+	sun.light_energy = 1.35
+	sun.light_color = Color(1.0, 0.97, 0.9)       # тепле сонячне світло
 	sun.shadow_enabled = true
+	sun.shadow_blur = 1.2                          # м'які краї тіней
+	sun.directional_shadow_max_distance = 140.0
+	sun.light_angular_distance = 1.2
 	add_child(sun)
 	# велика підлога (на випадок, якщо рівень її не має)
 	var floor_body := StaticBody3D.new()
@@ -1827,12 +1845,28 @@ func _sees(n: Node3D, sight: float) -> bool:
 
 
 # ------------------------------------------------------------------ знімки для агента (агент бачить гру)
+func _hide_world_labels(n: Node, hidden: Array) -> void:
+	# ховає з кадру заставки всі плаваючі написи й підказки у 3D-світі (імена над головами, «!», підказки)
+	for c in n.get_children():
+		if (c is Label3D or c is Sprite3D) and c.visible:
+			c.visible = false
+			hidden.append(c)
+		elif c is Node:
+			_hide_world_labels(c, hidden)
+
+
 func _take_shots(base: String) -> void:
 	for i in 40:                              # тіні, небо й матеріали встигають з'явитися
 		await get_tree().process_frame
 	var ui_layer: CanvasLayer = hud.get_parent() as CanvasLayer if hud else null
 	if ui_layer:                               # чистий кадр без написів і мапи — заставка головного меню
 		ui_layer.visible = false
+	var hidden3d: Array = []                   # підписи над головами й підказки — геть із заставки
+	for n in get_tree().get_nodes_in_group("hv_worldlabel"):
+		if n is Node3D and n.visible:
+			n.visible = false
+			hidden3d.append(n)
+	_hide_world_labels(self, hidden3d)
 	for n in [hud, hint, banner, minimap]:
 		if n:
 			n.visible = false
@@ -1841,6 +1875,9 @@ func _take_shots(base: String) -> void:
 	get_viewport().get_texture().get_image().save_png(base + "_cover.png")
 	if ui_layer:
 		ui_layer.visible = true
+	for n in hidden3d:
+		if is_instance_valid(n):
+			n.visible = true
 	if minimap:
 		minimap.visible = bool(settings.get("minimap", true))
 	if hint:
