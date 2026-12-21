@@ -1683,4 +1683,11 @@ ok("TONE_MAPPER_AGX" in _gg, "AGX-тонування — без пересвіч
 ok("func _hide_world_labels" in _gg and "_hide_world_labels(self, hidden3d)" in _gg, "заставка без підписів над персонажами")
 ok("ssao_enabled" in _gg, "обʼємне затінення у повному режимі")
 
+# --- етап 2: насичений світ (обрій на рівнях будь-якого розміру, кущі, густіша зелень) ---
+_dr = (Path(_ag.__file__).parents[1] / "bridge" / "dress.gd").read_text(encoding="utf-8")
+ok("if r0 > 33.0:" not in _dr, "обрій будується й на великих рівнях (прибрано межу r0>33)")
+ok('name = "Bushes"' in _dr, "кущі — середній ярус зелені")
+ok("* 2.4 * dens" in _dr, "густіша трава")
+ok("for ring in 2:" in _dr, "два кільця дерев на обрії — глибина")
+
 print(f"ЯДРО OK: перевірок {checks}")

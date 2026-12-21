@@ -90,7 +90,7 @@ static func scatter(kind: String, bounds: Rect2, blocked: Array, quality: int, s
 	rng.seed = seed
 	var area := bounds.grow(6.0)
 	var dens: float = DENSITY[clampi(quality, 0, 2)]
-	var n_grass := int(clampf(area.get_area() * 1.6 * dens * float(pal["grass_n"]), 0, 9000))
+	var n_grass := int(clampf(area.get_area() * 2.4 * dens * float(pal["grass_n"]), 0, 16000))
 	var grass_pts := []
 	var tries := 0
 	while grass_pts.size() < n_grass and tries < n_grass * 3:
@@ -119,7 +119,7 @@ static func scatter(kind: String, bounds: Rect2, blocked: Array, quality: int, s
 		root.add_child(g)
 	var flowers: Array = pal["flowers"]
 	if not flowers.is_empty():
-		var n_fl := int(n_grass * 0.08)
+		var n_fl := int(n_grass * 0.13)
 		var fm := SphereMesh.new()
 		fm.radius = 0.05
 		fm.height = 0.07
@@ -171,6 +171,36 @@ static func scatter(kind: String, bounds: Rect2, blocked: Array, quality: int, s
 			j += 1
 		stn.multimesh.visible_instance_count = j
 		root.add_child(stn)
+	# кущі — невисокі листяні купки між травою (середній ярус, щоб світ не був пласким)
+	var n_bush := int(clampf(area.get_area() * 0.03 * dens * float(pal["grass_n"]), 0, 240))
+	if n_bush > 0:
+		var bm := SphereMesh.new()
+		bm.radius = 0.5
+		bm.height = 0.8
+		bm.radial_segments = 7
+		bm.rings = 4
+		var bmat := StandardMaterial3D.new()
+		bmat.vertex_color_use_as_albedo = true
+		bmat.roughness = 0.9
+		bm.material = bmat
+		var leaf: Color = pal["leaf"]
+		var bn := _mm(bm, n_bush, true)
+		bn.name = "Bushes"
+		var bj := 0
+		var tb := 0
+		while bj < n_bush and tb < n_bush * 5:
+			tb += 1
+			var p := Vector2(rng.randf_range(area.position.x, area.end.x), rng.randf_range(area.position.y, area.end.y))
+			if not _free(p, blocked):
+				continue
+			var r := rng.randf_range(0.35, 0.8)
+			var bs := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(r * 1.4, r, r * 1.3))
+			bn.multimesh.set_instance_transform(bj, Transform3D(bs, Vector3(p.x, r * 0.5, p.y)))
+			var sh := rng.randf_range(0.82, 1.12)
+			bn.multimesh.set_instance_color(bj, Color(leaf.r * sh, leaf.g * sh, leaf.b * sh))
+			bj += 1
+		bn.multimesh.visible_instance_count = bj
+		root.add_child(bn)
 	return root
 
 
@@ -182,27 +212,34 @@ static func horizon(kind: String, bounds: Rect2, quality: int, seed: int) -> Nod
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed + 7
 	var c := bounds.get_center()
-	var r0 := maxf(bounds.size.x, bounds.size.y) * 0.5 + 7.0
-	if r0 > 33.0:
-		return root
-	var n: int = [18, 30, 44][clampi(quality, 0, 2)]
-	for i in n:
-		var a := TAU * float(i) / float(n) + rng.randf_range(-0.08, 0.08)
-		var r := rng.randf_range(r0, minf(r0 + 9.0, 37.0))
-		var h := rng.randf_range(3.0, 6.5)
-		var shape := str(pal["tree"])
-		if shape == "mix":
-			shape = "pine" if rng.randf() < 0.5 else "tree"
-		var t := Props.make_prop(shape, {"size": [h * 0.6, h, h * 0.6], "color": "#" + (pal["leaf"] as Color)
-				.lightened(rng.randf_range(-0.12, 0.12)).to_html(false)})
-		t.position = Vector3(c.x + cos(a) * r, h * 0.5, c.y + sin(a) * r)
-		t.rotation.y = rng.randf() * TAU
-		root.add_child(t)
+	# кільце масштабується під рівень будь-якого розміру — раніше на великих рівнях обрій не будувався зовсім
+	var r0 := maxf(bounds.size.x, bounds.size.y) * 0.5 + 8.0
+	var circ := TAU * r0
+	# два кільця дерев: ближче — вищі й світліші, далі — нижчі й темніші (глибина)
+	for ring in 2:
+		var dark := -0.14 if ring == 1 else 0.02
+		var base_r := r0 + float(ring) * 11.0
+		var n := int(clampf(circ / (2.6 if ring == 0 else 3.4), 10, 120))
+		n = int(n * [0.5, 0.8, 1.0][clampi(quality, 0, 2)])
+		for i in n:
+			var a := TAU * float(i) / float(maxi(n, 1)) + rng.randf_range(-0.1, 0.1)
+			var r := rng.randf_range(base_r, base_r + 8.0)
+			var h := rng.randf_range(3.5, 7.0) * (0.8 if ring == 1 else 1.0)
+			var shape := str(pal["tree"])
+			if shape == "mix":
+				shape = "pine" if rng.randf() < 0.5 else "tree"
+			var t := Props.make_prop(shape, {"size": [h * 0.6, h, h * 0.6], "color": "#" + (pal["leaf"] as Color)
+					.lightened(dark + rng.randf_range(-0.1, 0.1)).to_html(false)})
+			t.position = Vector3(c.x + cos(a) * r, h * 0.5, c.y + sin(a) * r)
+			t.rotation.y = rng.randf() * TAU
+			root.add_child(t)
 	var hm := StandardMaterial3D.new()
 	hm.albedo_color = pal["hill"]
 	hm.roughness = 1.0
-	for i in 7:
-		var a := TAU * float(i) / 7.0 + rng.randf()
+	var n_hill := 10
+	var hr := r0 + 26.0
+	for i in n_hill:
+		var a := TAU * float(i) / float(n_hill) + rng.randf() * 0.4
 		var sm := SphereMesh.new()
 		sm.radius = 1.0
 		sm.height = 2.0
@@ -211,9 +248,9 @@ static func horizon(kind: String, bounds: Rect2, quality: int, seed: int) -> Nod
 		var hill := MeshInstance3D.new()
 		hill.mesh = sm
 		hill.material_override = hm
-		var w := rng.randf_range(7.0, 12.0)
-		hill.scale = Vector3(w, rng.randf_range(2.0, 4.0), w * rng.randf_range(0.6, 1.0))
-		hill.position = Vector3(c.x + cos(a) * 39.0, -0.6, c.y + sin(a) * 39.0)
+		var w := rng.randf_range(10.0, 18.0)
+		hill.scale = Vector3(w, rng.randf_range(3.0, 6.0), w * rng.randf_range(0.6, 1.0))
+		hill.position = Vector3(c.x + cos(a) * hr, -0.6, c.y + sin(a) * hr)
 		hill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(hill)
 	return root
