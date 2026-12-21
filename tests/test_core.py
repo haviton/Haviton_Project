@@ -1690,4 +1690,21 @@ ok('name = "Bushes"' in _dr, "кущі — середній ярус зелен�
 ok("* 2.4 * dens" in _dr, "густіша трава")
 ok("for ring in 2:" in _dr, "два кільця дерев на обрії — глибина")
 
+# --- етап 3: персонажі (охайна фігура; люди без моделі — вбудований shape character) ---
+_pr = (Path(_ag.__file__).parents[1] / "bridge" / "props.gd").read_text(encoding="utf-8")
+ok("_HAIRS" in _pr and "_OUTFITS" in _pr and "_shoulders" in _pr, "персонаж: волосся, одяг, плечі")
+ok("static func _outfit" in _pr, "білий колір → приємний одяг (не біла пляма)")
+from haviton.core import bible as _bb3
+_bbp = {"status": _bb3.APPROVED, "characters": [
+    {"id": "a", "name": "Шапочка", "en": "red girl", "desc": "дівчинка в червоному", "role": "герой",
+     "alive": "людина", "chapters": [], "model": ""},
+    {"id": "b", "name": "Вовк", "en": "grey wolf", "desc": "сірий", "role": "ворог", "alive": "чотирилапе",
+     "chapters": [], "model": ""},
+    {"id": "c", "name": "Фея", "en": "fairy", "desc": "модель", "role": "друг", "alive": "людина",
+     "chapters": [], "model": "assets/models/fairy/fairy.glb"}], "objects": [], "places": [], "items": []}
+_ctx3 = _bb3.design_context(_bb3.normalize(_bbp), 1)
+ok("shape character" in _ctx3 and "Шапочка" in _ctx3.split("## Моделі")[0], "людина без моделі → shape character")
+ok("grey wolf" in _ctx3, "тварина лишається моделлю/кіндом")
+ok("fairy" in _ctx3 and "shape character" in _ctx3, "людина з власною моделлю — лишається моделлю")
+
 print(f"ЯДРО OK: перевірок {checks}")

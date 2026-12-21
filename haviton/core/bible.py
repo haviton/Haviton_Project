@@ -320,9 +320,14 @@ def design_context(b: dict | None, n: int) -> str:
     if not b or b.get("status") != APPROVED:
         return ""
     lines = []
+    people = []            # люди без власної моделі — вбудований охайний персонаж (shape character)
     for e in b.get("characters") or []:
-        if _in_chapter(e, n):
-            mv = f"живий: {e['alive']}" if e.get("alive") else "річ"
+        if not _in_chapter(e, n):
+            continue
+        mv = f"живий: {e['alive']}" if e.get("alive") else "річ"
+        if e.get("alive") == "людина" and not e.get("model"):
+            people.append(f"- {e['name']} — {e.get('role', '')}: {e.get('desc', '')[:160]}")
+        else:
             lines.append(f"- {e['en']} | {e['name']} — {e.get('role', '')}: {e.get('desc', '')[:160]} | {mv}")
     for e in b.get("objects") or []:
         if _in_chapter(e, n):
@@ -331,10 +336,15 @@ def design_context(b: dict | None, n: int) -> str:
         if _in_chapter(e, n):
             lines.append(f"- {e['en']} | {e['name']} — предмет: {e.get('desc', '')[:120]} | річ")
     places = [f"- {e['name']}: {e.get('desc', '')[:200]}" for e in b.get("places") or [] if _in_chapter(e, n)]
-    if not lines and not places:
+    if not lines and not places and not people:
         return ""
-    out = ("\n\nХАРАКТЕРИСТИКА ГРИ (затвердив розробник — це головне джерело). У «## Моделі» використай ці рядки "
-           "саме з цими англійськими назвами (можна додати дрібні речі, яких тут немає):\n" + "\n".join(lines))
+    out = "\n\nХАРАКТЕРИСТИКА ГРИ (затвердив розробник — це головне джерело)."
+    if people:
+        out += ("\nЛюдей зі списку малюй shape character (вбудований охайний персонаж з анімацією ходьби), "
+                "а «color» бери під опис їхнього одягу — НЕ замовляй для них окремих моделей:\n" + "\n".join(people))
+    if lines:
+        out += ("\nУ «## Моделі» використай ці рядки саме з цими англійськими назвами (можна додати дрібні "
+                "речі, яких тут немає):\n" + "\n".join(lines))
     if places:
         out += "\nМісця розділу (земля, рослини, небо, пора дня — бери звідси для «## Текстури» й «## Небо»):\n" + \
                "\n".join(places)

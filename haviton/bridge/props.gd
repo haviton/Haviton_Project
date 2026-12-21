@@ -54,34 +54,87 @@ static func ball(r: float) -> SphereMesh:
 	return sm
 
 
-static func make_humanoid(h: float, color: Color) -> Node3D:
-	# людиноподібний персонаж з простих фігур: тулуб, голова з очима, руки й ноги на шарнірах
+const _SKIN := Color(0.96, 0.80, 0.66)
+const _HAIRS := [Color(0.25, 0.16, 0.1), Color(0.5, 0.33, 0.16), Color(0.85, 0.68, 0.3),
+				 Color(0.15, 0.12, 0.1), Color(0.7, 0.4, 0.2), Color(0.55, 0.55, 0.58)]
+# приємні кольори одягу, якщо персонажу колір не задали (замість білого)
+const _OUTFITS := [Color(0.3, 0.45, 0.72), Color(0.65, 0.3, 0.32), Color(0.35, 0.55, 0.38),
+				   Color(0.6, 0.45, 0.25), Color(0.5, 0.4, 0.6), Color(0.75, 0.55, 0.3)]
+
+
+static func _outfit(color: Color) -> Color:
+	# блідий/майже білий колір замінюємо на приємний одяг, щоб персонаж не був білою плямою
+	if color.a <= 0.0 or (color.r > 0.82 and color.g > 0.82 and color.b > 0.82):
+		return _OUTFITS[int(abs(color.h * 97.0 + color.v * 13.0)) % _OUTFITS.size()]
+	return color
+
+
+static func make_humanoid(h: float, color: Color, skin: Color = _SKIN, hair: Color = Color(0, 0, 0, 0)) -> Node3D:
+	# охайний низькополігональний персонаж: волосся, туніка з поясом, плечі, руки й ноги у взутті
 	var sc := h / 1.6
+	var cloth := _outfit(color)
+	var dark := cloth.darkened(0.35)          # штани/спідниця — темніший відтінок одягу
+	if hair.a <= 0.0:
+		hair = _HAIRS[int(abs(cloth.h * 53.0 + h * 7.0)) % _HAIRS.size()]
 	var rig := Node3D.new()
 	rig.name = "Rig"
 	rig.set_meta("humanoid", true)
 	var torso := Node3D.new()
 	torso.name = "Torso"
 	rig.add_child(torso)
-	var skin := Color(0.96, 0.80, 0.66)
-	var dark := color.darkened(0.4)
-	torso.add_child(part(capsule(0.19 * sc, 0.58 * sc), color, Vector3(0, 0.15 * sc, 0)))
-	torso.add_child(part(ball(0.17 * sc), skin, Vector3(0, 0.6 * sc, 0)))
+	# тулуб (туніка), трохи звужений догори
+	var body := part(capsule(0.2 * sc, 0.5 * sc), cloth, Vector3(0, 0.2 * sc, 0))
+	body.scale = Vector3(1.0, 1.0, 0.75)
+	torso.add_child(body)
+	# спідниця/низ туніки — конус, що розширюється на стегнах
+	var skirt := part(_cone(0.3 * sc, 0.34 * sc), dark, Vector3(0, -0.04 * sc, 0))
+	skirt.scale = Vector3(1.0, 1.0, 0.8)
+	torso.add_child(skirt)
+	# пояс
+	var belt := part(capsule(0.205 * sc, 0.04 * sc), dark.darkened(0.2), Vector3(0, 0.02 * sc, 0))
+	belt.scale = Vector3(1.0, 1.0, 0.76)
+	torso.add_child(belt)
+	# плечі
+	torso.add_child(_shoulders(sc, cloth))
+	# шия + голова, трохи яйцеподібна
+	torso.add_child(part(capsule(0.05 * sc, 0.08 * sc), skin, Vector3(0, 0.52 * sc, 0)))
+	var head := part(ball(0.17 * sc), skin, Vector3(0, 0.63 * sc, 0))
+	head.scale = Vector3(0.92, 1.05, 0.95)
+	torso.add_child(head)
+	# волосся — шапочка зверху й ззаду
+	var hcap := part(ball(0.185 * sc), hair, Vector3(0, 0.66 * sc, 0.015 * sc))
+	hcap.scale = Vector3(1.0, 0.95, 1.0)
+	torso.add_child(hcap)
+	torso.add_child(part(ball(0.12 * sc), hair, Vector3(0, 0.62 * sc, 0.12 * sc)))   # потилиця
+	# очі й носик спереду (−Z — обличчя)
 	for side in [-1.0, 1.0]:
-		torso.add_child(part(ball(0.028 * sc), Color(0.08, 0.08, 0.1), Vector3(side * 0.06 * sc, 0.63 * sc, -0.15 * sc)))
+		torso.add_child(part(ball(0.026 * sc), Color(0.08, 0.08, 0.1),
+				Vector3(side * 0.06 * sc, 0.64 * sc, -0.15 * sc)))
+	torso.add_child(part(ball(0.02 * sc), skin.darkened(0.12), Vector3(0, 0.6 * sc, -0.17 * sc)))
+	for side in [-1.0, 1.0]:
 		var arm := Node3D.new()
-		arm.position = Vector3(side * 0.25 * sc, 0.38 * sc, 0)
-		arm.add_child(part(capsule(0.055 * sc, 0.5 * sc), color, Vector3(0, -0.22 * sc, 0)))
-		arm.add_child(part(ball(0.06 * sc), skin, Vector3(0, -0.47 * sc, 0)))
+		arm.position = Vector3(side * 0.26 * sc, 0.4 * sc, 0)
+		arm.add_child(part(capsule(0.052 * sc, 0.46 * sc), cloth, Vector3(0, -0.2 * sc, 0)))
+		arm.add_child(part(ball(0.058 * sc), skin, Vector3(0, -0.44 * sc, 0)))        # долоня
 		torso.add_child(arm)
 		rig.set_meta("arm_r" if side > 0 else "arm_l", arm)
 		var leg := Node3D.new()
-		leg.position = Vector3(side * 0.1 * sc, -0.1 * sc, 0)
-		leg.add_child(part(capsule(0.075 * sc, 0.68 * sc), dark, Vector3(0, -0.34 * sc, 0)))
+		leg.position = Vector3(side * 0.1 * sc, -0.12 * sc, 0)
+		leg.add_child(part(capsule(0.07 * sc, 0.6 * sc), skin.darkened(0.05), Vector3(0, -0.32 * sc, 0)))
+		var foot := part(ball(0.08 * sc), Color(0.3, 0.22, 0.16), Vector3(0, -0.62 * sc, -0.05 * sc))
+		foot.scale = Vector3(0.8, 0.55, 1.3)                                          # взуття
+		leg.add_child(foot)
 		rig.add_child(leg)
 		rig.set_meta("leg_r" if side > 0 else "leg_l", leg)
 	rig.set_meta("torso", torso)
 	return rig
+
+
+static func _shoulders(sc: float, cloth: Color) -> MeshInstance3D:
+	var sh := part(capsule(0.075 * sc, 0.3 * sc), cloth, Vector3(0, 0.44 * sc, 0))
+	sh.rotation = Vector3(0, 0, PI * 0.5)
+	sh.scale = Vector3(1.0, 1.0, 0.8)
+	return sh
 
 
 # ------------------------------------------------------------------ тварини
