@@ -156,6 +156,10 @@ class BibleDialog(QDialog):
         hint.setWordWrap(True)
         hint.setObjectName("muted")
         pl.addWidget(hint)
+        self.story_overview = QLabel("")     # розкадровка: порядок сцен і їхні середовища — весь план до збірки
+        self.story_overview.setWordWrap(True)
+        self.story_overview.setObjectName("h2")
+        pl.addWidget(self.story_overview)
         top = QHBoxLayout()
         add = QPushButton("+ Сцена")
         add.clicked.connect(self._add_scene)
@@ -261,11 +265,33 @@ class BibleDialog(QDialog):
         self.scene_body.insertWidget(j, w)
         self._renumber_scenes()
 
+    ENV_BADGE = {"home": "🏠 Хата", "path": "🛤 Стежка", "forest": "🌲 Ліс",
+                 "clearing": "🌿 Галявина", "water": "💧 Вода"}
+
+    def _refresh_storyboard(self):
+        ## Розкадровка: середовище кожної сцени + послідовність усього розділу (план, за яким будуватиметься гра).
+        from ..core import bible
+        seq = []
+        for s in self.b.get("scenes") or []:
+            env = bible.scene_env(s)
+            badge = self.ENV_BADGE.get(env, "🌿 Галявина")
+            c = self.scene_cards.get(s["id"])
+            if c and c.get("env"):
+                c["env"].setText(badge)
+            seq.append(badge.split(" ")[0])
+        n = len(seq)
+        if n:
+            self.story_overview.setText("🎬 Розкадровка: " + "  →  ".join(seq)
+                                        + f"    ({n} сцен = {n} подій у грі по порядку, кожна у своєму середовищі)")
+        else:
+            self.story_overview.setText("Розкадровки ще нема — додайте сцени або натисніть «Розписати сценарій з казки».")
+
     def _renumber_scenes(self):
         for i, s in enumerate(self.b.get("scenes") or [], 1):
             c = self.scene_cards.get(s["id"])
             if c:
                 c["num"].setText(f"Сцена {i}")
+        self._refresh_storyboard()
 
     def _scene_set(self, sc: dict, key: str, val):
         if key == "chapter":
@@ -287,6 +313,8 @@ class BibleDialog(QDialog):
             sc["lines"] = out[:8]
         else:
             sc[key] = val
+        if key in ("place", "look", "action"):   # середовище сцени могло змінитися — оновити розкадровку
+            self._refresh_storyboard()
 
     def _add_scene_card(self, sc: dict):
         fr = QFrame()
@@ -306,6 +334,9 @@ class BibleDialog(QDialog):
         place.setPlaceholderText("Місце: хата, стежка в лісі…")
         place.textChanged.connect(lambda t: self._scene_set(sc, "place", t))
         head.addWidget(place, 1)
+        env_lbl = QLabel("")                 # середовище цієї сцени у грі (обчислюється з місця/опису)
+        env_lbl.setObjectName("muted")
+        head.addWidget(env_lbl)
         for txt, d in (("↑", -1), ("↓", 1)):
             b = QPushButton(txt)
             b.setFixedWidth(30)
@@ -335,7 +366,7 @@ class BibleDialog(QDialog):
             cite.setWordWrap(True)
             cite.setObjectName("muted")
             g.addWidget(cite)
-        self.scene_cards[sc["id"]] = {"frame": fr, "num": num}
+        self.scene_cards[sc["id"]] = {"frame": fr, "num": num, "env": env_lbl}
         self.scene_body.insertWidget(self.scene_body.count() - 1, fr)
 
     def _scene_text(self, sc: dict, key: str, ph: str, h: int) -> QPlainTextEdit:

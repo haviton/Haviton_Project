@@ -422,6 +422,9 @@ if godot_exe:
     # вкладка «Сценарій» — сцени казки з репліками й цитатами
     assert bdlg.tabs.tabText(0).startswith("🎬 Сценарій") and len(bdlg.scene_cards) == 2, "сценарій: картки сцен"
     assert bdlg.b["scenes"][1]["lines"][0]["who"] == "Вовк", "сценарій: репліка з мовцем"
+    assert "Розкадровка" in bdlg.story_overview.text(), "розкадровка: стрічка є"
+    assert "🏠" in bdlg.story_overview.text() and "🛤" in bdlg.story_overview.text(), "розкадровка: середовища сцен (хата, стежка)"
+    assert bdlg.scene_cards[bdlg.b["scenes"][0]["id"]]["env"].text().startswith("🏠"), "бейдж середовища на сцені"
     shot(bdlg, "58_scenario.png")
     _s0 = _bd["scenes"][0]["id"]
     bdlg._move_scene(_s0, 1)
