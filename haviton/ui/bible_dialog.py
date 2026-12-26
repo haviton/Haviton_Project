@@ -278,7 +278,7 @@ class BibleDialog(QDialog):
             c = self.scene_cards.get(s["id"])
             if c and c.get("env"):
                 c["env"].setText(badge)
-            seq.append(badge.split(" ")[0])
+            seq.append(badge)
         n = len(seq)
         if n:
             self.story_overview.setText("🎬 Розкадровка: " + "  →  ".join(seq)
