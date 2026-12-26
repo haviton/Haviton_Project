@@ -72,15 +72,16 @@ class BibleDialog(QDialog):
         lay = QVBoxLayout(self)
         intro = QLabel(
             "Агент " + ("прочитав книгу" if self.b.get("source") == "book" else "склав за паспортом") +
-            " і підготував чернетку. Поправте що треба: розділи, персонажів, об'єкти, місця, предмети. "
-            "Біля персонажів і об'єктів — ескіз: змініть опис → «↻ Новий ескіз» → «✓ Прийняти». Прийняте "
-            "Майстерня Blender перетворить на модель саме за цим ескізом. Розділи гри братимуть усе звідси.")
+            " і підготував чернетку. Почніть зі вкладки «🎬 Сценарій» — це казка по сценах: перевірте порядок, "
+            "репліки й цитати. Далі — розділи, персонажі (з ескізами), об'єкти, місця, предмети. "
+            "Розділи й сцени гри братимуть усе звідси.")
         intro.setWordWrap(True)
         intro.setObjectName("muted")
         lay.addWidget(intro)
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs, 1)
         self.lists: dict[str, QVBoxLayout] = {}
+        self._build_scenes_tab()
         for sec, title in bible.SECTIONS:
             page = QWidget()
             pl = QVBoxLayout(page)
@@ -132,6 +133,9 @@ class BibleDialog(QDialog):
         bottom.addWidget(close)
         bottom.addWidget(self.ok)
         lay.addLayout(bottom)
+        for sc in self.b.get("scenes") or []:
+            self._add_scene_card(sc)
+        self._renumber_scenes()
         for sec, _t in bible.SECTIONS:
             for e in self.b.get(sec) or []:
                 self._add_row(sec, e)
@@ -140,6 +144,178 @@ class BibleDialog(QDialog):
         self._timer.timeout.connect(self._tick)
         self._timer.start(500)
         self._tick()
+
+    # ================================================================ сценарій (розкадровка)
+    def _build_scenes_tab(self):
+        self.scene_cards: dict[str, dict] = {}
+        page = QWidget()
+        pl = QVBoxLayout(page)
+        pl.setContentsMargins(4, 6, 4, 4)
+        hint = QLabel("Сценарій — казка по сценах у порядку подій. Кожна сцена показує, що відбувається, що робить "
+                      "гравець, як вона виглядає, дослівні репліки з казки й цитату-джерело. Саме за цим будуватиметься гра.")
+        hint.setWordWrap(True)
+        hint.setObjectName("muted")
+        pl.addWidget(hint)
+        top = QHBoxLayout()
+        add = QPushButton("+ Сцена")
+        add.clicked.connect(self._add_scene)
+        self.scenes_btn = QPushButton("🎬 Розписати сценарій з казки")
+        self.scenes_btn.setToolTip("Агент прочитає казку й розкладе її на сцени з репліками й цитатами")
+        self.scenes_btn.clicked.connect(self._propose_scenes)
+        top.addWidget(add)
+        top.addWidget(self.scenes_btn)
+        top.addStretch()
+        pl.addLayout(top)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
+        self.scene_body = QVBoxLayout(body)
+        self.scene_body.setContentsMargins(0, 0, 0, 0)
+        self.scene_body.addStretch()
+        sc.setWidget(body)
+        pl.addWidget(sc, 1)
+        self.tabs.addTab(page, "🎬 Сценарій")
+
+    def _add_scene(self):
+        ch = 1
+        sc = bible.new_scene(ch)
+        self.b.setdefault("scenes", []).append(sc)
+        self._add_scene_card(sc)
+        self._update_tabs()
+
+    def _remove_scene(self, sid: str):
+        self.b["scenes"] = [s for s in self.b.get("scenes") or [] if s.get("id") != sid]
+        w = self.scene_cards.pop(sid, {}).get("frame")
+        if w:
+            w.setParent(None)
+            w.deleteLater()
+        self._renumber_scenes()
+        self._update_tabs()
+
+    def _move_scene(self, sid: str, d: int):
+        rows = self.b.get("scenes") or []
+        i = next((k for k, s in enumerate(rows) if s.get("id") == sid), -1)
+        j = i + d
+        if i < 0 or not 0 <= j < len(rows):
+            return
+        rows[i], rows[j] = rows[j], rows[i]
+        w = self.scene_cards[sid]["frame"]
+        self.scene_body.removeWidget(w)
+        self.scene_body.insertWidget(j, w)
+        self._renumber_scenes()
+
+    def _renumber_scenes(self):
+        for i, s in enumerate(self.b.get("scenes") or [], 1):
+            c = self.scene_cards.get(s["id"])
+            if c:
+                c["num"].setText(f"Сцена {i}")
+
+    def _scene_set(self, sc: dict, key: str, val):
+        if key == "chapter":
+            try:
+                sc["chapter"] = max(1, int(str(val).strip() or 1))
+            except ValueError:
+                sc["chapter"] = 1
+        elif key == "quotes":
+            sc["quotes"] = [q.strip() for q in str(val).splitlines() if q.strip()][:6]
+        else:
+            sc[key] = val
+
+    def _add_scene_card(self, sc: dict):
+        fr = QFrame()
+        fr.setObjectName("card")
+        g = QVBoxLayout(fr)
+        g.setContentsMargins(10, 8, 10, 8)
+        head = QHBoxLayout()
+        num = QLabel("Сцена")
+        num.setObjectName("h2")
+        head.addWidget(num)
+        head.addWidget(QLabel("Розділ:"))
+        chp = QLineEdit(str(sc.get("chapter", 1)))
+        chp.setFixedWidth(44)
+        chp.textChanged.connect(lambda t: self._scene_set(sc, "chapter", t))
+        head.addWidget(chp)
+        place = QLineEdit(sc.get("place", ""))
+        place.setPlaceholderText("Місце: хата, стежка в лісі…")
+        place.textChanged.connect(lambda t: self._scene_set(sc, "place", t))
+        head.addWidget(place, 1)
+        for txt, d in (("↑", -1), ("↓", 1)):
+            b = QPushButton(txt)
+            b.setFixedWidth(30)
+            b.clicked.connect(lambda _=False, dd=d, sid=sc["id"]: self._move_scene(sid, dd))
+            head.addWidget(b)
+        x = QPushButton("✕")
+        x.setFixedWidth(30)
+        x.clicked.connect(lambda _=False, sid=sc["id"]: self._remove_scene(sid))
+        head.addWidget(x)
+        g.addLayout(head)
+        who = QLineEdit(sc.get("who", ""))
+        who.setPlaceholderText("Хто в сцені: дід, баба, колобок")
+        who.textChanged.connect(lambda t: self._scene_set(sc, "who", t))
+        g.addWidget(who)
+        g.addWidget(self._scene_text(sc, "action", "Що відбувається за казкою", 46))
+        g.addWidget(self._scene_text(sc, "player", "Що робить гравець у цій сцені", 40))
+        g.addWidget(self._scene_text(sc, "look", "Як сцена виглядає (обстановка, предмети, світло, настрій)", 52))
+        q = QPlainTextEdit("\n".join(sc.get("quotes") or []))
+        q.setPlaceholderText("Репліки з казки (кожна з нового рядка) — вони звучатимуть у грі")
+        q.setFixedHeight(52)
+        q.textChanged.connect(lambda w=q: self._scene_set(sc, "quotes", w.toPlainText()))
+        g.addWidget(q)
+        if sc.get("cite"):
+            cite = QLabel("📖 З казки: «" + sc["cite"] + "»")
+            cite.setWordWrap(True)
+            cite.setObjectName("muted")
+            g.addWidget(cite)
+        self.scene_cards[sc["id"]] = {"frame": fr, "num": num}
+        self.scene_body.insertWidget(self.scene_body.count() - 1, fr)
+
+    def _scene_text(self, sc: dict, key: str, ph: str, h: int) -> QPlainTextEdit:
+        w = QPlainTextEdit(str(sc.get(key, "")))
+        w.setPlaceholderText(ph)
+        w.setFixedHeight(h)
+        w.textChanged.connect(lambda k=key, ww=w: self._scene_set(sc, k, ww.toPlainText()))
+        return w
+
+    def _propose_scenes(self):
+        if self._no_ai():
+            return
+        prov, model, key = self._ai()
+        from ..core.ai_client import ask
+        from ..core import story as story_mod
+        p = self.root / story_mod.STORY_FILE
+        st = p.read_text(encoding="utf-8")[:9000] if p.exists() else ""
+        tale = self.orc.sources.to_markdown()[:12000] if getattr(self.orc, "sources", None) else ""
+        pas = self.orc.passport.to_markdown()[:3000] if self.orc.passport else ""
+        prompt = bible.scenario_prompt(st, pas, tale)
+        self.scenes_btn.setEnabled(False)
+        self.scenes_btn.setText("⏳ розписую сценарій…")
+
+        def job():
+            return ask(prov, model, key, "Ти режисер гри за казкою. Пиши українською. Суворо тримай формат.",
+                       [{"role": "user", "content": prompt}], max_tokens=8000, timeout=400)
+
+        def done(reply, err):
+            self._count(reply)
+            if not self._alive:
+                return
+            self.scenes_btn.setEnabled(True)
+            self.scenes_btn.setText("🎬 Розписати сценарій з казки")
+            scenes = bible.parse_scenes(reply.text) if reply is not None and reply.ok else []
+            if not scenes:
+                self.status.setText("⚠ Сценарій не вийшов" + (f": {err or reply.text[:160]}" if (err or reply) else ""))
+                return
+            for sid in list(self.scene_cards):          # замінюємо старі сцени новими
+                self._remove_scene(sid)
+            self.b["scenes"] = []
+            for sc in scenes:
+                self.b["scenes"].append(sc)
+                self._add_scene_card(sc)
+            self._renumber_scenes()
+            self._update_tabs()
+            self.status.setText(f"🎬 Агент розписав {len(scenes)} сцен — перевірте порядок, репліки й цитати")
+
+        run_bg(job, done)
 
     # ================================================================ рядки
     def _add(self, sec: str):
@@ -178,8 +354,9 @@ class BibleDialog(QDialog):
                 r["num"].setText(f"{i}.")
 
     def _update_tabs(self):
+        self.tabs.setTabText(0, f"🎬 Сценарій ({len(self.b.get('scenes') or [])})")
         for i, (sec, title) in enumerate(bible.SECTIONS):
-            self.tabs.setTabText(i, f"{title} ({len(self.b.get(sec) or [])})")
+            self.tabs.setTabText(i + 1, f"{title} ({len(self.b.get(sec) or [])})")
         self._renumber()
 
     def _line(self, e: dict, key: str, ph: str, width: int = 0) -> QLineEdit:

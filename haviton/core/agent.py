@@ -821,7 +821,8 @@ class Agent:
         pv = s.get("passport_values") or {}
         self._say("Задум · складаю характеристику гри")
         ok, text, tokens = self._ask(s, bible.draft_prompt(s.get("story_md", ""), s.get("passport_md", ""),
-                                                           story_mod.chapters_rule(pv.get("scale", ""))))
+                                                           story_mod.chapters_rule(pv.get("scale", "")),
+                                                           s.get("sources_md", "")))
         draft = bible.parse_draft(text) if ok else None
         if not draft:
             bible.skip(root, "failed")

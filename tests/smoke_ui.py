@@ -407,13 +407,29 @@ if godot_exe:
                         "alive": "котиться"}],
         "objects": [{"name": "Хата баби", "en": "old cottage", "desc": "біла мазанка під солом'яним дахом"}],
         "places": [{"name": "Ліс", "desc": "ялинки, стежка, вечір"}],
-        "items": [{"name": "Ромашка", "en": "daisy", "desc": "квітка-бонус"}]})
+        "items": [{"name": "Ромашка", "en": "daisy", "desc": "квітка-бонус"}],
+        "scenes": [{"chapter": 1, "place": "Хата", "who": "дід, баба, колобок", "action": "баба пече колобка",
+                    "player": "стрибни у вікно", "look": "тепла хата, піч, підвіконня",
+                    "quotes": ["Спече, бабо, колобка"], "cite": "Просить дід: Спече, бабо, колобка"},
+                   {"chapter": 2, "place": "Стежка", "who": "колобок, вовк", "action": "зустріч із вовком",
+                    "player": "прокотись повз вовка", "look": "лісова стежка, ялинки",
+                    "quotes": ["Колобок, я тебе з'їм!"], "cite": "Назустріч вовк"}]})
     _bbm.save(win.orc.project.root, _bd)
     from haviton.ui.bible_dialog import BibleDialog  # noqa: E402
     bdlg = BibleDialog(win.orc, win, log=print)
-    bdlg.tabs.setCurrentIndex(1)
     bdlg.show()
     QTest.qWait(500)
+    # вкладка «Сценарій» — сцени казки з репліками й цитатами
+    assert bdlg.tabs.tabText(0).startswith("🎬 Сценарій") and len(bdlg.scene_cards) == 2, "сценарій: картки сцен"
+    shot(bdlg, "58_scenario.png")
+    _s0 = _bd["scenes"][0]["id"]
+    bdlg._move_scene(_s0, 1)
+    assert bdlg.b["scenes"][0]["place"] == "Стежка", "сценарій: зміна порядку сцен"
+    bdlg._add_scene()
+    assert len(bdlg.b["scenes"]) == 3, "сценарій: + Сцена"
+    bdlg._remove_scene(bdlg.b["scenes"][-1]["id"])
+    bdlg.tabs.setCurrentIndex(2)
+    QTest.qWait(300)
     _wolf = _bd["characters"][0]["id"]
     assert not bdlg.rows[_wolf]["pic"].pixmap().isNull(), "характеристика: ескіз SVG показано"
     assert bdlg.rows[_wolf]["ver"].text() == "ескіз 2 з 2", "характеристика: версії ескізу"
@@ -423,7 +439,7 @@ if godot_exe:
     bdlg._add("items")
     assert len(bdlg.b["items"]) == 2, "характеристика: + Додати"
     bdlg._remove("items", bdlg.b["items"][-1]["id"])
-    bdlg.tabs.setCurrentIndex(0)
+    bdlg.tabs.setCurrentIndex(1)
     QTest.qWait(200)
     shot(bdlg, "53_kharakterystyka_rozdily.png")
     bdlg.reject()

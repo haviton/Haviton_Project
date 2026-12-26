@@ -27,6 +27,7 @@ SECTIONS = [
 ]
 SKETCHED = ("characters", "objects")           # тут ескіз і модель Майстерні
 LIMITS = {"chapters": 12, "characters": 12, "objects": 16, "places": 8, "items": 10}
+SCENES_MAX = 40            # сцени сценарію — послідовність подій казки
 MOTIONS = ("людина", "чотирилапе", "птах", "котиться", "стрибає")
 ROLES = ("герой", "друг", "ворог", "нейтральний")
 
@@ -167,7 +168,36 @@ def normalize(b: dict) -> dict:
                 e["model_shot"] = _s(raw.get("model_shot"), 400)
             rows.append(e)
         out[sec] = rows
+    out["scenes"] = [_norm_scene(x) for x in (b.get("scenes") or [])[:SCENES_MAX] if isinstance(x, dict)]
+    out["scenes"] = [s for s in out["scenes"] if s]
     return out
+
+
+def _norm_scene(raw: dict) -> dict | None:
+    place = _s(raw.get("place"), 100)
+    action = _s(raw.get("action") or raw.get("what"), 500)
+    if not place and not action:
+        return None
+    try:
+        ch = int(raw.get("chapter") or 1)
+    except (TypeError, ValueError):
+        ch = 1
+    quotes = [_s(q, 200) for q in (raw.get("quotes") or []) if _s(q, 200)][:6]
+    return {"id": _s(raw.get("id"), 12) or _new_id(), "chapter": max(1, min(ch, 99)),
+            "place": place, "who": _s(raw.get("who"), 160), "action": action,
+            "player": _s(raw.get("player") or raw.get("goal"), 300),
+            "look": _s(raw.get("look") or raw.get("imagination"), 500),
+            "quotes": quotes, "cite": _s(raw.get("cite") or raw.get("quote"), 400)}
+
+
+def new_scene(chapter: int = 1) -> dict:
+    return {"id": _new_id(), "chapter": chapter, "place": "", "who": "", "action": "",
+            "player": "", "look": "", "quotes": [], "cite": ""}
+
+
+def scenes_of(b: dict | None, chapter: int | None = None) -> list[dict]:
+    sc = (b or {}).get("scenes") or []
+    return [s for s in sc if chapter is None or s.get("chapter") == chapter]
 
 
 def sketch(e: dict) -> str:
@@ -186,13 +216,21 @@ JSON_SHAPE = (
     '"alive": "людина|чотирилапе|птах|котиться|стрибає", "chapters": [1, 2]}], '
     '"objects": [{"name": "…", "en": "…", "desc": "вигляд, матеріал, кольори, розмір", "chapters": [1]}], '
     '"places": [{"name": "…", "desc": "земля, рослини, небо, пора дня, погода", "chapters": [1]}], '
-    '"items": [{"name": "…", "en": "…", "desc": "що це й навіщо герою", "chapters": [1]}]}'
+    '"items": [{"name": "…", "en": "…", "desc": "що це й навіщо герою", "chapters": [1]}], '
+    '"scenes": [{"chapter": 1, "place": "де відбувається (хата, стежка в лісі…)", '
+    '"who": "хто в сцені", "action": "що відбувається за казкою", '
+    '"player": "що робить гравець у цій сцені", '
+    '"look": "уяви й опиши, як сцена виглядає: обстановка, предмети, світло, настрій", '
+    '"quotes": ["ДОСЛІВНІ репліки з тексту казки, що звучатимуть у грі"], '
+    '"cite": "дослівна цитата з казки, на якій спирається ця сцена"}]}'
 )
 
 
-def draft_prompt(story_md: str, passport_md: str, chapters_rule: str) -> str:
+def draft_prompt(story_md: str, passport_md: str, chapters_rule: str, tale: str = "") -> str:
     src = ("Ось сюжет гри, складений з книги:\n" + story_md[:9000]) if story_md.strip() else \
         "Книги чи тексту немає — вигадай усе в дусі паспорта гри, не відходь від нього."
+    if tale.strip():
+        src += ("\n\nПОВНИЙ ТЕКСТ КАЗКИ (бери сцени й ДОСЛІВНІ репліки звідси):\n" + tale.strip()[:12000])
     return ("[[plan:characteristics]] Склади «Характеристику гри» — її побачить і поправить розробник ДО будівництва, "
             "а потім усі розділи гри братимуть персонажів, об'єкти й місця лише звідси.\n"
             f"{src}\n\nПаспорт гри:\n{passport_md[:5000]}\n\n"
@@ -201,7 +239,30 @@ def draft_prompt(story_md: str, passport_md: str, chapters_rule: str) -> str:
             "герой збирає чи використовує, до 8. Опис зовнішності — конкретний (кольори, зріст, одяг, що в руках), "
             "щоб за ним можна було намалювати. «alive» — як рухається персонаж; якщо в казці річ оживає й говорить "
             "(піч, колобок) — вона персонаж. «chapters» — номери розділів, де з'являється.\n"
+            "НАЙГОЛОВНІШЕ — «scenes»: розпиши казку по сценах ПО ПОРЯДКУ, як режисер розкадровку. Кожна сцена — "
+            "один епізод казки (у хаті пекли колобка; ожив і покотився; зустрів зайця…). Для кожної сцени: місце, "
+            "хто там, що відбувається, що робить гравець, і «look» — уяви й опиши, як сцена виглядає. У «quotes» "
+            "наводь ДОСЛІВНІ репліки з тексту казки (саме вони звучатимуть у грі), а в «cite» — дослівну цитату з "
+            "казки, на якій сцена спирається. Нічого не вигадуй поза казкою: кожна сцена має спиратися на її текст.\n"
             "Відповідай ЛИШЕ JSON такого вигляду:\n" + JSON_SHAPE)
+
+
+def scenario_prompt(story_md: str, passport_md: str, tale: str = "") -> str:
+    """Запит лише сценарію (сцени) — для кнопки «Розписати сценарій» у вікні характеристики."""
+    src = tale.strip()[:12000] if tale.strip() else story_md[:9000]
+    body = re.search(r'"scenes": (\[.*\}\])\}', JSON_SHAPE)
+    return ("[[plan:scenario]] Розпиши казку по сценах ПО ПОРЯДКУ, як режисер розкадровку. Кожна сцена — один епізод "
+            "казки. Для кожної: місце, хто там, що відбувається, що робить гравець, і «look» — уяви й опиши, як "
+            "сцена виглядає. У «quotes» наводь ДОСЛІВНІ репліки з тексту казки, у «cite» — дослівну цитату, на якій "
+            "сцена спирається. Нічого не вигадуй поза казкою.\n\nКАЗКА:\n" + src + "\n\nПаспорт:\n" + passport_md[:3000]
+            + "\n\nВідповідай ЛИШЕ JSON: {\"scenes\": " + (body.group(1) if body else "[]") + "}")
+
+
+def parse_scenes(text: str) -> list[dict]:
+    data = _json(text)
+    if not isinstance(data, dict):
+        return []
+    return normalize({"scenes": data.get("scenes") or []}).get("scenes", [])
 
 
 def propose_prompt(b: dict, section: str) -> str:
@@ -215,7 +276,7 @@ def propose_prompt(b: dict, section: str) -> str:
 
 def parse_draft(text: str) -> dict | None:
     data = _json(text)
-    if not isinstance(data, dict) or not any(data.get(s) for s, _t in SECTIONS):
+    if not isinstance(data, dict) or not (any(data.get(s) for s, _t in SECTIONS) or data.get("scenes")):
         return None
     return normalize(data)
 
@@ -398,6 +459,9 @@ def summary(b: dict | None) -> str:
     if not b:
         return ""
     parts = []
+    ns = len(b.get("scenes") or [])
+    if ns:
+        parts.append(f"сцени: {ns}")
     for sec, title in SECTIONS:
         n = len(b.get(sec) or [])
         if n:

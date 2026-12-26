@@ -38,41 +38,86 @@ ERROR = "помилка"
 class _TextFromHtml(HTMLParser):
     SKIP = {"script", "style", "noscript", "head", "nav", "footer", "svg"}
     BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "section", "article"}
+    # головний текст сторінки — ці теги; усе поза ними (бічні панелі, списки інших казок) відкидаємо
+    MAIN = {"article", "main"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
+        self.parts: list[str] = []          # увесь видимий текст (запасний варіант)
+        self.main: list[str] = []           # лише головна стаття
         self.skip = 0
+        self.in_main = 0
+        self.in_li = 0
+        self.li_text = 0                     # довжина звичайного тексту в поточному <li>
+        self.li_link = 0                     # довжина тексту-посилання в поточному <li>
+        self.in_a = 0
         self.title = ""
         self._in_title = False
 
     def handle_starttag(self, tag, attrs):
-        if tag in self.SKIP:
+        d = dict(attrs)
+        role = (d.get("role") or "").lower()
+        if tag in self.SKIP or role in ("navigation", "banner", "complementary", "search"):
             self.skip += 1
+            return
+        if tag in self.MAIN or role == "main":
+            self.in_main += 1
+        if tag == "a":
+            self.in_a += 1
+        if tag == "li":
+            self.in_li += 1
+            self.li_text = self.li_link = 0
         if tag == "title":
             self._in_title = True
         if tag in self.BLOCK:
             self.parts.append("\n")
+            self.main.append("\n")
 
     def handle_endtag(self, tag):
-        if tag in self.SKIP and self.skip:
-            self.skip -= 1
+        if tag in self.SKIP:
+            if self.skip:
+                self.skip -= 1
+            return
+        if tag in self.MAIN and self.in_main:
+            self.in_main -= 1
+        if tag == "a" and self.in_a:
+            self.in_a -= 1
+        if tag == "li" and self.in_li:
+            self.in_li -= 1
         if tag == "title":
             self._in_title = False
         if tag in self.BLOCK:
             self.parts.append("\n")
+            self.main.append("\n")
 
     def handle_data(self, data):
         if self._in_title:
             self.title += data
-        if not self.skip:
-            self.parts.append(data)
+        if self.skip:
+            return
+        if self.in_li:                       # рахуємо, чи цей <li> — суцільне посилання (список інших казок)
+            if self.in_a:
+                self.li_link += len(data.strip())
+            else:
+                self.li_text += len(data.strip())
+            # пункт-посилання без свого тексту — це навігація, не викидаємо тільки якщо є живий текст
+            if self.li_link and not self.li_text:
+                return
+        self.parts.append(data)
+        if self.in_main:
+            self.main.append(data)
 
-    def text(self) -> str:
-        raw = "".join(self.parts)
+    @staticmethod
+    def _clean(parts: list[str]) -> str:
+        raw = "".join(parts)
         raw = re.sub(r"[ \t\r\f\v]+", " ", raw)
         raw = re.sub(r"\n\s*\n+", "\n\n", raw)
         return raw.strip()
+
+    def text(self) -> str:
+        # головна стаття, якщо вона є й змістовна; інакше — весь текст
+        main = self._clean(self.main)
+        return main if len(main) >= 200 else self._clean(self.parts)
 
 
 def html_to_text(markup: str) -> tuple[str, str]:

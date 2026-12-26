@@ -1736,4 +1736,36 @@ ok('"model_eco": ai.eco_model()' in _agsrc, "знімок стану несе е
 ok("економна модель не впоралася — беру сильну" in _agsrc and "ask(prov, cur[0], key" in _agsrc,
    "рутина Майстерні — економна модель з відкотом на сильну")
 
+# --- Сценарій: чисте джерело + сцени з цитатами й репліками ---
+from haviton.core.sources import html_to_text as _h2t
+_html = ("<html><head><title>Колобок</title></head><body><header><nav><ul>"
+         "<li><a href=/>Головна</a></li></ul></nav></header>"
+         "<aside><ul><li><a href=/1>Ріпка</a></li><li><a href=/2>Рукавичка</a></li></ul></aside>"
+         "<main><article><h1>Колобок</h1><p>Жили дід та баба. Просить дід: Спече, бабо, колобка.</p>"
+         "<p>Баба спекла колобка, поклала на вікно. Колобок покотився з вікна.</p>"
+         "<p>Назустріч заєць: Колобок, я тебе з'їм! Колобок утік.</p></article></main>"
+         "<footer>Реклама. Контакти.</footer></body></html>")
+_txt, _ttl = _h2t(_html)
+ok("Ріпка" not in _txt and "Рукавичка" not in _txt and "Головна" not in _txt and "Реклама" not in _txt,
+   "джерело очищене від бічних списків, меню й підвалу")
+ok("колобка" in _txt and "заєць" in _txt and len(_txt) < 500, "лишилася сама казка")
+from haviton.core import bible as _bsc
+_raw = {"chapters": [{"title": "Казка", "summary": "x"}], "scenes": [
+    {"chapter": 1, "place": "Хата", "who": "дід, баба, колобок", "action": "баба пече колобка",
+     "player": "стрибни у вікно", "look": "тепла хата з піччю",
+     "quotes": ["Спече, бабо, колобка"], "cite": "Просить дід: Спече, бабо, колобка"},
+    {"chapter": 1, "place": "Стежка", "who": "колобок, заєць", "action": "зустріч", "player": "прокотись повз",
+     "look": "лісова стежка", "quotes": ["Колобок, я тебе з'їм!"], "cite": "Назустріч заєць"}]}
+_b = _bsc.parse_draft(json.dumps(_raw, ensure_ascii=False))
+ok(len(_b["scenes"]) == 2 and _b["scenes"][0]["place"] == "Хата" and _b["scenes"][0]["quotes"] == ["Спече, бабо, колобка"]
+   and _b["scenes"][0]["cite"] and _b["scenes"][0]["look"], "сцена: місце, гравець, уява, репліки, цитата")
+ok([s["place"] for s in _bsc.scenes_of(_b, 1)] == ["Хата", "Стежка"], "сцени розділу по порядку")
+ok(_bsc.parse_draft(json.dumps({"scenes": [{"place": "Ліс", "action": "щось"}]}, ensure_ascii=False)) is not None,
+   "сценарій сам по собі — валідна чернетка")
+_sp = _bsc.scenario_prompt("сюжет", "паспорт", "Жили дід та баба, спекли колобка")
+ok("ДОСЛІВНІ" in _sp and '"scenes"' in _sp and "Жили дід та баба" in _sp, "запит сценарію несе казку й просить цитати")
+ok("scenes" in _bsc.JSON_SHAPE and "cite" in _bsc.JSON_SHAPE, "формат чернетки містить сцени")
+_dp = _bsc.draft_prompt("", "паспорт", "3–8 розділів", "ПОВНА КАЗКА ТУТ")
+ok("ПОВНА КАЗКА ТУТ" in _dp and "ДОСЛІВНІ репліки" in _dp, "чернетка характеристики отримує повну казку")
+
 print(f"ЯДРО OK: перевірок {checks}")
