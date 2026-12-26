@@ -258,6 +258,51 @@ def search_warn(log: list, lib, what: str, exc: Exception) -> None:
     log.append(("warn", f"{lib.name}: пошук {what} не вдався ({msg})"))
 
 
+def _zone_layout(objects: list, scen: list[dict], manual: dict, chapter: int) -> list[dict]:
+    """Розкладає сцени в зони вздовж шляху (вісь Z): старт → зона 1 → … → ціль.
+    Ставить персонажа кожної сцени в її зону, гравця на старт, ціль у кінці —
+    щоб світ змінювався разом із подіями казки. Ручні позиції («Сцена») не чіпаємо."""
+    from .bible import _key
+    SP = 24.0          # відстань між зонами
+    R = 10.0           # радіус зони
+    Z0 = 14.0          # перша зона попереду старту
+    n = len(scen)
+    if n == 0:
+        return []
+
+    def is_manual(oid: str) -> bool:
+        return f"{chapter}|{oid}" in manual
+
+    def py(o: dict, d: float = 1.0) -> float:
+        p = o.get("position")
+        return float(p[1]) if isinstance(p, list) and len(p) > 2 else d
+
+    npc_by: dict = {}
+    for o in objects:
+        if str(o.get("role")) == "npc" and o.get("name"):
+            npc_by.setdefault(_key(o["name"]), o)
+
+    zones: list[dict] = []
+    for i, st in enumerate(scen):
+        zc = Z0 + i * SP
+        zones.append({"c": [0.0, round(zc, 2)], "r": R, "env": st.get("env", "clearing"),
+                      "label": st.get("place", "")})
+        o = npc_by.get(_key(st["talk"]))
+        if o is not None and not is_manual(str(o.get("id", ""))):
+            o["position"] = [6.0 if i % 2 else -6.0, py(o, 1.0), round(zc, 2)]
+
+    end_z = Z0 + (n - 1) * SP + SP
+    for o in objects:
+        r = str(o.get("role"))
+        if is_manual(str(o.get("id", ""))):
+            continue
+        if r == "player":
+            o["position"] = [0.0, py(o, 1.0), 0.0]
+        elif r == "goal":
+            o["position"] = [0.0, py(o, 1.5), round(end_z, 2)]
+    return zones
+
+
 def _levels_rule(s: dict, n: int) -> str:
     """Скільки рівнів у розділі: за «Масштабом» паспорта (1 рівень — рівно 1), інакше звичне."""
     from .story import scale_plan
@@ -2178,7 +2223,10 @@ class Agent:
             _npc = {_bq._key(o.get("name")) for o in objects if str(o.get("role")) == "npc" and o.get("name")}
             _scen = _bq.quest_from_scenes(_bq.load(Path(s["root"])), chapter, _pn, _npc)
             if _scen:
-                clean = _scen
+                clean = [{"text": st["text"], "talk": st["talk"]} for st in _scen]
+                _zn = _zone_layout(objects, _scen, manual, chapter)
+                if _zn:
+                    lvl["zones"] = _zn
             if clean:
                 lvl["quest_steps"] = clean[:6]
             if isinstance(data.get("hearts"), (int, float)) and 1 <= int(data["hearts"]) <= 10:

@@ -982,7 +982,11 @@ func _build_level() -> bool:
 func _dress_level(lv: Dictionary, objects: Array, farea) -> void:
 	## Трава, квіти, камінці навколо й обрій із дерев і пагорбів (лише на рівній землі, не на рельєфі).
 	var kind := str(lv.get("scatter", ""))
-	if kind == "" or not floor_mesh or not floor_mesh.visible:
+	var zones_raw = lv.get("zones", [])
+	var has_zones := typeof(zones_raw) == TYPE_ARRAY and not (zones_raw as Array).is_empty()
+	if not floor_mesh or not floor_mesh.visible:
+		return
+	if kind == "" and not has_zones:
 		return
 	var bounds := Rect2()
 	var first := true
@@ -1006,6 +1010,24 @@ func _dress_level(lv: Dictionary, objects: Array, farea) -> void:
 				Vector2(float(farea[2]) - float(farea[0]), float(farea[3]) - float(farea[1]))).grow(0.3))
 	var q := int(settings.get("quality", 1))
 	var seed := 1000 + level_index * 31
+	if has_zones:                        # кожна сцена — своя зона зі своїм середовищем уздовж шляху
+		var zi := 0
+		for z in (zones_raw as Array):
+			if typeof(z) != TYPE_DICTIONARY:
+				zi += 1
+				continue
+			var cc = z.get("c", [0, 0])
+			var ctr := Vector2.ZERO
+			if typeof(cc) == TYPE_ARRAY and (cc as Array).size() >= 2:
+				ctr = Vector2(float(cc[0]), float(cc[1]))
+			var rr := float(z.get("r", 10.0))
+			var env := str(z.get("env", "clearing"))
+			var rect := Rect2(ctr - Vector2(rr, rr), Vector2(rr * 2.0, rr * 2.0))
+			add_child(Dress.scatter(env, rect, blocked, q, seed + zi * 17))
+			add_child(Dress.zone_trees(env, ctr, rr, blocked, q, seed + zi * 17))
+			zi += 1
+		add_child(Dress.horizon(kind if kind != "" else "forest", bounds, q, seed))
+		return
 	add_child(Dress.scatter(kind, bounds, blocked, q, seed))
 	add_child(Dress.horizon(kind, bounds, q, seed))
 

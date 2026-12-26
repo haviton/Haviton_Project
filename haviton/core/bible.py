@@ -213,6 +213,25 @@ def _key(name: str) -> str:
     return re.sub(r"[^0-9a-zа-яіїєґ]", "", str(name or "").lower())
 
 
+ENV_WORDS = {
+    "home": ["хат", "дім", "дом", "двір", "двор", "кухн", "піч", "печ", "осел", "горниц", "house", "home", "indoor", "кімнат"],
+    "path": ["стежк", "дорог", "шлях", "стеж", "road", "path", "trail", "міст", "ворот"],
+    "forest": ["ліс", "гай", "хащ", "дерев", "бір", "forest", "wood", "пуща", "кущ"],
+    "water": ["річк", "озер", "ставок", "берег", "море", "вод", "river", "lake", "pond", "brook"],
+    "clearing": ["галяв", "полян", "лук", "луг", "поле", "пол", "field", "meadow", "clearing", "гора", "пагорб"],
+}
+
+
+def scene_env(sc: dict) -> str:
+    """Тип середовища сцени за словами місця/опису: home|path|forest|water|clearing."""
+    text = (str(sc.get("place") or "") + " " + str(sc.get("look") or "") + " "
+            + str(sc.get("action") or "")).lower()
+    for env, words in ENV_WORDS.items():
+        if any(w in text for w in words):
+            return env
+    return "clearing"
+
+
 def quest_from_scenes(b: dict | None, chapter: int, player_name: str = "",
                       npc_names: set[str] | None = None) -> list[dict]:
     """Кроки завдання = сцени розділу по порядку: гравець іде подіями казки, як читає.
@@ -243,7 +262,8 @@ def quest_from_scenes(b: dict | None, chapter: int, player_name: str = "",
         if out and _key(out[-1]["talk"]) == _key(target):
             continue                                # не дублюємо той самий персонаж підряд
         txt = (str(sc.get("action") or sc.get("place") or "").strip() or ("Зустріти: " + target))
-        out.append({"text": txt[:100], "talk": target[:40]})
+        out.append({"text": txt[:100], "talk": target[:40], "env": scene_env(sc),
+                    "place": str(sc.get("place") or "").strip()[:40]})
     return out[:6]
 
 

@@ -35,6 +35,19 @@ static func _palette(kind: String) -> Dictionary:
 		"castle":
 			return {"grass": Color(0.33, 0.52, 0.25), "flowers": [Color(0.95, 0.85, 0.3)], "tree": "pine",
 					"leaf": Color(0.18, 0.4, 0.24), "hill": Color(0.34, 0.46, 0.3), "grass_n": 0.6}
+		"home":
+			return {"grass": Color(0.4, 0.58, 0.28), "flowers": [Color(0.97, 0.85, 0.3), Color(0.9, 0.4, 0.4)],
+					"tree": "tree", "leaf": Color(0.3, 0.52, 0.26), "hill": Color(0.4, 0.55, 0.3), "grass_n": 0.5}
+		"path":
+			return {"grass": Color(0.34, 0.54, 0.24), "flowers": [Color(0.98, 0.95, 0.9), Color(0.9, 0.8, 0.3)],
+					"tree": "mix", "leaf": Color(0.24, 0.46, 0.22), "hill": Color(0.3, 0.46, 0.26), "grass_n": 0.8}
+		"clearing":
+			return {"grass": Color(0.4, 0.64, 0.28), "flowers": [Color(0.98, 0.98, 0.95), Color(0.98, 0.82, 0.2),
+					Color(0.9, 0.3, 0.4), Color(0.55, 0.5, 0.95), Color(0.95, 0.6, 0.8)],
+					"tree": "tree", "leaf": Color(0.32, 0.58, 0.26), "hill": Color(0.4, 0.6, 0.3), "grass_n": 1.0}
+		"water":
+			return {"grass": Color(0.3, 0.52, 0.34), "flowers": [Color(0.8, 0.85, 0.95), Color(0.95, 0.95, 0.8)],
+					"tree": "pine", "leaf": Color(0.22, 0.44, 0.3), "hill": Color(0.3, 0.46, 0.34), "grass_n": 0.7}
 		_:
 			return {"grass": Color(0.36, 0.6, 0.26), "flowers": [Color(0.98, 0.98, 0.95), Color(0.98, 0.85, 0.2),
 					Color(0.85, 0.25, 0.3), Color(0.45, 0.55, 0.95)], "tree": "tree", "leaf": Color(0.3, 0.56, 0.25),
@@ -253,4 +266,85 @@ static func horizon(kind: String, bounds: Rect2, quality: int, seed: int) -> Nod
 		hill.position = Vector3(c.x + cos(a) * hr, -0.6, c.y + sin(a) * hr)
 		hill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(hill)
+	return root
+
+
+static func _hut(center: Vector2, rng: RandomNumberGenerator) -> Node3D:
+	## Проста хата збоку від шляху: стіни + двосхилий дах (щоб «дім» читався одразу).
+	var h := Node3D.new()
+	h.name = "Hut"
+	var wall := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(4.0, 3.0, 4.0)
+	wall.mesh = bm
+	var wm := StandardMaterial3D.new()
+	wm.albedo_color = Color(0.74, 0.58, 0.42)
+	wm.roughness = 1.0
+	wall.material_override = wm
+	wall.position = Vector3(0, 1.5, 0)
+	h.add_child(wall)
+	var roof := MeshInstance3D.new()
+	var rmb := BoxMesh.new()
+	rmb.size = Vector3(5.2, 1.4, 5.2)
+	roof.mesh = rmb
+	var rm := StandardMaterial3D.new()
+	rm.albedo_color = Color(0.5, 0.26, 0.2)
+	rm.roughness = 1.0
+	roof.material_override = rm
+	roof.position = Vector3(0, 3.5, 0)
+	roof.rotation.y = PI / 4.0
+	h.add_child(roof)
+	h.position = Vector3(center.x + 7.5, 0, center.y)
+	return h
+
+
+static func zone_trees(env: String, center: Vector2, radius: float, blocked: Array,
+		quality: int, seed: int) -> Node3D:
+	## Дерева ВСЕРЕДИНІ зони за її середовищем: ліс — густо, стежка — рідше обабіч,
+	## галявина/вода — відкрито, хата — будинок збоку. Центральну смугу лишаємо чистою (прохід).
+	var root := Node3D.new()
+	root.name = "Zone_" + env
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var pal := _palette(env)
+	var n := 0
+	match env:
+		"forest":
+			n = int([8, 14, 22][clampi(quality, 0, 2)])
+		"path":
+			n = int([3, 5, 8][clampi(quality, 0, 2)])
+		"water":
+			n = int([2, 3, 5][clampi(quality, 0, 2)])
+		_:
+			n = 0
+	var corridor := 3.2
+	var placed := 0
+	var tries := 0
+	while placed < n and tries < n * 8:
+		tries += 1
+		var px := center.x + rng.randf_range(-radius, radius)
+		var pz := center.y + rng.randf_range(-radius, radius)
+		if absf(px - center.x) < corridor:
+			continue
+		if Vector2(px, pz).distance_to(center) > radius:
+			continue
+		var skip := false
+		for b in blocked:
+			if (b as Rect2).has_point(Vector2(px, pz)):
+				skip = true
+				break
+		if skip:
+			continue
+		var hh := rng.randf_range(3.0, 6.0)
+		var shape := str(pal["tree"])
+		if shape == "mix":
+			shape = "pine" if rng.randf() < 0.5 else "tree"
+		var t := Props.make_prop(shape, {"size": [hh * 0.55, hh, hh * 0.55],
+				"color": "#" + (pal["leaf"] as Color).lightened(rng.randf_range(-0.12, 0.08)).to_html(false)})
+		t.position = Vector3(px, hh * 0.5, pz)
+		t.rotation.y = rng.randf() * TAU
+		root.add_child(t)
+		placed += 1
+	if env == "home":
+		root.add_child(_hut(center, rng))
 	return root

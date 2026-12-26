@@ -1795,6 +1795,39 @@ ok([st["talk"] for st in _bsc.quest_from_scenes(_bQ, 1, "Колобок", {_bsc.
    "персонажа без NPC на рівні — крок пропущено (виконуваність)")
 ok(_bsc.quest_from_scenes(_bQ, 2, "Колобок", _npcA) == [], "нема сцен розділу — нема кроків")
 _agQ = (Path(_ag.__file__)).read_text(encoding="utf-8")
-ok('_scen = _bq.quest_from_scenes(' in _agQ and 'clean = _scen' in _agQ, "рівень бере кроки зі сценарію")
+ok('_scen = _bq.quest_from_scenes(' in _agQ and 'for st in _scen]' in _agQ, "рівень бере кроки зі сценарію")
+
+# --- крок Б (ланка 3): кожна сцена — своя зона середовища вздовж шляху ---
+ok(_bsc.scene_env({"place": "хата діда"}) == "home", "хата → home")
+ok(_bsc.scene_env({"place": "лісова стежка"}) == "path", "стежка → path")
+ok(_bsc.scene_env({"place": "темний ліс", "look": "дерева"}) == "forest", "ліс → forest")
+ok(_bsc.scene_env({"place": "галявина"}) == "clearing", "галявина → clearing")
+ok(_bsc.scene_env({"place": "берег річки"}) == "water", "річка → water")
+ok(_bsc.scene_env({"place": "незрозуміле"}) == "clearing", "невідоме → clearing (типове)")
+from haviton.core.agent import _zone_layout as _zl
+_bZ = {"scenes": [
+ {"chapter": 1, "place": "хата", "who": ["Колобок", "Баба"], "lines": [{"who": "Баба", "text": "Спечу"}]},
+ {"chapter": 1, "place": "ліс", "who": ["Колобок", "Вовк"], "lines": [{"who": "Вовк", "text": "З'їм"}]}]}
+_sc = _bsc.quest_from_scenes(_bZ, 1, "Колобок", {_bsc._key("Баба"), _bsc._key("Вовк")})
+ok([st["env"] for st in _sc] == ["home", "forest"], "сцени несуть середовище по порядку")
+_objz = [{"id": "p", "role": "player", "position": [1, 1, 1]},
+         {"id": "g", "role": "goal", "position": [2, 1, 2]},
+         {"id": "a", "role": "npc", "name": "Баба", "position": [0, 1, 0]},
+         {"id": "b", "role": "npc", "name": "Вовк", "position": [0, 1, 0]}]
+_zs = _zl(_objz, _sc, {}, 1)
+ok(len(_zs) == 2 and _zs[0]["env"] == "home" and _zs[1]["env"] == "forest", "зони в порядку сцен")
+ok(_zs[0]["c"][1] < _zs[1]["c"][1], "зони йдуть уздовж шляху (зростає Z)")
+ok(_objz[0]["position"] == [0.0, 1.0, 0.0], "гравець на старті зони")
+ok(_objz[1]["position"][2] > _zs[1]["c"][1], "ціль за останньою зоною")
+ok(abs(_objz[2]["position"][2] - _zs[0]["c"][1]) < 0.01, "персонаж стоїть у своїй зоні")
+_objm = [{"id": "a", "role": "npc", "name": "Баба", "position": [77, 1, 77]}]
+_zl(_objm, _sc, {"1|a": [77, 1, 77]}, 1)
+ok(_objm[0]["position"] == [77, 1, 77], "ручну позицію зона не чіпає")
+_gg = Path("haviton/bridge/game.gd").read_text(encoding="utf-8")
+ok("Dress.zone_trees(env, ctr, rr, blocked, q" in _gg and "if has_zones:" in _gg, "гра оформлює зони")
+_dd = Path("haviton/bridge/dress.gd").read_text(encoding="utf-8")
+ok("func zone_trees(" in _dd and "func _hut(" in _dd, "dress має зони й хату")
+_agz = Path(_ag.__file__).read_text(encoding="utf-8")
+ok("lvl[\"zones\"] = _zn" in _agz, "рівень зберігає зони")
 
 print(f"ЯДРО OK: перевірок {checks}")
