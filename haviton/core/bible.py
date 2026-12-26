@@ -213,6 +213,40 @@ def _key(name: str) -> str:
     return re.sub(r"[^0-9a-zа-яіїєґ]", "", str(name or "").lower())
 
 
+def quest_from_scenes(b: dict | None, chapter: int, player_name: str = "",
+                      npc_names: set[str] | None = None) -> list[dict]:
+    """Кроки завдання = сцени розділу по порядку: гравець іде подіями казки, як читає.
+    Крок — «поговорити з персонажем сцени». Пропускаємо сцени без співрозмовника
+    або де персонажа нема серед NPC рівня (щоб крок завжди можна було виконати)."""
+    pk = _key(player_name)
+    out: list[dict] = []
+    for sc in scenes_of(b, chapter):
+        whos = sc.get("who")
+        whos = whos if isinstance(whos, list) else ([whos] if whos else [])
+        speakers = {_key(ln.get("who")) for ln in (sc.get("lines") or [])}
+        target = ""
+        for w in whos:                              # спершу — хто каже репліку й не гравець
+            k = _key(w)
+            if k and k != pk and k in speakers:
+                target = str(w).strip()
+                break
+        if not target:                              # інакше — перший не-гравець
+            for w in whos:
+                k = _key(w)
+                if k and k != pk:
+                    target = str(w).strip()
+                    break
+        if not target:
+            continue
+        if npc_names is not None and _key(target) not in npc_names:
+            continue
+        if out and _key(out[-1]["talk"]) == _key(target):
+            continue                                # не дублюємо той самий персонаж підряд
+        txt = (str(sc.get("action") or sc.get("place") or "").strip() or ("Зустріти: " + target))
+        out.append({"text": txt[:100], "talk": target[:40]})
+    return out[:6]
+
+
 def lines_for(b: dict | None, chapter: int, name: str) -> list[str]:
     """Дослівні репліки, які персонаж «name» каже у сценах розділу (для діалогу в грі)."""
     key = _key(name)

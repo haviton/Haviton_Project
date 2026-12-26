@@ -1782,4 +1782,19 @@ _ags = (Path(_ag.__file__)).read_text(encoding="utf-8")
 ok('said = bible.lines_for(_bib, _chap, extra["name"])' in _ags and 'extra["dialog"] = said' in _ags,
    "рівень дає NPC репліки зі сценарію")
 
+# --- крок Б (ланка 2): кроки завдання = сцени казки по порядку ---
+_bQ = {"scenes": [
+ {"chapter": 1, "place": "хата", "who": ["Колобок", "Баба"], "action": "Спекли", "lines": [{"who": "Баба", "text": "Спечу"}]},
+ {"chapter": 1, "place": "стежка", "who": ["Колобок", "Заєць"], "action": "Заєць на стежці", "lines": [{"who": "Заєць", "text": "З'їм!"}]},
+ {"chapter": 1, "place": "ліс", "who": ["Колобок", "Вовк"], "action": "Вовк", "lines": [{"who": "Вовк", "text": "З'їм!"}]}]}
+_npcA = {_bsc._key(x) for x in ["Баба", "Заєць", "Вовк"]}
+_q = _bsc.quest_from_scenes(_bQ, 1, "Колобок", _npcA)
+ok([st["talk"] for st in _q] == ["Баба", "Заєць", "Вовк"], "кроки йдуть у порядку сцен казки")
+ok(_q[1]["text"] == "Заєць на стежці", "текст кроку — дія сцени")
+ok([st["talk"] for st in _bsc.quest_from_scenes(_bQ, 1, "Колобок", {_bsc._key("Заєць")})] == ["Заєць"],
+   "персонажа без NPC на рівні — крок пропущено (виконуваність)")
+ok(_bsc.quest_from_scenes(_bQ, 2, "Колобок", _npcA) == [], "нема сцен розділу — нема кроків")
+_agQ = (Path(_ag.__file__)).read_text(encoding="utf-8")
+ok('_scen = _bq.quest_from_scenes(' in _agQ and 'clean = _scen' in _agQ, "рівень бере кроки зі сценарію")
+
 print(f"ЯДРО OK: перевірок {checks}")

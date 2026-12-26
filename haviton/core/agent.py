@@ -993,6 +993,9 @@ class Agent:
             "ЗАВДАННЯ З КРОКІВ: \"quest_steps\" — 2–4 кроки по черзі: item+count — зібрати предмети (поклади стільки "
             "role item з цією назвою), talk — поговорити з npc (точне ім'я), defeat — перемогти ворога чи боса (точне "
             "name). Поки кроки не виконано, ціль рівня не зараховується. Гравець бачить крок у рядку зверху, I — список.\n"
+            "ПОСЛІДОВНІСТЬ КАЗКИ: постав КОЖНОГО персонажа сцен цього розділу як окремий npc з ТОЧНИМ іменем зі "
+            "сценарію й розклади їх у порядку подій уздовж шляху героя (перша сцена ближче до старту, остання — до "
+            "цілі). Кроки завдання програма складе зі сцен сама; твоє діло — щоб усі персонажі були на рівні.\n"
             "СЦЕНКИ: \"cutscene\" — 2–4 короткі кадри історії перед розділом (що сталося, куди й навіщо йде герой), "
             "лише в першому рівні розділу; \"outro\" — 1–2 речення, чим закінчився розділ, лише в останньому.\n"
             "ІСТОРІЯ В РІВНІ: \"quest\": \"коротке завдання рівня\" (видно гравцеві). npc — персонаж, з яким можна "
@@ -2170,6 +2173,12 @@ class Agent:
                     if "item" in c:
                         c["count"] = max(1, min(20, int(st.get("count", 1)))) if str(st.get("count", 1)).isdigit() else 1
                     clean.append(c)
+            from . import bible as _bq       # сценарій головний: кроки = події казки по порядку
+            _pn = next((o.get("name", "") for o in objects if str(o.get("role")) == "player"), "")
+            _npc = {_bq._key(o.get("name")) for o in objects if str(o.get("role")) == "npc" and o.get("name")}
+            _scen = _bq.quest_from_scenes(_bq.load(Path(s["root"])), chapter, _pn, _npc)
+            if _scen:
+                clean = _scen
             if clean:
                 lvl["quest_steps"] = clean[:6]
             if isinstance(data.get("hearts"), (int, float)) and 1 <= int(data["hearts"]) <= 10:
