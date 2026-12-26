@@ -267,6 +267,28 @@ def quest_from_scenes(b: dict | None, chapter: int, player_name: str = "",
     return out[:6]
 
 
+def exchange_for(b: dict | None, chapter: int, name: str) -> list[dict]:
+    """Уся розмова сцени, де бере участь цей персонаж: [{who, text}] по порядку —
+    обмін репліками між персонажами (і героєм), дослівно з казки. Загальне для будь-якої гри."""
+    key = _key(name)
+    if not key or not b:
+        return []
+    for sc in scenes_of(b, chapter):
+        whos = sc.get("who")
+        whos = whos if isinstance(whos, list) else ([whos] if whos else [])
+        if key not in {_key(w) for w in whos}:
+            continue
+        out: list[dict] = []
+        for ln in sc.get("lines") or []:
+            w = (ln.get("who") or "").strip()
+            t = (ln.get("text") or "").strip()
+            if t:
+                out.append({"who": w[:40], "text": t[:240]})
+        if out:
+            return out[:8]
+    return []
+
+
 def lines_for(b: dict | None, chapter: int, name: str) -> list[str]:
     """Дослівні репліки, які персонаж «name» каже у сценах розділу (для діалогу в грі)."""
     key = _key(name)

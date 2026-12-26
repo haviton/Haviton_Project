@@ -1736,14 +1736,22 @@ func _update_near_npc() -> void:
 			hint.text = T(("F / X — поговорити: " + str(best["name"])) if not best.is_empty() else CONTROLS_HINT)
 
 
+func _dline(e) -> Dictionary:
+	## Рядок розмови: або просто текст, або {who, text} — обмін між персонажами (хто що каже).
+	if typeof(e) == TYPE_DICTIONARY:
+		return {"who": str(e.get("who", "")), "text": str(e.get("text", ""))}
+	return {"who": "", "text": str(e)}
+
+
 func _start_dialog(n: Dictionary) -> void:
 	var lines: Array = n.get("lines", [])
 	if lines.is_empty():
 		lines = ["…"]
 	_dialog = {"lines": lines, "i": 0, "name": str(n.get("name", "")), "voices": n.get("voices", [])}
 	state = "dialog"
-	dialog_name.text = _dialog["name"]
-	dialog_text.text = str(lines[0])
+	var d0 := _dline(lines[0])
+	dialog_name.text = d0["who"] if d0["who"] != "" else str(_dialog["name"])
+	dialog_text.text = d0["text"]
 	_say_voice(_dialog["voices"], 0)
 	dialog_panel.visible = true
 	play_sound("click")
@@ -1761,7 +1769,9 @@ func _dialog_input() -> void:
 		if int(_dialog["i"]) >= (_dialog["lines"] as Array).size():
 			_end_dialog()
 		else:
-			dialog_text.text = str(_dialog["lines"][_dialog["i"]])
+			var dl := _dline(_dialog["lines"][_dialog["i"]])
+			dialog_name.text = dl["who"] if dl["who"] != "" else str(_dialog["name"])
+			dialog_text.text = dl["text"]
 			play_sound("click", 1.1)
 			_say_voice(_dialog["voices"], int(_dialog["i"]))
 

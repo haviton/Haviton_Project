@@ -1779,7 +1779,7 @@ ok(_bsc.lines_for(_bL, 1, "заєць") == ["Колобок, я тебе з'їм
 ok(_bsc.lines_for(_bL, 1, "Вовк") == [] and _bsc.lines_for(_bL, 2, "вовк") == ["З'їм!"], "репліки беруться з потрібного розділу")
 ok(_bsc.lines_for(_bL, 1, "") == [] and _bsc.lines_for(None, 1, "заєць") == [], "без імені чи сценарію — порожньо")
 _ags = (Path(_ag.__file__)).read_text(encoding="utf-8")
-ok('said = bible.lines_for(_bib, _chap, extra["name"])' in _ags and 'extra["dialog"] = said' in _ags,
+ok('said = bible.lines_for(_bib, _chap, extra["name"])' in _ags and 'for t in said]' in _ags,
    "рівень дає NPC репліки зі сценарію")
 
 # --- крок Б (ланка 2): кроки завдання = сцени казки по порядку ---
@@ -1829,5 +1829,17 @@ _dd = Path("haviton/bridge/dress.gd").read_text(encoding="utf-8")
 ok("func zone_trees(" in _dd and "func _hut(" in _dd, "dress має зони й хату")
 _agz = Path(_ag.__file__).read_text(encoding="utf-8")
 ok("lvl[\"zones\"] = _zn" in _agz, "рівень зберігає зони")
+
+# --- покращення №1: діалог у два боки (обмін репліками сцени) ---
+_bX = {"scenes": [{"chapter": 1, "place": "стежка", "who": ["Колобок", "Заєць"],
+  "lines": [{"who": "Заєць", "text": "Я тебе з'їм!"}, {"who": "Колобок", "text": "Не їж мене"}]}]}
+_ex = _bsc.exchange_for(_bX, 1, "Заєць")
+ok([x["who"] for x in _ex] == ["Заєць", "Колобок"], "обмін: уся розмова сцени по порядку, обидва мовці")
+ok(_bsc.exchange_for(_bX, 1, "Колобок") == _ex, "будь-який учасник сцени дає ту саму розмову")
+ok(_bsc.exchange_for(_bX, 2, "Заєць") == [] and _bsc.exchange_for(_bX, 1, "Вовк") == [], "нема персонажа в сцені — нема обміну")
+_gx = Path("haviton/bridge/game.gd").read_text(encoding="utf-8")
+ok("func _dline(" in _gx and 'dialog_name.text = d0["who"]' in _gx, "діалог показує мовця кожного рядка")
+_agx = Path(_ag.__file__).read_text(encoding="utf-8")
+ok("exch = bible.exchange_for(_bib, _chap, extra[\"name\"])" in _agx, "NPC отримує обмін зі сценарію")
 
 print(f"ЯДРО OK: перевірок {checks}")
