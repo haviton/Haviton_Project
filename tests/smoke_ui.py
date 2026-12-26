@@ -410,10 +410,10 @@ if godot_exe:
         "items": [{"name": "Ромашка", "en": "daisy", "desc": "квітка-бонус"}],
         "scenes": [{"chapter": 1, "place": "Хата", "who": "дід, баба, колобок", "action": "баба пече колобка",
                     "player": "стрибни у вікно", "look": "тепла хата, піч, підвіконня",
-                    "quotes": ["Спече, бабо, колобка"], "cite": "Просить дід: Спече, бабо, колобка"},
+                    "lines": [{"who": "Дід", "text": "Спече, бабо, колобка"}], "cite": "Просить дід: Спече, бабо, колобка"},
                    {"chapter": 2, "place": "Стежка", "who": "колобок, вовк", "action": "зустріч із вовком",
                     "player": "прокотись повз вовка", "look": "лісова стежка, ялинки",
-                    "quotes": ["Колобок, я тебе з'їм!"], "cite": "Назустріч вовк"}]})
+                    "lines": [{"who": "Вовк", "text": "Колобок, я тебе з'їм!"}], "cite": "Назустріч вовк"}]})
     _bbm.save(win.orc.project.root, _bd)
     from haviton.ui.bible_dialog import BibleDialog  # noqa: E402
     bdlg = BibleDialog(win.orc, win, log=print)
@@ -421,6 +421,7 @@ if godot_exe:
     QTest.qWait(500)
     # вкладка «Сценарій» — сцени казки з репліками й цитатами
     assert bdlg.tabs.tabText(0).startswith("🎬 Сценарій") and len(bdlg.scene_cards) == 2, "сценарій: картки сцен"
+    assert bdlg.b["scenes"][1]["lines"][0]["who"] == "Вовк", "сценарій: репліка з мовцем"
     shot(bdlg, "58_scenario.png")
     _s0 = _bd["scenes"][0]["id"]
     bdlg._move_scene(_s0, 1)

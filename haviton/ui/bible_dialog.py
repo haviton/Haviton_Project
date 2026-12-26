@@ -162,8 +162,12 @@ class BibleDialog(QDialog):
         self.scenes_btn = QPushButton("🎬 Розписати сценарій з казки")
         self.scenes_btn.setToolTip("Агент прочитає казку й розкладе її на сцени з репліками й цитатами")
         self.scenes_btn.clicked.connect(self._propose_scenes)
+        tale_btn = QPushButton("📖 Текст казки з діалогами")
+        tale_btn.setToolTip("Показати очищений текст казки; репліки персонажів виділено кольором")
+        tale_btn.clicked.connect(self._show_tale)
         top.addWidget(add)
         top.addWidget(self.scenes_btn)
+        top.addWidget(tale_btn)
         top.addStretch()
         pl.addLayout(top)
         sc = QScrollArea()
@@ -176,6 +180,58 @@ class BibleDialog(QDialog):
         sc.setWidget(body)
         pl.addWidget(sc, 1)
         self.tabs.addTab(page, "🎬 Сценарій")
+
+    SPEAKER_COLORS = ["#e8b04b", "#5aa9e6", "#7ec46a", "#e07a7a", "#b48ee6", "#4dc8c0", "#d98cc0", "#c0a060"]
+
+    def _show_tale(self):
+        tale = self.orc.sources.to_markdown() if getattr(self.orc, "sources", None) else ""
+        if not tale.strip():
+            QMessageBox.information(self, "Текст казки", "Джерела (посилання чи файл) ще немає — додайте казку "
+                                                        "у «Джерела».")
+            return
+        import html as _html
+        speakers = {}                            # ім'я мовця → колір
+        for sc in self.b.get("scenes") or []:
+            for ln in sc.get("lines") or []:
+                w = (ln.get("who") or "").strip()
+                if w and w not in speakers:
+                    speakers[w] = self.SPEAKER_COLORS[len(speakers) % len(self.SPEAKER_COLORS)]
+        body = _html.escape(tale)
+        # підсвічуємо кожну дослівну репліку кольором її мовця
+        pairs = []
+        for sc in self.b.get("scenes") or []:
+            for ln in sc.get("lines") or []:
+                t = (ln.get("text") or "").strip()
+                if t:
+                    pairs.append((t, speakers.get((ln.get("who") or "").strip(), "#e8b04b")))
+        for t, col in sorted(pairs, key=lambda x: -len(x[0])):     # довші репліки першими, щоб не рвати коротші
+            esc = _html.escape(t)
+            if esc in body:
+                body = body.replace(esc, f'<span style="background:{col}40;color:{col};'
+                                         f'border-radius:3px">{esc}</span>')
+        legend = " &nbsp; ".join(f'<span style="color:{c}">●</span> {_html.escape(w)}' for w, c in speakers.items())
+        html_doc = (f"<div style='margin-bottom:8px'>{legend}</div>" if legend else "") + \
+                   "<div style='white-space:pre-wrap; line-height:1.5'>" + body + "</div>"
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Текст казки з діалогами · Haviton")
+        dlg.resize(760, 720)
+        v = QVBoxLayout(dlg)
+        info = QLabel("Очищений текст казки. Кольором — репліки персонажів, які агент узяв у сценарій. "
+                      "Так видно, що діалог у грі — справжні слова з казки.")
+        info.setWordWrap(True)
+        info.setObjectName("muted")
+        v.addWidget(info)
+        from PySide6.QtWidgets import QTextBrowser
+        tb = QTextBrowser()
+        tb.setHtml(html_doc)
+        v.addWidget(tb, 1)
+        close = QPushButton("Закрити")
+        close.clicked.connect(dlg.accept)
+        r = QHBoxLayout()
+        r.addStretch()
+        r.addWidget(close)
+        v.addLayout(r)
+        dlg.exec()
 
     def _add_scene(self):
         ch = 1
@@ -217,8 +273,18 @@ class BibleDialog(QDialog):
                 sc["chapter"] = max(1, int(str(val).strip() or 1))
             except ValueError:
                 sc["chapter"] = 1
-        elif key == "quotes":
-            sc["quotes"] = [q.strip() for q in str(val).splitlines() if q.strip()][:6]
+        elif key == "lines":                     # «Ім'я: репліка» по рядку → [{who, text}]
+            out = []
+            for ln in str(val).splitlines():
+                ln = ln.strip()
+                if not ln:
+                    continue
+                if ":" in ln:
+                    who, text = ln.split(":", 1)
+                    out.append({"who": who.strip(), "text": text.strip()})
+                else:
+                    out.append({"who": "", "text": ln})
+            sc["lines"] = out[:8]
         else:
             sc[key] = val
 
@@ -257,10 +323,12 @@ class BibleDialog(QDialog):
         g.addWidget(self._scene_text(sc, "action", "Що відбувається за казкою", 46))
         g.addWidget(self._scene_text(sc, "player", "Що робить гравець у цій сцені", 40))
         g.addWidget(self._scene_text(sc, "look", "Як сцена виглядає (обстановка, предмети, світло, настрій)", 52))
-        q = QPlainTextEdit("\n".join(sc.get("quotes") or []))
-        q.setPlaceholderText("Репліки з казки (кожна з нового рядка) — вони звучатимуть у грі")
-        q.setFixedHeight(52)
-        q.textChanged.connect(lambda w=q: self._scene_set(sc, "quotes", w.toPlainText()))
+        g.addWidget(QLabel("Діалог (Ім'я: репліка — дослівно з казки):"))
+        q = QPlainTextEdit("\n".join((f"{ln['who']}: {ln['text']}" if ln.get("who") else ln["text"])
+                                      for ln in sc.get("lines") or []))
+        q.setPlaceholderText("Заєць: Колобок, я тебе з'їм!\nКолобок: Не їж мене…")
+        q.setFixedHeight(56)
+        q.textChanged.connect(lambda w=q: self._scene_set(sc, "lines", w.toPlainText()))
         g.addWidget(q)
         if sc.get("cite"):
             cite = QLabel("📖 З казки: «" + sc["cite"] + "»")
