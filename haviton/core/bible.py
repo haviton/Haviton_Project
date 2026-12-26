@@ -209,6 +209,26 @@ def scenes_of(b: dict | None, chapter: int | None = None) -> list[dict]:
     return [s for s in sc if chapter is None or s.get("chapter") == chapter]
 
 
+def _key(name: str) -> str:
+    return re.sub(r"[^0-9a-zа-яіїєґ]", "", str(name or "").lower())
+
+
+def lines_for(b: dict | None, chapter: int, name: str) -> list[str]:
+    """Дослівні репліки, які персонаж «name» каже у сценах розділу (для діалогу в грі)."""
+    key = _key(name)
+    if not key or not b:
+        return []
+    out: list[str] = []
+    for sc in scenes_of(b, chapter):
+        for ln in sc.get("lines") or []:
+            w = _key(ln.get("who"))
+            if w and (w == key or w in key or key in w):
+                t = (ln.get("text") or "").strip()
+                if t and t not in out:
+                    out.append(t)
+    return out[:8]
+
+
 def sketch(e: dict) -> str:
     """Поточний (вибраний) ескіз запису."""
     sk = e.get("sketches") or []

@@ -2388,6 +2388,9 @@ class Agent:
 
     def _objects(self, s: dict, data: dict, godot_dir: Path, scripts: list[str]):
         root = Path(s["root"])
+        from . import bible
+        _bib = bible.load(root)                 # сценарій: дослівні репліки персонажів → у діалоги гри
+        _chap = int(s.get("chapter", 1))
         view: list[dict] = []
         level = []
         roles_found: dict[str, int] = {}
@@ -2416,6 +2419,10 @@ class Agent:
             if o.get("dialog"):
                 lines = o["dialog"] if isinstance(o["dialog"], list) else [o["dialog"]]
                 extra["dialog"] = [str(x)[:240] for x in lines[:8] if str(x).strip()]
+            if role == "npc" and extra.get("name"):     # дослівні репліки зі сценарію — головні
+                said = bible.lines_for(_bib, _chap, extra["name"])
+                if said:
+                    extra["dialog"] = said
             if isinstance(o.get("radius"), (int, float)) and role == "critter":
                 extra["radius"] = max(1.0, min(30.0, float(o["radius"])))
             if isinstance(o.get("hp"), (int, float)) and role in ("enemy", "boss"):

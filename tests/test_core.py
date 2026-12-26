@@ -1771,4 +1771,15 @@ ok("scenes" in _bsc.JSON_SHAPE and "lines" in _bsc.JSON_SHAPE and "cite" in _bsc
 _dp = _bsc.draft_prompt("", "паспорт", "3–8 розділів", "ПОВНА КАЗКА ТУТ")
 ok("ПОВНА КАЗКА ТУТ" in _dp and "ДОСЛІВНІ репліки" in _dp, "чернетка характеристики отримує повну казку")
 
+# --- крок Б (ланка 1): дослівні репліки сценарію → діалоги NPC у грі ---
+_bL = {"scenes": [{"chapter": 1, "lines": [{"who": "Заєць", "text": "Колобок, я тебе з'їм!"},
+                                            {"who": "Колобок", "text": "Не їж мене"}]},
+                  {"chapter": 2, "lines": [{"who": "Вовк", "text": "З'їм!"}]}]}
+ok(_bsc.lines_for(_bL, 1, "заєць") == ["Колобок, я тебе з'їм!"], "репліка персонажа з розділу — дослівно")
+ok(_bsc.lines_for(_bL, 1, "Вовк") == [] and _bsc.lines_for(_bL, 2, "вовк") == ["З'їм!"], "репліки беруться з потрібного розділу")
+ok(_bsc.lines_for(_bL, 1, "") == [] and _bsc.lines_for(None, 1, "заєць") == [], "без імені чи сценарію — порожньо")
+_ags = (Path(_ag.__file__)).read_text(encoding="utf-8")
+ok('said = bible.lines_for(_bib, _chap, extra["name"])' in _ags and 'extra["dialog"] = said' in _ags,
+   "рівень дає NPC репліки зі сценарію")
+
 print(f"ЯДРО OK: перевірок {checks}")
