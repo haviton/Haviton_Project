@@ -1842,4 +1842,18 @@ ok("func _dline(" in _gx and 'dialog_name.text = d0["who"]' in _gx, "діало�
 _agx = Path(_ag.__file__).read_text(encoding="utf-8")
 ok("exch = bible.exchange_for(_bib, _chap, extra[\"name\"])" in _agx, "NPC отримує обмін зі сценарію")
 
+# --- покращення №2 Б: ворожі персонажі показують загрозу ---
+ok(_bsc.scene_menace({"action": "вовк хоче з'їсти героя", "lines": []}), "ворожа дія → загроза")
+ok(_bsc.scene_menace({"action": "зустріч", "lines": [{"who": "Вовк", "text": "Я тебе з'їм!"}]}), "ворожа репліка → загроза")
+ok(not _bsc.scene_menace({"action": "баба пече", "player": "поговори", "lines": [{"who": "Баба", "text": "Привіт"}]}), "мирна сцена → без загрози")
+_bM = {"scenes": [{"chapter": 1, "who": ["Колобок", "Вовк"], "action": "вовк женеться", "lines": [{"who": "Вовк", "text": "З'їм!"}]},
+                  {"chapter": 1, "who": ["Колобок", "Баба"], "action": "розмова", "lines": [{"who": "Баба", "text": "Печу"}]}]}
+ok(_bsc.char_menace(_bM, 1, "Вовк") and not _bsc.char_menace(_bM, 1, "Баба"), "ворожість персонажа — з його сцени")
+ok(not _bsc.char_menace(_bM, 2, "Вовк"), "нема сцени розділу — не ворожий")
+_gm = Path("haviton/bridge/game.gd").read_text(encoding="utf-8")
+ok("func _update_menace(" in _gm and "_update_menace(delta)" in _gm and 'off = off.normalized() * 1.5' in _gm,
+   "гра: ворожий персонаж реагує, прив'язаний до місця")
+_agm = Path(_ag.__file__).read_text(encoding="utf-8")
+ok('bible.char_menace(_bib, _chap, extra["name"])' in _agm and 'extra["menace"] = True' in _agm, "рівень позначає ворожих персонажів")
+
 print(f"ЯДРО OK: перевірок {checks}")

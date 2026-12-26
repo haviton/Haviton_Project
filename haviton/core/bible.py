@@ -222,6 +222,35 @@ ENV_WORDS = {
 }
 
 
+MENACE_WORDS = ["з'їм", "зʼїм", "з'їс", "зʼїс", "їсти", "спіймати", "спійма", "зловити", "злови",
+                "догнати", "догон", "нажену", "напас", "вкуси", "ворог", "битися", "б'є", "вб'є",
+                "схопити", "схоп", "переслід", "гониться", "женеться", "жене", "нападе", "з'їсть",
+                "eat", "catch", "chase", "attack", "bite", "hunt", "fight", "devour"]
+
+
+def scene_menace(sc: dict) -> bool:
+    """Чи сцена ворожа: персонаж загрожує героєві (хоче з'їсти, спіймати, напасти…).
+    Беремо дію, що робить гравець, і репліки — загальне для будь-якої казки."""
+    parts = [str(sc.get("action") or ""), str(sc.get("player") or "")]
+    for ln in sc.get("lines") or []:
+        parts.append(str(ln.get("text") or ""))
+    text = " ".join(parts).lower()
+    return any(w in text for w in MENACE_WORDS)
+
+
+def char_menace(b: dict | None, chapter: int, name: str) -> bool:
+    """Чи персонаж ворожий у своїй сцені розділу (для позначки загрози в грі)."""
+    key = _key(name)
+    if not key or not b:
+        return False
+    for sc in scenes_of(b, chapter):
+        whos = sc.get("who")
+        whos = whos if isinstance(whos, list) else ([whos] if whos else [])
+        if key in {_key(w) for w in whos}:
+            return scene_menace(sc)
+    return False
+
+
 def scene_env(sc: dict) -> str:
     """Тип середовища сцени за словами місця/опису: home|path|forest|water|clearing."""
     text = (str(sc.get("place") or "") + " " + str(sc.get("look") or "") + " "

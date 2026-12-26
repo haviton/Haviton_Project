@@ -2484,6 +2484,8 @@ class Agent:
                     said = bible.lines_for(_bib, _chap, extra["name"])
                     if said:
                         extra["dialog"] = [{"who": extra["name"], "text": t} for t in said]
+                if bible.char_menace(_bib, _chap, extra["name"]):   # ворожий — показує загрозу в грі
+                    extra["menace"] = True
             if isinstance(o.get("radius"), (int, float)) and role == "critter":
                 extra["radius"] = max(1.0, min(30.0, float(o["radius"])))
             if isinstance(o.get("hp"), (int, float)) and role in ("enemy", "boss"):

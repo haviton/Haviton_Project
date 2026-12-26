@@ -826,7 +826,18 @@ func _build_level() -> bool:
 				if typeof(lines) == TYPE_STRING:
 					lines = [lines]
 				var voices = _L(o, "dialog_voice")
-				npcs.append({"node": nb, "name": who, "lines": lines, "voices": voices if typeof(voices) == TYPE_ARRAY else []})
+				var nalert := Label3D.new()           # «!» — ворожий персонаж реагує на героя
+				nalert.text = "!"
+				nalert.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				nalert.modulate = Color(1.0, 0.2, 0.15)
+				nalert.font_size = 80
+				nalert.outline_size = 12
+				nalert.position = Vector3(0, _size(o).y * 0.5 + 0.95, 0)
+				nalert.visible = false
+				nb.add_child(nalert)
+				npcs.append({"node": nb, "name": who, "lines": lines,
+						"voices": voices if typeof(voices) == TYPE_ARRAY else [],
+						"menace": bool(o.get("menace", false)), "home": nb.position, "alert": nalert})
 				node = nb
 				_register_rig(nvis, nb, "npc")
 			"item":
@@ -1736,6 +1747,40 @@ func _update_near_npc() -> void:
 			hint.text = T(("F / X — поговорити: " + str(best["name"])) if not best.is_empty() else CONTROLS_HINT)
 
 
+func _update_menace(delta: float) -> void:
+	## Ворожий персонаж (menace) показує загрозу: реагує на героя знаком «!», дивиться на нього
+	## й трохи суне назустріч — але прив'язаний до свого місця (не ловить, не блокує шлях, не шкодить).
+	if state != "play" or player == null:
+		return
+	var speed := 0.9
+	for n in npcs:
+		if not n.get("menace", false) or not is_instance_valid(n["node"]):
+			continue
+		var nd: Node3D = n["node"]
+		var home: Vector3 = n.get("home", nd.position)
+		var to_p := player.global_position - nd.global_position
+		to_p.y = 0.0
+		var d := to_p.length()
+		var near := d < 8.0
+		if is_instance_valid(n["alert"]):
+			(n["alert"] as Label3D).visible = near
+		if d > 0.15:
+			nd.rotation.y = lerp_angle(nd.rotation.y, atan2(to_p.x, to_p.z), clampf(delta * 4.0, 0.0, 1.0))
+		var pos := nd.global_position
+		if near and d > 2.2:                       # повільно суне до героя
+			pos += to_p.normalized() * speed * delta
+		else:                                      # інакше — повертається на своє місце
+			var back := home - pos
+			back.y = 0.0
+			if back.length() > 0.05:
+				pos += back.normalized() * minf(speed * delta, back.length())
+		var off := pos - home
+		off.y = 0.0
+		if off.length() > 1.5:                     # прив'язка до місця (радіус 1.5 м)
+			off = off.normalized() * 1.5
+		nd.global_position = Vector3(home.x + off.x, nd.global_position.y, home.z + off.z)
+
+
 func _dline(e) -> Dictionary:
 	## Рядок розмови: або просто текст, або {who, text} — обмін між персонажами (хто що каже).
 	if typeof(e) == TYPE_DICTIONARY:
@@ -2428,6 +2473,7 @@ func _physics_process(delta: float) -> void:
 		player.rotation.y = lerp_angle(player.rotation.y, atan2(-dir.x, -dir.z), 10 * delta)
 	player.move_and_slide()
 	_update_near_npc()
+	_update_menace(delta)
 	if player.is_on_floor() and dir.length() > 0.1 and not swim:
 		_step_timer -= delta
 		if _step_timer <= 0.0:
