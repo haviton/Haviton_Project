@@ -110,10 +110,12 @@ src.accept()
 print(f"[{time.monotonic() - _T0:6.0f} с] крок: паспорт")
 dlg = PassportDialog(win.orc.passport, win.orc.auto_values(), win.orc.save_passport, win,
                      source_titles=win.orc.sources.titles())
-assert "book_file" not in dlg.widgets, "у швидкому режимі не мало бути полів детального"
-dlg.rb_detail.setChecked(True)
+assert "book_file" in dlg.widgets, "детальний режим за замовчуванням: усі поля присутні"
 assert dlg.widgets["book_file"].count() == len(win.orc.sources.sources) + 1
-dlg.widgets["source"].setText("Книга Стівенсона")
+dlg.rb_quick.setChecked(True)
+assert "book_file" not in dlg.widgets, "спрощений режим: нема детальних полів"
+dlg.rb_detail.setChecked(True)
+dlg.widgets["source"].setCurrentText("Книга Стівенсона")
 dlg.rb_quick.setChecked(True)
 for f in quick_fields():
     w = dlg.widgets[f.key]
