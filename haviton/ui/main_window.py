@@ -589,6 +589,14 @@ class MainWindow(QMainWindow):
              "Агент іде коридором-спіраллю: Задум → Дизайн → Будівництво → Перевірка → Оцінка"))
         self.btn_pause.setEnabled(busy)
         self.btn_step.setEnabled(has_project and not busy and run.status not in (WAITING, DONE))
+        # Активність цих кнопок залежить лише від гри та Git — вмикаємо ТУТ, до рендеру карток огляду,
+        # щоб жоден збій нижче (напр. перевірка роз'єму) не лишив «Версію» сірою.
+        try:
+            self.btn_version.setEnabled(has_project and orc.connector("git").enabled)
+            self.overview.card_passport.button.setEnabled(has_project)
+            self.overview.card_sources.button.setEnabled(has_project)
+        except Exception:  # noqa: BLE001
+            pass
 
         self._fill_tree()
         self.scene_tab.refresh_models()
@@ -661,12 +669,15 @@ class MainWindow(QMainWindow):
                 card.value.setText("—")
                 card.detail.setText("спершу виберіть гру")
         active = orc.active_connectors()
-        ready = sum(1 for c in active if c.check().status == Status.READY)
+        ready = 0
+        for c in active:                       # перевірка роз'єму не повинна зламати все оновлення
+            try:
+                if c.check().status == Status.READY:
+                    ready += 1
+            except Exception:  # noqa: BLE001
+                pass
         ov.card_connectors.value.setText(f"{ready}/{len(active)}")
         ov.card_connectors.detail.setText(f"готові до роботи · у каталозі {len(orc.connectors)}")
-        self.btn_version.setEnabled(has_project and orc.connector("git").enabled)
-        ov.card_passport.button.setEnabled(has_project)
-        ov.card_sources.button.setEnabled(has_project)
 
         # рядок стану
         self.project_label.setText(f"Гра: {orc.project.name}" if has_project else "Гра не вибрана")

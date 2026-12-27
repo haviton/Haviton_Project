@@ -196,6 +196,18 @@ from haviton.ui.library_dialog import LibraryDialog  # noqa: E402
 for cid in ("polyhaven", "freesound", "git"):
     win.orc.connector(cid).set_enabled(True)
 win.orc.save_settings()
+# «Версія» має бути активною, коли гра відкрита й Git увімкнений — навіть якщо перевірка
+# якогось роз'єму кидає виняток під час оновлення (саме так кнопка лишалась сірою).
+win.refresh_all()
+assert win.btn_version.isEnabled(), "кнопка «Версія» активна при відкритій грі та Git"
+_boom = win.orc.connector("git")
+_orig_check = _boom.check
+_boom.check = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+try:
+    win.refresh_all()
+    assert win.btn_version.isEnabled(), "«Версія» лишається активною, навіть коли перевірка роз'єму падає"
+finally:
+    _boom.check = _orig_check
 cat = CatalogDialog(win.orc, lambda _c: None, lambda _c: None, win)
 shot(cat, "8_katalog.png")
 cat.cats.setCurrentRow(3)   # 3D-моделі
