@@ -1856,4 +1856,12 @@ ok("func _update_menace(" in _gm and "_update_menace(delta)" in _gm and 'off = o
 _agm = Path(_ag.__file__).read_text(encoding="utf-8")
 ok('bible.char_menace(_bib, _chap, extra["name"])' in _agm and 'extra["menace"] = True' in _agm, "рівень позначає ворожих персонажів")
 
+# --- версія: читабельний стандартний рядок (не склеєне число) ---
+import haviton as _hv
+ok(_hv.version_date() == "27.12.2026", "дата версії читабельна ДД.ММ.РРРР")
+_lbl = _hv.version_label()
+ok(_lbl.startswith("v" + _hv.VERSION_NUMBER + " · "), "версія починається з v<номер>")
+ok("27.12.2026" in _lbl and _hv.VERSION_DATE not in _lbl, "у рядку читабельна дата, без склеєного числа")
+ok(("збірка" in _lbl) or ("розробка" in _lbl), "показує збірку або розробку")
+
 print(f"ЯДРО OK: перевірок {checks}")

@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .. import APP_NAME, VERSION
+from .. import APP_NAME, version_label
 from ..core.connector import Status
 from ..core.issues import ERROR, WARNING
 from ..core.corridor import DONE, PAUSED, RUNNING, STUCK, WAITING, StageState
@@ -115,7 +115,7 @@ class Inspector(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"{APP_NAME} — станція для створення 3D-ігор · {VERSION}")
+        self.setWindowTitle(f"{APP_NAME} — станція для створення 3D-ігор · {version_label()}")
         self.resize(1440, 860)
         self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks)
         # як в Unity: бічні панелі на всю висоту, консоль лише під робочою зоною
@@ -351,7 +351,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.sources_label)
         sb.addPermanentWidget(self.passport_label)
         sb.addPermanentWidget(self.stage_label)
-        sb.addPermanentWidget(QLabel(f"v{VERSION}"))
+        sb.addPermanentWidget(QLabel(version_label()))
         # на вузькому екрані (планшет) написи рядка стану стискаються, а не розпирають вікно за край;
         # повний текст — у підказці
         for w in (self.project_label, self.passport_label, self.sources_label, self.stage_label,
@@ -457,7 +457,7 @@ class MainWindow(QMainWindow):
         act(help_menu, "Папка налаштувань і журналу збоїв", self._open_crash_folder)
         act(help_menu, "Про Haviton", lambda: QMessageBox.about(
             self, APP_NAME,
-            f"<b>Haviton {VERSION}</b><br>Відкрита станція для створення 3D-ігор за допомогою ШІ.<br>Автор: haviton"))
+            f"<b>Haviton · {version_label()}</b><br>Відкрита станція для створення 3D-ігор за допомогою ШІ.<br>Автор: haviton"))
 
     # ================================================================ розкладка панелей
     def _restore_layout(self):

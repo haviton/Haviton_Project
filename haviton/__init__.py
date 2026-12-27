@@ -1,8 +1,8 @@
 """Haviton — станція для створення 3D-ігор за допомогою ШІ."""
 
 # Формат версії проєкту: номер версії + дата ДДММРРРР без роздільників.
-VERSION_NUMBER = "94"
-VERSION_DATE = "26122026"
+VERSION_NUMBER = "95"
+VERSION_DATE = "27122026"
 VERSION = f"{VERSION_NUMBER}{VERSION_DATE}"
 
 APP_NAME = "Haviton"
@@ -12,3 +12,17 @@ try:                                   # номер збірки записує 
     from ._build import BUILD
 except ImportError:
     BUILD = 0
+
+
+def version_date() -> str:
+    """Дата версії у читабельному вигляді ДД.ММ.РРРР."""
+    d = VERSION_DATE
+    return f"{d[0:2]}.{d[2:4]}.{d[4:8]}" if len(d) == 8 and d.isdigit() else d
+
+
+def version_label() -> str:
+    """Читабельний рядок версії за стандартом: номер версії · збірка · дата.
+    «Збірка N» збігається з номером релізу на GitHub (build-N), який користувач завантажує.
+    З вихідного коду (BUILD = 0) — «розробка»."""
+    build = f"збірка {BUILD}" if BUILD else "розробка"
+    return f"v{VERSION_NUMBER} · {build} · {version_date()}"
