@@ -211,6 +211,19 @@ try:
     assert win.btn_version.isEnabled(), "«Версія» ввімкнена рано — до рендеру карток, тож збій нижче її не гасить"
 finally:
     _boom.check = _orig_check
+
+# Дерево: згорнутий вузол «Роз'єми» лишається згорнутим після оновлення (не скидається expandAll).
+win.refresh_all()
+_con = next((i for i in win._iter_items() if win._node_key(i) == ("connectors",)), None)
+assert _con is not None and _con.childCount() > 0, "у дереві є вузол «Роз'єми» з роз'ємами"
+assert _con.isExpanded(), "спершу «Роз'єми» розгорнуті"
+win._tree_clicked(_con)
+assert not _con.isExpanded(), "клік по «Роз'єми» згортає вузол"
+win.refresh_all()
+_con2 = next((i for i in win._iter_items() if win._node_key(i) == ("connectors",)), None)
+assert _con2 is not None and not _con2.isExpanded(), "згорнутий стан зберігається після оновлення"
+win._tree_clicked(_con2)
+assert _con2.isExpanded(), "повторний клік знову розгортає"
 cat = CatalogDialog(win.orc, lambda _c: None, lambda _c: None, win)
 shot(cat, "8_katalog.png")
 cat.cats.setCurrentRow(3)   # 3D-моделі

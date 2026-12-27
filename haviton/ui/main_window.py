@@ -284,6 +284,10 @@ class MainWindow(QMainWindow):
         self.tree.setIndentation(14)
         self.tree.currentItemChanged.connect(self._tree_selected)
         self.tree.itemDoubleClicked.connect(self._tree_activated)
+        self._collapsed: set = set()        # які вузли-папки користувач згорнув (зберігаємо між оновленнями)
+        self.tree.itemClicked.connect(self._tree_clicked)
+        self.tree.itemExpanded.connect(lambda it: self._collapsed.discard(self._node_key(it)))
+        self.tree.itemCollapsed.connect(lambda it: self._collapsed.add(self._node_key(it)))
         self.dock_project = self._dock("Проєкт", "dock_project", self.tree, Qt.LeftDockWidgetArea)
         self.tree.setMinimumWidth(150)
 
@@ -687,6 +691,14 @@ class MainWindow(QMainWindow):
         self.stage_label.setText(f"{orc.corridor.label()} · {stage.title if stage else '—'} · агент: {orc.corridor.status}"
                                  if has_project else "Гра не вибрана")
 
+    def _node_key(self, it):
+        return it.data(0, Qt.UserRole) if it is not None else None
+
+    def _tree_clicked(self, it, _col=0):
+        """Клік по вузлу-папці (з дочірніми) згортає/розгортає його — не лише трикутник."""
+        if it is not None and it.childCount() > 0:
+            it.setExpanded(not it.isExpanded())
+
     def _fill_tree(self):
         current = self.tree.currentItem().data(0, Qt.UserRole) if self.tree.currentItem() else None
         self.tree.blockSignals(True)
@@ -731,7 +743,9 @@ class MainWindow(QMainWindow):
             except Exception:  # noqa: BLE001
                 mark = "⚪"
             node(con, f"{mark}  {c.name}", ("connector", c.id))
-        self.tree.expandAll()
+        for it in self._iter_items():          # розгорнути все, крім згорнутого користувачем
+            if it.childCount() > 0:
+                it.setExpanded(self._node_key(it) not in self._collapsed)
 
         if current:
             for it in self._iter_items():
