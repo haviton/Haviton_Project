@@ -1871,4 +1871,16 @@ import inspect as _insp
 _lsrc = _insp.getsource(_PP.load)
 ok('data.get("mode", "detailed")' in _lsrc, "паспорт без збереженого режиму відкривається детальним")
 
+# --- паспорт: падаючі списки варіантів + «Джерело» з «Джерела задуму» ---
+from haviton.core.passport import SECTIONS as _SECT, CHOICE as _CH, SOURCE as _SRC, TEXT as _TXT, LONG as _LNG
+_byk = {f.key: f for s in _SECT for f in s.fields}
+ok(_byk["source"].kind == _SRC, "«Джерело» підтягує з «Джерела задуму» (тип SOURCE)")
+for _k in ("emotion", "audience", "forbidden", "music", "fps", "visual_style", "health", "combat", "saving", "language"):
+    ok(_byk[_k].kind == _CH and len(_byk[_k].choices) >= 3, f"поле {_k} — список варіантів")
+ok(_byk["idea"].kind == _LNG and _byk["title"].kind == _TXT and _byk["owner"].kind == _TXT,
+   "вільні описи лишаються текстом")
+ok(_byk["genre"].kind == _CH and len(_byk["genre"].choices) > 0, "наявні списки (жанр) не зламані")
+_pd = Path("haviton/ui/passport_dialog.py").read_text(encoding="utf-8")
+ok("w.setEditable(True)        # вибрати назву з «Джерела задуму»" in _pd, "SOURCE редагований (вибрати або вписати)")
+
 print(f"ЯДРО OK: перевірок {checks}")

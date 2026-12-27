@@ -164,6 +164,7 @@ class PassportDialog(QDialog):
             return w
         if f.kind == SOURCE:
             w = QComboBox()
+            w.setEditable(True)        # вибрати назву з «Джерела задуму» АБО вписати своє
             w.addItem("")
             w.addItems(self.source_titles)
             w.setCurrentText(value)
