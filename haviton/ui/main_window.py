@@ -725,7 +725,11 @@ class MainWindow(QMainWindow):
                 node(cor, f"{STAGE_MARK[st.state]}  {i + 1}. {st.title}", ("stage", i))
         con = node(None, f"🔌  Роз'єми  ({len(orc.active_connectors())})", ("connectors",), True)
         for c in orc.active_connectors():
-            mark = {Status.READY: "🟢", Status.NOT_CONFIGURED: "⚪", Status.ERROR: "🔴", Status.OFF: "⚫"}[c.check().status]
+            try:                               # перевірка роз'єму не повинна зламати все дерево/оновлення
+                mark = {Status.READY: "🟢", Status.NOT_CONFIGURED: "⚪",
+                        Status.ERROR: "🔴", Status.OFF: "⚫"}.get(c.check().status, "⚪")
+            except Exception:  # noqa: BLE001
+                mark = "⚪"
             node(con, f"{mark}  {c.name}", ("connector", c.id))
         self.tree.expandAll()
 
