@@ -204,7 +204,7 @@ class Passport:
     values: dict[str, str] = field(default_factory=dict)
     criteria: dict[str, bool] = field(default_factory=lambda: {c: True for c in DONE_CRITERIA})
     extra_criteria: str = ""
-    mode: str = "quick"          # quick | detailed
+    mode: str = "detailed"       # quick | detailed — за замовчуванням детальний (усі поля, точніша гра)
     approved: bool = False
     approved_at: str = ""
 
@@ -245,7 +245,7 @@ class Passport:
         p.values = {k: str(v) for k, v in data.get("values", {}).items()}
         p.criteria.update({k: bool(v) for k, v in data.get("criteria", {}).items() if k in p.criteria})
         p.extra_criteria = data.get("extra_criteria", "")
-        p.mode = data.get("mode", "quick")
+        p.mode = data.get("mode", "detailed")
         p.approved = bool(data.get("approved", False))
         p.approved_at = data.get("approved_at", "")
         return p

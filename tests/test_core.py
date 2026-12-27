@@ -1864,4 +1864,11 @@ ok(_lbl.startswith("v. " + _hv.VERSION_NUMBER + " · "), "версія почи�
 ok("27.12.2026" in _lbl and _hv.VERSION_DATE not in _lbl, "у рядку читабельна дата, без склеєного числа")
 ok(("збірка" in _lbl) or ("розробка" in _lbl), "показує збірку або розробку")
 
+# --- паспорт: за замовчуванням детальний режим ---
+from haviton.core.passport import Passport as _PP
+ok(_PP().mode == "detailed", "новий паспорт — детальний режим за замовчуванням")
+import inspect as _insp
+_lsrc = _insp.getsource(_PP.load)
+ok('data.get("mode", "detailed")' in _lsrc, "паспорт без збереженого режиму відкривається детальним")
+
 print(f"ЯДРО OK: перевірок {checks}")
