@@ -87,12 +87,8 @@ QLineEdit, QPlainTextEdit, QComboBox {{ background: {c['panel_2']}; border: 1px 
 QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{ border-color: {c['accent']}; }}
 QPlainTextEdit#code {{ background: {c['code_bg']}; border: none; border-radius: 0; padding: 0;
     font-family: "Cascadia Mono", "Consolas", monospace; font-size: 10pt; }}
-QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right;
-    border: none; border-left: 1px solid {c['border']}; width: 22px; }}
-QComboBox::down-arrow {{ image: none; width: 0; height: 0;
-    border-left: 5px solid transparent; border-right: 5px solid transparent;
-    border-top: 6px solid {c['muted']}; }}
-QComboBox::down-arrow:hover {{ border-top-color: {c['accent']}; }}
+/* QComboBox::drop-down НЕ стилізуємо — інакше зникає рідна стрілка ▼ списку (Qt).
+   Залишаємо рідну стрілку, щоб поле було видно як випадаючий список. */
 QComboBox QAbstractItemView {{ background: {c['panel_2']}; border: 1px solid {c['border']}; selection-background-color: {c['accent_soft']}; }}
 
 QPushButton {{ background: {c['panel_2']}; border: 1px solid {c['border']}; border-radius: 6px; padding: 6px 12px; }}
