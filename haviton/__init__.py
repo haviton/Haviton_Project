@@ -25,4 +25,4 @@ def version_label() -> str:
     «Збірка N» збігається з номером релізу на GitHub (build-N), який користувач завантажує.
     З вихідного коду (BUILD = 0) — «розробка»."""
     build = f"збірка {BUILD}" if BUILD else "розробка"
-    return f"v{VERSION_NUMBER} · {build} · {version_date()}"
+    return f"v. {VERSION_NUMBER} · {build} · {version_date()}"
