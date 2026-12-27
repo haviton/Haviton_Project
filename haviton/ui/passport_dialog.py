@@ -41,7 +41,7 @@ class PassportDialog(QDialog):
 
         # --- верхня панель: режим і прогрес ---
         top = QHBoxLayout()
-        self.rb_quick = QRadioButton("Швидкий (10 обов'язкових полів)")
+        self.rb_quick = QRadioButton("Спрощений (10 обов'язкових полів)")
         self.rb_detail = QRadioButton("Детальний (усі поля)")
         group = QButtonGroup(self)
         group.addButton(self.rb_quick)
@@ -138,7 +138,7 @@ class PassportDialog(QDialog):
         self.forms[section.key] = form
         lay.addLayout(form, 0)
         lay.addStretch(1)
-        note = QLabel("* — обов'язкове в швидкому режимі. Наведіть мишу на поле, щоб побачити підказку.")
+        note = QLabel("* — обов'язкове в спрощеному режимі. Наведіть мишу на поле, щоб побачити підказку.")
         note.setStyleSheet("color: #9a9ca5;")
         lay.addWidget(note)
         scroll = QScrollArea()
@@ -234,7 +234,7 @@ class PassportDialog(QDialog):
         if self.widgets:
             self._collect()
             self._build_pages()
-        # у швидкому режимі показуємо лише розділи з обов'язковими полями (+ критерії)
+        # у спрощеному режимі показуємо лише розділи з обов'язковими полями (+ критерії)
         for i, s in enumerate(SECTIONS):
             has_quick = any(f.quick for f in s.fields)
             self.section_list.item(i).setHidden(quick and not has_quick)
