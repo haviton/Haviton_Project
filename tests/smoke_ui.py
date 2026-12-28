@@ -478,6 +478,11 @@ if godot_exe:
     assert "Розділ 1" in _shtml and _bbl.SCENARIO_DIALOG in _shtml, "вікно сценарію: кольоровий текст по розділах"
     _back = _bbl.parse_scenario_text(_bbl.scenario_text(bdlg.b))
     assert len(_back) == len(bdlg.b["scenes"]), "сценарій: редагований текст round-trip зберігає сцени"
+
+    # Зупинка «Характеристика»: перемикач є, метод не падає.
+    assert hasattr(win, "act_stop_stages") and win.act_stop_stages.isCheckable(), "перемикач «Зупинятись на етапах» у меню"
+    win._design_gate_shown = True
+    win._maybe_design_gate(win.orc.corridor)  # з прапорцем — тихо, без модального вікна
     _s0 = _bd["scenes"][0]["id"]
     bdlg._move_scene(_s0, 1)
     assert bdlg.b["scenes"][0]["place"] == "Стежка", "сценарій: зміна порядку сцен"

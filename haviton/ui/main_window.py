@@ -419,6 +419,10 @@ class MainWindow(QMainWindow):
         act(station, "Каталог роз'ємів…", self.open_catalog, "Ctrl+K")
         act(station, "Перевірити роз'єми", self._check_all)
         act(station, "🚦 Готовність до роботи…", self.open_readiness)
+        self.act_stop_stages = act(station, "⏸ Зупинятись на етапах для перегляду",
+                                   lambda on: self._set_auto("stop_at_stages", on))
+        self.act_stop_stages.setCheckable(True)
+        self.act_stop_stages.setChecked(self._auto_on("stop_at_stages"))
         act(station, "Відкрити папку сховища", self._open_storage_folder)
         station.addSeparator()
         act(station, "Вихід", self.close, "Ctrl+Q")
@@ -1367,6 +1371,21 @@ class MainWindow(QMainWindow):
         ov.events.setText("<br>".join(lines) or "<span style='color:gray'>Натисніть «▶ Старт» — агент почне з «Задуму».</span>")
         ov.decision.show_for(run, len(self.orc.feedback.new()) if self.orc.project else 0,
                              resume=not self.agent.busy and not self._resume_dismissed)
+        self._maybe_design_gate(run)
+
+    def _maybe_design_gate(self, run):
+        """Зупинка «Характеристика»: на цьому етапі вікно огляду спливає само (якщо увімкнено)."""
+        from ..core import bible
+        root = getattr(run, "root", None)
+        pending = bool(root and bible.is_pending(root))
+        if not pending or self.agent.busy:
+            self._design_gate_shown = False       # зупинки нема — дозволити наступне авто-відкриття
+            return
+        if getattr(self, "_design_gate_shown", False) or not self._auto_on("stop_at_stages"):
+            return
+        self._design_gate_shown = True            # спливаємо лише раз на цю зупинку
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self.open_bible)
 
     def approve_passport_and_continue(self):
         p = self.orc.passport

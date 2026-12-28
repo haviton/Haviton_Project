@@ -1933,4 +1933,10 @@ _bd = Path("haviton/ui/bible_dialog.py").read_text(encoding="utf-8")
 ok("def _show_scenario" in _bd and "def _set_scenes" in _bd and "scen_btn.clicked.connect(self._show_scenario)" in _bd,
    "вікно сценарію з кнопкою")
 
+# --- зупинка «Характеристика»: вікно спливає само на етапі дизайну ---
+_mw = Path("haviton/ui/main_window.py").read_text(encoding="utf-8")
+ok("def _maybe_design_gate" in _mw and "QTimer.singleShot(0, self.open_bible)" in _mw, "авто-відкриття вікна характеристики на зупинці")
+ok('self.act_stop_stages' in _mw and '"stop_at_stages"' in _mw, "перемикач «Зупинятись на етапах»")
+ok("self._maybe_design_gate(run)" in _mw, "зупинка підключена до оновлення панелі агента")
+
 print(f"ЯДРО OK: перевірок {checks}")
