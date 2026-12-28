@@ -465,6 +465,19 @@ if godot_exe:
     assert "🏠" in bdlg.story_overview.text() and "🛤" in bdlg.story_overview.text(), "розкадровка: середовища сцен (хата, стежка)"
     assert bdlg.scene_cards[bdlg.b["scenes"][0]["id"]]["env"].text().startswith("🏠"), "бейдж середовища на сцені"
     shot(bdlg, "58_scenario.png")
+    # Вікно «Сценарій (кольоровий)» — відкриття без блокування
+    from PySide6.QtWidgets import QDialog as _QDlg
+    _exec_orig = _QDlg.exec
+    _QDlg.exec = lambda self: 0
+    try:
+        bdlg._show_scenario()
+    finally:
+        _QDlg.exec = _exec_orig
+    from haviton.core import bible as _bbl
+    _shtml = _bbl.scenario_html(bdlg.b)
+    assert "Розділ 1" in _shtml and _bbl.SCENARIO_DIALOG in _shtml, "вікно сценарію: кольоровий текст по розділах"
+    _back = _bbl.parse_scenario_text(_bbl.scenario_text(bdlg.b))
+    assert len(_back) == len(bdlg.b["scenes"]), "сценарій: редагований текст round-trip зберігає сцени"
     _s0 = _bd["scenes"][0]["id"]
     bdlg._move_scene(_s0, 1)
     assert bdlg.b["scenes"][0]["place"] == "Стежка", "сценарій: зміна порядку сцен"

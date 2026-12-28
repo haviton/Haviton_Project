@@ -1910,4 +1910,27 @@ ok("part.unlink(missing_ok=True)" in _us and "{os.getpid()}.part" in _us, "за�
 _mws = Path("haviton/ui/main_window.py").read_text(encoding="utf-8")
 ok("self._update_busy = True" in _mws and 'getattr(self, "_update_busy", False)' in _mws, "захист від двох перевірок оновлення")
 
+# --- сценарій: кольоровий вигляд, редагований текст, round-trip, промпт перевірки ---
+_bS = {"scenes": [
+ {"id": "s1", "chapter": 1, "place": "В хаті", "look": "дід та баба", "action": "спекли колобка",
+  "player": "", "lines": [{"who": "Баба", "text": "спечемо колобок"}, {"who": "Колобок", "text": "я втечу"}]},
+ {"id": "s2", "chapter": 2, "place": "Галявина", "look": "", "action": "зустріч із лисицею", "player": "", "lines": []}]}
+_h = _bsc.scenario_html(_bS)
+ok("Розділ 1" in _h and "Розділ 2" in _h, "кольоровий сценарій: розділи")
+ok(_bsc.SCENARIO_SCENE in _h and _bsc.SCENARIO_EVENT in _h and _bsc.SCENARIO_DIALOG in _h, "три кольори: опис/подія/діалог")
+_t = _bsc.scenario_text(_bS)
+ok("## Розділ 1" in _t and "[опис]" in _t and "[подія]" in _t and "[діалог] Баба: спечемо колобок" in _t,
+   "редагований текст із мітками")
+_rt = _bsc.parse_scenario_text(_t)
+ok(len(_rt) == 2 and [x["chapter"] for x in _rt] == [1, 2], "round-trip: текст → сцени зберігає розділи")
+ok([(l["who"], l["text"]) for l in _rt[0]["lines"]] == [("Баба", "спечемо колобок"), ("Колобок", "я втечу")],
+   "round-trip зберігає діалоги з мовцями")
+ok(_bsc.scenario_html({"scenes": []}).strip() != "" and "Сценарію ще нема" in _bsc.scenario_html({"scenes": []}),
+   "порожній сценарій — підказка")
+_rp = _bsc.scenario_review_prompt("## Розділ 1\n[опис] тест", "Назва: Х", "казка")
+ok("scenario_review" in _rp and "ВІДРЕДАГОВАНИЙ СЦЕНАРІЙ" in _rp and "JSON" in _rp, "промпт перевірки сценарію")
+_bd = Path("haviton/ui/bible_dialog.py").read_text(encoding="utf-8")
+ok("def _show_scenario" in _bd and "def _set_scenes" in _bd and "scen_btn.clicked.connect(self._show_scenario)" in _bd,
+   "вікно сценарію з кнопкою")
+
 print(f"ЯДРО OK: перевірок {checks}")

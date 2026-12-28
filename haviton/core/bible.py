@@ -209,6 +209,115 @@ def scenes_of(b: dict | None, chapter: int | None = None) -> list[dict]:
     return [s for s in sc if chapter is None or s.get("chapter") == chapter]
 
 
+# Кольори сценарію: синій — опис сцени, зелений — подія, червоний — діалог.
+SCENARIO_SCENE = "#5aa9e6"
+SCENARIO_EVENT = "#7ec46a"
+SCENARIO_DIALOG = "#e07a7a"
+SCENARIO_HEAD = "#e8b04b"
+
+
+def _scene_desc(s: dict) -> str:
+    return " — ".join(p for p in ((s.get("place") or "").strip(), (s.get("look") or "").strip()) if p)
+
+
+def _scene_event(s: dict) -> str:
+    return "  ".join(p for p in ((s.get("action") or "").strip(), (s.get("player") or "").strip()) if p)
+
+
+def _chapters(b: dict | None) -> list[int]:
+    return sorted({int(s.get("chapter", 1)) for s in ((b or {}).get("scenes") or [])})
+
+
+def scenario_html(b: dict | None) -> str:
+    """Сценарій як кольоровий текст по розділах: синій — опис, зелений — подія, червоний — діалог."""
+    import html as _html
+    scenes = (b or {}).get("scenes") or []
+    if not scenes:
+        return "<p style='color:#888'>Сценарію ще нема. Натисніть «Розписати сценарій з казки».</p>"
+    out = ["<div style='font-size:15px; line-height:1.5'>"]
+    for ch in _chapters(b):
+        out.append(f"<h3 style='color:{SCENARIO_HEAD}'>Розділ {ch} (коло {ch})</h3>")
+        for s in [x for x in scenes if int(x.get("chapter", 1)) == ch]:
+            d = _scene_desc(s)
+            if d:
+                out.append(f"<p style='color:{SCENARIO_SCENE}; margin:2px 0'>{_html.escape(d)}</p>")
+            e = _scene_event(s)
+            if e:
+                out.append(f"<p style='color:{SCENARIO_EVENT}; margin:2px 0'>{_html.escape(e)}</p>")
+            for ln in s.get("lines") or []:
+                who = (ln.get("who") or "").strip()
+                t = (ln.get("text") or "").strip()
+                if t:
+                    out.append(f"<p style='color:{SCENARIO_DIALOG}; margin:2px 0'>"
+                               f"{_html.escape((who + ': ' if who else '') + t)}</p>")
+            out.append("<div style='height:8px'></div>")
+    out.append("</div>")
+    return "".join(out)
+
+
+def scenario_text(b: dict | None) -> str:
+    """Сценарій як редагований текст із мітками [опис]/[подія]/[діалог], по розділах."""
+    scenes = (b or {}).get("scenes") or []
+    out: list[str] = []
+    for ch in _chapters(b):
+        out.append(f"## Розділ {ch}")
+        for s in [x for x in scenes if int(x.get("chapter", 1)) == ch]:
+            out.append(f"[опис] {_scene_desc(s)}")
+            e = _scene_event(s)
+            if e:
+                out.append(f"[подія] {e}")
+            for ln in s.get("lines") or []:
+                who = (ln.get("who") or "").strip()
+                t = (ln.get("text") or "").strip()
+                if t:
+                    out.append(f"[діалог] {(who + ': ' if who else '')}{t}")
+            out.append("")
+    return "\n".join(out).strip()
+
+
+def parse_scenario_text(text: str) -> list[dict]:
+    """Редагований текст із мітками → сцени (для «Зберегти» без агента)."""
+    scenes: list[dict] = []
+    ch = 1
+    cur: dict | None = None
+
+    def blank(c: int) -> dict:
+        return {"chapter": c, "place": "", "look": "", "action": "", "player": "", "who": "", "lines": [], "cite": ""}
+
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        low = line.lower()
+        if low.startswith(("## розділ", "# розділ", "розділ")):
+            m = re.search(r"розділ\s*(\d+)", low)
+            if m:
+                ch = max(1, min(int(m.group(1)), 99))
+            continue
+        if line.startswith("[опис]"):
+            if cur:
+                scenes.append(cur)
+            cur = blank(ch)
+            cur["place"] = line[6:].strip()
+        elif line.startswith("[подія]"):
+            cur = cur or blank(ch)
+            a = line[7:].strip()
+            cur["action"] = (cur["action"] + "  " + a).strip() if cur["action"] else a
+        elif line.startswith("[діалог]"):
+            cur = cur or blank(ch)
+            who, sep, t = line[8:].strip().partition(":")
+            if sep and t.strip():
+                cur["lines"].append({"who": who.strip()[:60], "text": t.strip()[:240]})
+            else:
+                cur["lines"].append({"who": "", "text": line[8:].strip()[:240]})
+        else:
+            cur = cur or blank(ch)
+            cur["place"] = (cur["place"] + " " + line).strip()
+    if cur:
+        scenes.append(cur)
+    return [x for x in (_norm_scene(s) for s in scenes) if x]
+
+
 def _key(name: str) -> str:
     return re.sub(r"[^0-9a-zа-яіїєґ]", "", str(name or "").lower())
 
@@ -391,6 +500,18 @@ def scenario_prompt(story_md: str, passport_md: str, tale: str = "") -> str:
             "сцена виглядає. У «lines» — діалог: кожна репліка з ІМЕНЕМ персонажа й ДОСЛІВНИМ текстом із казки (лише "
             "справжні репліки, нових не вигадуй; нема мови — порожньо). У «cite» — дослівну цитату, на якій сцена "
             "спирається. Нічого не вигадуй поза казкою.\n\nКАЗКА:\n" + src + "\n\nПаспорт:\n" + passport_md[:3000]
+            + "\n\nВідповідай ЛИШЕ JSON: {\"scenes\": " + (body.group(1) if body else "[]") + "}")
+
+
+def scenario_review_prompt(edited: str, passport_md: str = "", tale: str = "") -> str:
+    """«Перевірити»: розробник відредагував сценарій — агент виправляє помилки, зберігаючи його задум."""
+    body = re.search(r'"scenes": (\[.*\}\])\}', JSON_SHAPE)
+    return ("[[plan:scenario_review]] Розробник відредагував сценарій гри. Виправ помилки (орфографія, "
+            "узгодженість, порядок сцен), але ЗБЕРЕЖИ його задум і всі зміни — нічого не викидай без потреби й "
+            "не додавай подій, яких він не писав. Діалоги лиши дослівними. Поверни ЧИСТИЙ сценарій у форматі сцен.\n\n"
+            "ВІДРЕДАГОВАНИЙ СЦЕНАРІЙ:\n" + edited.strip()[:12000]
+            + ("\n\nОРИГІНАЛ КАЗКИ (лише для звірки):\n" + tale.strip()[:6000] if tale.strip() else "")
+            + ("\n\nПаспорт:\n" + passport_md[:2000] if passport_md.strip() else "")
             + "\n\nВідповідай ЛИШЕ JSON: {\"scenes\": " + (body.group(1) if body else "[]") + "}")
 
 

@@ -169,9 +169,14 @@ class BibleDialog(QDialog):
         tale_btn = QPushButton("📖 Текст казки з діалогами")
         tale_btn.setToolTip("Показати очищений текст казки; репліки персонажів виділено кольором")
         tale_btn.clicked.connect(self._show_tale)
+        scen_btn = QPushButton("📜 Сценарій (кольоровий)")
+        scen_btn.setToolTip("Весь сценарій по розділах: синій — опис, зелений — подія, червоний — діалог; "
+                            "з редагуванням і перевіркою агентом")
+        scen_btn.clicked.connect(self._show_scenario)
         top.addWidget(add)
         top.addWidget(self.scenes_btn)
         top.addWidget(tale_btn)
+        top.addWidget(scen_btn)
         top.addStretch()
         pl.addLayout(top)
         sc = QScrollArea()
@@ -186,6 +191,132 @@ class BibleDialog(QDialog):
         self.tabs.addTab(page, "🎬 Сценарій")
 
     SPEAKER_COLORS = ["#e8b04b", "#5aa9e6", "#7ec46a", "#e07a7a", "#b48ee6", "#4dc8c0", "#d98cc0", "#c0a060"]
+
+    def _set_scenes(self, scenes: list) -> None:
+        """Замінити сцени новими й оновити картки/вкладки."""
+        for sid in list(self.scene_cards):
+            self._remove_scene(sid)
+        self.b["scenes"] = []
+        for sc in scenes:
+            self.b["scenes"].append(sc)
+            self._add_scene_card(sc)
+        self._renumber_scenes()
+        self._update_tabs()
+
+    def _show_scenario(self):
+        """Спливаюче вікно сценарію: кольоровий перегляд → Внести зміни → Перевірити (агент) → Підтвердити."""
+        if not (self.b.get("scenes") or []):
+            QMessageBox.information(self, "Сценарій", "Сценарію ще нема — натисніть «Розписати сценарій з казки».")
+            return
+        from PySide6.QtWidgets import QStackedWidget, QTextBrowser
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Сценарій · Haviton")
+        dlg.resize(800, 760)
+        v = QVBoxLayout(dlg)
+        info = QLabel("Сценарій гри по розділах.  🔵 синій — опис сцени,  🟢 зелений — подія,  🔴 червоний — діалог.\n"
+                      "«Внести зміни» → редагуєш текст → «Перевірити» (агент виправить помилки) → «Підтвердити».")
+        info.setWordWrap(True)
+        info.setObjectName("muted")
+        v.addWidget(info)
+        stack = QStackedWidget()
+        view = QTextBrowser()
+        view.setHtml(bible.scenario_html(self.b))
+        editor = QPlainTextEdit()
+        editor.setPlaceholderText("## Розділ 1\n[опис] …\n[подія] …\n[діалог] Імʼя: …")
+        stack.addWidget(view)
+        stack.addWidget(editor)
+        v.addWidget(stack, 1)
+        st = QLabel("")
+        st.setObjectName("muted")
+        v.addWidget(st)
+
+        b_edit = QPushButton("✏ Внести зміни")
+        b_check = QPushButton("🔍 Перевірити")
+        b_save = QPushButton("💾 Зберегти")
+        b_confirm = QPushButton("✓ Підтвердити")
+        b_confirm.setObjectName("primary")
+        b_close = QPushButton("Закрити")
+        for b in (b_check, b_save):
+            b.setVisible(False)
+        row = QHBoxLayout()
+        row.addWidget(b_edit)
+        row.addWidget(b_check)
+        row.addWidget(b_save)
+        row.addStretch()
+        row.addWidget(b_confirm)
+        row.addWidget(b_close)
+        v.addLayout(row)
+
+        def to_edit():
+            editor.setPlainText(bible.scenario_text(self.b))
+            stack.setCurrentIndex(1)
+            b_edit.setVisible(False)
+            b_check.setVisible(True)
+            b_save.setVisible(True)
+            st.setText("Редагування: міняй текст, додавай рядки [опис]/[подія]/[діалог]. Тоді «Перевірити» або «Зберегти».")
+
+        def to_view(msg=""):
+            view.setHtml(bible.scenario_html(self.b))
+            stack.setCurrentIndex(0)
+            b_edit.setVisible(True)
+            b_check.setVisible(False)
+            b_save.setVisible(False)
+            st.setText(msg)
+
+        def apply_text():
+            self._set_scenes(bible.parse_scenario_text(editor.toPlainText()))
+
+        def on_save():
+            apply_text()
+            self._save()
+            to_view("Збережено.")
+
+        def on_confirm():
+            if stack.currentIndex() == 1:
+                apply_text()
+            self.b["scenario_confirmed"] = True
+            self._save()
+            dlg.accept()
+
+        def on_check():
+            if self._no_ai():
+                return
+            apply_text()                         # спершу зберегти правки у сцени
+            prov, model, key = self._ai()
+            from ..core.ai_client import ask
+            edited = editor.toPlainText()
+            tale = self.orc.sources.to_markdown()[:6000] if getattr(self.orc, "sources", None) else ""
+            pas = self.orc.passport.to_markdown()[:2000] if self.orc.passport else ""
+            prompt = bible.scenario_review_prompt(edited, pas, tale)
+            b_check.setEnabled(False)
+            b_check.setText("⏳ перевіряю…")
+
+            def job():
+                return ask(prov, model, key, "Ти режисер гри за казкою. Пиши українською. Суворо тримай формат JSON.",
+                           [{"role": "user", "content": prompt}], max_tokens=8000, timeout=400)
+
+            def done(reply, err):
+                self._count(reply)
+                if not self._alive:
+                    return
+                b_check.setEnabled(True)
+                b_check.setText("🔍 Перевірити")
+                scenes = bible.parse_scenes(reply.text) if reply is not None and reply.ok else []
+                if not scenes:
+                    st.setText("⚠ Агент не зміг перевірити" + (f": {err}" if err else "") + " — правки збережено, спробуйте ще.")
+                    return
+                self._set_scenes(scenes)
+                editor.setPlainText(bible.scenario_text(self.b))
+                view.setHtml(bible.scenario_html(self.b))
+                st.setText(f"✓ Агент перевірив і виправив — {len(scenes)} сцен. Можна ще змінити або «Підтвердити».")
+            run_bg(job, done)
+
+        b_edit.clicked.connect(to_edit)
+        b_save.clicked.connect(on_save)
+        b_confirm.clicked.connect(on_confirm)
+        b_check.clicked.connect(on_check)
+        b_close.clicked.connect(dlg.reject)
+        dlg.exec()
 
     def _show_tale(self):
         tale = self.orc.sources.to_markdown() if getattr(self.orc, "sources", None) else ""
