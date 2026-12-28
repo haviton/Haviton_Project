@@ -94,12 +94,23 @@ def download(update: Update, progress=lambda done, total: None, folder: Path | N
     if dest.exists() and update.size and dest.stat().st_size == update.size and _sha_ok(dest, update.sha256):
         return dest                       # уже завантажено раніше
     part = dest.with_suffix(".part")
+    try:                                  # прибрати залишок попередньої спроби (Windows: буває зайнятий)
+        part.unlink(missing_ok=True)
+    except OSError:
+        pass
+    if part.exists():                     # не вдалося прибрати (файл зайнятий) — пишемо в унікальне ім'я
+        part = folder / f"{dest.stem}.{os.getpid()}.part"
     if TOKEN and update.api_url:     # приватне сховище: файл — через API з ключем
         req = Request(update.api_url, headers={"User-Agent": f"{APP_NAME}/{VERSION}",
                                                "Accept": "application/octet-stream", **_auth()})
     else:
         req = Request(update.url, headers={"User-Agent": f"{APP_NAME}/{VERSION}"})
-    with urlopen(req, timeout=60) as resp, open(part, "wb") as f:  # noqa: S310
+    try:
+        out = open(part, "wb")  # noqa: SIM115
+    except OSError:                        # заблоковано саме зараз — унікальне ім'я й ще раз
+        part = folder / f"{dest.stem}.{os.getpid()}.part"
+        out = open(part, "wb")  # noqa: SIM115
+    with urlopen(req, timeout=60) as resp, out as f:  # noqa: S310
         total = int(resp.headers.get("Content-Length") or update.size or 0)
         done = 0
         while True:

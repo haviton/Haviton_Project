@@ -247,8 +247,8 @@ if lib.assets:
     lib.wait(180000)
     QTest.qWait(300)
     print("завантаження:", lib.status.text())
-    credits = win.orc.project.root / "assets" / "credits.json"
-    assert credits.exists(), "немає assets/credits.json після завантаження"
+    credits_path = win.orc.project.root / "assets" / "credits.json"
+    assert credits_path.exists(), "немає assets/credits.json після завантаження"
     shot(lib, "9_biblioteka_zavantazheno.png")
 lib.accept()
 

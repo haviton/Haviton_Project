@@ -143,10 +143,10 @@ class LibraryDialog(QDialog):
 
     def _source_changed(self, *_):
         conn, _k = self._current()
-        credits = {"polyhaven": "Powered by Poly Haven", "freesound": "Звуки з Freesound.org",
+        credit_lines = {"polyhaven": "Powered by Poly Haven", "freesound": "Звуки з Freesound.org",
                    "ambientcg": "Матеріали з ambientCG.com (CC0)", "openverse": "Пошук Openverse — автори в титрах",
                    "sketchfab": "Моделі з Sketchfab — автори в титрах", "polypizza": "Моделі з Poly Pizza"}
-        self.credit.setText(credits.get(conn.id, conn.name) if conn else "")
+        self.credit.setText(credit_lines.get(conn.id, conn.name) if conn else "")
         if not conn:
             self.status.setText("Увімкніть бібліотеку в каталозі роз'ємів: Poly Haven, ambientCG, Openverse, "
                                 "Poly Pizza, Sketchfab чи Freesound.")

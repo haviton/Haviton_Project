@@ -242,9 +242,9 @@ class CompilerConnector(Connector):
             tail = " ".join(out.strip().splitlines()[-3:])[:300]
             return {"ok": False, "report": "Зібрана гра не пройшла перевірку: " + (line or tail or f"код {code}")}
         log("3/4 Зібрана гра запускається, автотест пройдено")
-        credits = root / "assets" / "credits.json"
-        if credits.exists():
-            shutil.copy2(credits, game_dir / "credits.json")
+        credits_path = root / "assets" / "credits.json"
+        if credits_path.exists():
+            shutil.copy2(credits_path, game_dir / "credits.json")
 
         iscc = self.find_iscc()
         installer = ""

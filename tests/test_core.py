@@ -331,8 +331,8 @@ with _tf.TemporaryDirectory() as _d:
     ok(out[0].exists() and "seamless" in seen[-1], "Stability: безшовна текстура")
     ok(_agent_mod.texture_files(root) and any("mossy_stone_wall" in t for t in _agent_mod.texture_files(root)),
        "агент бачить текстури бібліотеки")
-    credits = _json.loads((root / "assets" / "credits.json").read_text(encoding="utf-8"))
-    ok(len(credits) == 3, "титри: автори згенерованих ресурсів")
+    credit_rows = _json.loads((root / "assets" / "credits.json").read_text(encoding="utf-8"))
+    ok(len(credit_rows) == 3, "титри: автори згенерованих ресурсів")
     bl = _mk.BlenderConnector()
     (root / "assets" / "models" / "box").mkdir(parents=True)
     (root / "assets" / "models" / "box" / "box.fbx").write_bytes(b"x")
@@ -433,8 +433,8 @@ with _tf.TemporaryDirectory() as _d:
     ok(ms and "анімацією" in ms[0].info and net[-1][1].get("X-Auth-Token") == "k", "Poly Pizza: анімовані моделі")
     ok(_fl.PolyPizzaConnector.API.endswith("/v1"), "Poly Pizza: нова адреса не відповіла — узято запасну й запам'ятано")
     ok(pp.download(ms[0], root)[0].name == "Knight.glb", "Poly Pizza: модель .glb")
-    credits = _json.loads((root / "assets" / "credits.json").read_text(encoding="utf-8"))
-    ok({c["source"] for c in credits} == {"ambientCG", "Openverse", "Sketchfab", "Poly Pizza"},
+    credit_rows = _json.loads((root / "assets" / "credits.json").read_text(encoding="utf-8"))
+    ok({c["source"] for c in credit_rows} == {"ambientCG", "Openverse", "Sketchfab", "Poly Pizza"},
        "титри: усі джерела з авторами й ліцензіями")
     ok(_fl.AmbientCGConnector().enabled and _fl.OpenverseConnector().enabled and
        not _fl.SketchfabConnector().enabled, "без ключа — увімкнені одразу, з ключем — після налаштування")
@@ -1882,5 +1882,32 @@ ok(_byk["idea"].kind == _LNG and _byk["title"].kind == _TXT and _byk["owner"].ki
 ok(_byk["genre"].kind == _CH and len(_byk["genre"].choices) > 0, "наявні списки (жанр) не зламані")
 _pd = Path("haviton/ui/passport_dialog.py").read_text(encoding="utf-8")
 ok("w.setEditable(True)        # вибрати назву з «Джерела задуму»" in _pd, "SOURCE редагований (вибрати або вписати)")
+
+# --- оновлення: стара/зайнята .part не ламає завантаження ---
+import hashlib as _hl
+from haviton.core import updater as _upd
+_data = b"HAVITON-INSTALLER-BYTES"
+class _Resp(_io.BytesIO):
+    headers = {"Content-Length": str(len(_data))}
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+_u = _upd.Update(build=999, tag="build-999", title="Haviton 999", url="http://example/HavitonSetup.exe",
+                 size=len(_data), sha256=_hl.sha256(_data).hexdigest())
+import tempfile as _tf
+from pathlib import Path as _P
+_folder = _P(_tf.mkdtemp())
+(_folder / "HavitonUpdate").mkdir()
+(_folder / "HavitonUpdate" / "HavitonSetup_build-999.part").write_bytes(b"stale-leftover")  # залишок
+_orig_open = _upd.urlopen
+_upd.urlopen = lambda *a, **k: _Resp(_data)
+try:
+    _got = _upd.download(_u, folder=_folder)
+    ok(_got.read_bytes() == _data, "стара .part прибирається, завантаження завершується")
+finally:
+    _upd.urlopen = _orig_open
+_us = (_P(_upd.__file__)).read_text(encoding="utf-8")
+ok("part.unlink(missing_ok=True)" in _us and "{os.getpid()}.part" in _us, "завантажувач: прибирання + унікальне ім'я при блокуванні")
+_mws = Path("haviton/ui/main_window.py").read_text(encoding="utf-8")
+ok("self._update_busy = True" in _mws and 'getattr(self, "_update_busy", False)' in _mws, "захист від двох перевірок оновлення")
 
 print(f"ЯДРО OK: перевірок {checks}")

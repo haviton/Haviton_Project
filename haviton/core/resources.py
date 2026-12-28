@@ -271,8 +271,8 @@ def game_items(root: Path) -> list[dict]:
     """Усі ресурси гри з титрів (assets/credits.json) з поясненням, для чого кожен і який ключ потреби."""
     from .agent import MODEL_NOTES, SKY_NOTES, SOUND_NOTES, TEXTURE_NOTES
     root = Path(root)
-    credits, _n = safe_io.read_json(root / "assets" / "credits.json", default=None)
-    credits = credits if isinstance(credits, list) else []
+    credit_rows, _n = safe_io.read_json(root / "assets" / "credits.json", default=None)
+    credit_rows = credit_rows if isinstance(credit_rows, list) else []
 
     def jl(rel):
         d, _x = safe_io.read_json(root / rel, default=None)
@@ -281,7 +281,7 @@ def game_items(root: Path) -> list[dict]:
     tex, snd, sky, mdl = jl(TEXTURE_NOTES), jl(SOUND_NOTES), jl(SKY_NOTES), jl(MODEL_NOTES)
     picked = {v.get("applied"): k for k, v in load(root)["choices"].items() if isinstance(v, dict) and v.get("applied")}
     out = []
-    for c in credits:
+    for c in credit_rows:
         f = str(c.get("file", ""))
         if not f or not (root / f).exists():
             continue

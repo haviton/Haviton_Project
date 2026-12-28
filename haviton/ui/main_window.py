@@ -144,6 +144,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(1200, self._startup_readiness)
         # автоматичні оновлення: Haviton (з GitHub) і джерела задуму — за 8 с після запуску, потім кожні 6 год
         self._update_ready = None
+        self._update_busy = False     # щоб дві перевірки оновлення не качали в той самий файл
         self._auto_timer = QTimer(self)
         self._auto_timer.timeout.connect(self._auto_updates)
         self._auto_timer.start(6 * 3600 * 1000)
@@ -1123,13 +1124,20 @@ class MainWindow(QMainWindow):
         if self._update_ready:
             self._offer_install()
             return
+        if getattr(self, "_update_busy", False):   # уже перевіряю/качаю — не запускати другу перевірку
+            if manual:
+                QMessageBox.information(self, APP_NAME, "Перевірка оновлення вже триває…")
+            return
+        self._update_busy = True
 
         def found(upd, err):
             if err:
+                self._update_busy = False
                 if manual:
                     QMessageBox.information(self, APP_NAME, f"Не вдалося перевірити оновлення: {err}")
                 return
             if not updater.newer(upd, BUILD):
+                self._update_busy = False
                 if manual:
                     QMessageBox.information(self, APP_NAME, f"У вас найновіша збірка ({BUILD}).")
                 return
@@ -1139,6 +1147,7 @@ class MainWindow(QMainWindow):
         run_bg(updater.latest, found)
 
     def _downloaded(self, upd, path, err, manual):
+        self._update_busy = False
         if err:
             self._append_log(f"⇣ Оновлення не завантажилося: {err}")
             if manual:
