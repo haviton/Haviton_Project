@@ -79,12 +79,15 @@ class PassportDialog(QDialog):
         buttons = QHBoxLayout()
         btn_save = QPushButton("Зберегти")
         btn_save.clicked.connect(self._save)
+        btn_export = QPushButton("Експорт .txt")
+        btn_export.clicked.connect(self._export_txt)
         self.btn_approve = QPushButton("✓  Затвердити паспорт")
         self.btn_approve.setObjectName("primary")
         self.btn_approve.clicked.connect(self._approve)
         btn_close = QPushButton("Закрити")
         btn_close.clicked.connect(self._close)
         buttons.addWidget(btn_save)
+        buttons.addWidget(btn_export)
         buttons.addStretch()
         buttons.addWidget(self.btn_approve)
         buttons.addWidget(btn_close)
@@ -275,6 +278,51 @@ class PassportDialog(QDialog):
             self.status.setText("Обов'язкові поля заповнено. Порожні поля агент запропонує сам на етапі «Задум».")
         else:
             self.status.setText("Бракує: " + ", ".join(self.passport.missing_quick()))
+
+    def _export_txt(self) -> None:
+        """Вивантажити весь паспорт у читабельний .txt (поточні значення з екрана)."""
+        from pathlib import Path
+
+        from ..core.passport import DONE_CRITERIA, SECTIONS
+        vals = dict(self.passport.values)          # поточні значення з віджетів, без зміни стану
+        for key, w in self.widgets.items():
+            if isinstance(w, QPlainTextEdit):
+                vals[key] = w.toPlainText().strip()
+            elif isinstance(w, QComboBox):
+                vals[key] = w.currentText().strip()
+            elif isinstance(w, QLineEdit):
+                vals[key] = w.text().strip()
+        title = (vals.get("title") or "Паспорт гри").strip()
+        lines = [f"ПАСПОРТ ГРИ: {title}", "=" * 44, ""]
+        if self.passport.approved and self.passport.approved_at:
+            lines += [f"Затверджено: {self.passport.approved_at.replace('T', ' ')}", ""]
+        for sec in SECTIONS:
+            body = []
+            for f in sec.fields:
+                v = vals.get(f.key) or self.auto_values.get(f.key, "")
+                if v:
+                    body.append(f"  {f.label}: {v}")
+            if body:
+                lines.append(sec.title.upper())
+                lines += body
+                lines.append("")
+        done = [c for c in DONE_CRITERIA if self.passport.criteria.get(c)]
+        if done or (getattr(self.passport, "extra_criteria", "") or "").strip():
+            lines.append("КРИТЕРІЇ «ГОТОВО»")
+            lines += [f"  ✓ {c}" for c in done]
+            if (self.passport.extra_criteria or "").strip():
+                lines.append(f"  + {self.passport.extra_criteria.strip()}")
+            lines.append("")
+        safe = "".join(ch if ch.isalnum() or ch in " _-()" else "_" for ch in title) or "passport"
+        path, _ = QFileDialog.getSaveFileName(self, "Зберегти паспорт", safe + ".txt",
+                                              "Текстові файли (*.txt)")
+        if not path:
+            return
+        try:
+            Path(path).write_text("\n".join(lines), encoding="utf-8")
+            self.status.setText(f"Паспорт експортовано: {path}")
+        except OSError as e:
+            QMessageBox.warning(self, "Паспорт гри", f"Не вдалося зберегти файл: {e}")
 
     def _save(self) -> None:
         self._refresh()

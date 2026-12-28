@@ -133,6 +133,15 @@ dlg.rb_quick.setChecked(True)
 dlg._approve()
 assert win.orc.passport.values.get("source") == "Книга Стівенсона", "поле загубилося при перемиканні режиму"
 assert win.orc.passport.approved, "паспорт не затверджено"
+# Експорт паспорта у .txt
+import tempfile as _tf
+from PySide6.QtWidgets import QFileDialog as _QFD
+_txt = os.path.join(_tf.gettempdir(), "pasport_export_test.txt")
+_QFD.getSaveFileName = staticmethod(lambda *a, **k: (_txt, "txt"))
+dlg._export_txt()
+assert os.path.exists(_txt), "експорт паспорта .txt не створив файл"
+_body = open(_txt, encoding="utf-8").read()
+assert "ПАСПОРТ ГРИ:" in _body and "Книга Стівенсона" in _body, "у .txt є заголовок і значення полів"
 dlg._close()
 
 win.refresh_all()
