@@ -507,7 +507,7 @@ func _build_world() -> void:
 	pm.size = Vector2(80, 80)
 	floor_mesh.mesh = pm
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.32, 0.36, 0.30)
+	m.albedo_color = Color(0.34, 0.52, 0.26)
 	m.roughness = 1.0
 	floor_mesh.material_override = m
 	floor_body.add_child(floor_mesh)
@@ -623,7 +623,7 @@ func _apply_floor(path: String) -> void:
 	if not _apply_tex(m, path, 0.25):
 		m.albedo_texture = null
 		m.normal_enabled = false
-		m.albedo_color = Color(0.32, 0.36, 0.30)
+		m.albedo_color = Color(0.34, 0.52, 0.26)
 		m.uv1_triplanar = false
 		m.uv1_world_triplanar = false
 
@@ -1044,8 +1044,6 @@ func _dress_level(lv: Dictionary, objects: Array, farea) -> void:
 	var has_zones := typeof(zones_raw) == TYPE_ARRAY and not (zones_raw as Array).is_empty()
 	if not floor_mesh or not floor_mesh.visible:
 		return
-	if kind == "" and not has_zones:
-		return
 	var bounds := Rect2()
 	var first := true
 	var blocked := []
@@ -1068,7 +1066,15 @@ func _dress_level(lv: Dictionary, objects: Array, farea) -> void:
 				Vector2(float(farea[2]) - float(farea[0]), float(farea[3]) - float(farea[1]))).grow(0.3))
 	var q := int(settings.get("quality", 1))
 	var seed := 1000 + level_index * 31
-	if has_zones:                        # кожна сцена — своя зона зі своїм середовищем уздовж шляху
+	var base_kind := kind if kind != "" else "clearing"
+	# розсип по ВСІЙ видимій землі (а не лише смугою навколо об'єктів) — щоб не було порожніх країв
+	var ground := bounds.grow(8.0)
+	if floor_mesh.mesh is PlaneMesh:
+		var fs: Vector2 = (floor_mesh.mesh as PlaneMesh).size
+		ground = Rect2(floor_mesh.position.x - fs.x * 0.5, floor_mesh.position.z - fs.y * 0.5, fs.x, fs.y)
+	_tint_floor(base_kind)               # земля — під колір трави свого середовища
+	add_child(Dress.scatter(base_kind, ground, blocked, q, seed))
+	if has_zones:                        # дерева й кущі вздовж шляху — для різноманіття
 		var zi := 0
 		for z in (zones_raw as Array):
 			if typeof(z) != TYPE_DICTIONARY:
@@ -1080,14 +1086,22 @@ func _dress_level(lv: Dictionary, objects: Array, farea) -> void:
 				ctr = Vector2(float(cc[0]), float(cc[1]))
 			var rr := float(z.get("r", 10.0))
 			var env := str(z.get("env", "clearing"))
-			var rect := Rect2(ctr - Vector2(rr, rr), Vector2(rr * 2.0, rr * 2.0))
-			add_child(Dress.scatter(env, rect, blocked, q, seed + zi * 17))
 			add_child(Dress.zone_trees(env, ctr, rr, blocked, q, seed + zi * 17))
 			zi += 1
-		add_child(Dress.horizon(kind if kind != "" else "forest", bounds, q, seed))
+	else:
+		add_child(Dress.zone_trees(base_kind, ground.get_center(), minf(ground.size.x, ground.size.y) * 0.5,
+				blocked, q, seed))
+	add_child(Dress.horizon(base_kind, ground, q, seed))
+
+
+func _tint_floor(kind: String) -> void:
+	## Підлога (земля) набуває кольору трави свого середовища — щоб не була сірим «папером». Текстуру не чіпаємо.
+	if not floor_mesh:
 		return
-	add_child(Dress.scatter(kind, bounds, blocked, q, seed))
-	add_child(Dress.horizon(kind, bounds, q, seed))
+	var m := floor_mesh.material_override as StandardMaterial3D
+	if not m or m.albedo_texture != null:
+		return
+	m.albedo_color = (Dress._palette(kind).get("grass", Color(0.36, 0.6, 0.26)) as Color).darkened(0.12)
 
 
 func _start_level() -> int:

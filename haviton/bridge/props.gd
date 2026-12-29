@@ -549,6 +549,32 @@ static func make_prop(shape: String, o: Dictionary) -> Node3D:
 			for b in [[-0.22, -0.1, 0.0, 0.34], [0.22, -0.05, 0.1, 0.3], [0.0, 0.08, -0.12, 0.32]]:
 				var r := float(b[3]) * size.x
 				root.add_child(part(ball(r), green, Vector3(float(b[0]) * size.x, float(b[1]) * size.y, float(b[2]) * size.z)))
+		"house":
+			var wall := col if col.a > 0.0 else Color(0.90, 0.82, 0.66)   # мазана стіна / зруб
+			var wh := size.y * 0.62
+			var wm := BoxMesh.new()
+			wm.size = Vector3(size.x, wh, size.z)
+			root.add_child(part(wm, wall, Vector3(0, -size.y * 0.5 + wh * 0.5, 0)))
+			var roof := CylinderMesh.new()                 # чотирисхилий дах (піраміда на 4 грані)
+			roof.top_radius = 0.0
+			roof.bottom_radius = maxf(size.x, size.z) * 0.74
+			roof.height = size.y * 0.42
+			roof.radial_segments = 4
+			var roof_mi := part(roof, Color(0.55, 0.28, 0.2), Vector3(0, -size.y * 0.5 + wh + size.y * 0.21, 0))
+			roof_mi.rotation = Vector3(0, PI * 0.25, 0)
+			root.add_child(roof_mi)
+			var dm := BoxMesh.new()                        # двері (до гравця, −Z)
+			dm.size = Vector3(size.x * 0.22, wh * 0.6, 0.08)
+			root.add_child(part(dm, Color(0.35, 0.22, 0.14), Vector3(0, -size.y * 0.5 + wh * 0.3, -size.z * 0.5)))
+			for sx in [-1.0, 1.0]:                          # вікна
+				var win := BoxMesh.new()
+				win.size = Vector3(size.x * 0.16, wh * 0.26, 0.06)
+				root.add_child(part(win, Color(0.6, 0.78, 0.9),
+						Vector3(sx * size.x * 0.28, -size.y * 0.5 + wh * 0.58, -size.z * 0.5)))
+			var chim := BoxMesh.new()                      # комин
+			chim.size = Vector3(size.x * 0.1, size.y * 0.28, size.z * 0.1)
+			root.add_child(part(chim, Color(0.5, 0.3, 0.25),
+					Vector3(size.x * 0.25, -size.y * 0.5 + wh + size.y * 0.32, size.z * 0.2)))
 		"character":
 			root.free()
 			var feat: Dictionary = o.get("human", {}) if o.get("human") is Dictionary else {}

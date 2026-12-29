@@ -5,7 +5,7 @@ extends RefCounted
 
 const Props = preload("res://haviton/props.gd")
 
-const DENSITY := [0.35, 0.7, 1.0]         # якість графіки 0/1/2 — скільки розсипу (планшет — менше)
+const DENSITY := [0.8, 1.1, 1.4]          # якість графіки 0/1/2 — скільки розсипу (трава — дешевий MultiMesh, тож і на планшеті густо)
 
 
 static func floor_patch(area: Array, mat: Material) -> MeshInstance3D:

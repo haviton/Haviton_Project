@@ -28,7 +28,7 @@ class BudgetStop(Exception):
 MAX_TOKENS = 6000          # перший запит
 MAX_TOKENS_CAP = 16000     # якщо відповідь обрізано — повторюємо з більшим лімітом, але не вище цього
 
-SHAPES = {"box", "sphere", "cylinder", "capsule", "plane", "tree", "pine", "rock", "bush", "character", "animal"}
+SHAPES = {"box", "sphere", "cylinder", "capsule", "plane", "tree", "pine", "rock", "bush", "character", "animal", "house"}
 # Тварини, яких гра малює сама (props.gd); українські й англійські назви → вид
 ANIMALS = {"rabbit", "fox", "wolf", "dog", "cat", "bear", "deer", "horse", "cow", "pig", "sheep", "mouse", "squirrel",
            "hedgehog", "frog", "bird", "duck", "chicken"}
@@ -2599,7 +2599,12 @@ class Agent:
                 rel_sc = sp.relative_to(godot_dir.resolve()).as_posix() if sp else ""
                 if rel_sc in scripts:
                     extra["script"] = "res://" + rel_sc
-            if not o.get("asset") and role not in ("ground", "terrain", "water", "goal", "pickup"):
+            _nm = str(o.get("name") or extra.get("name") or oid).lower()
+            if any(k in _nm for k in ("хат", "будин", "хатк", "хатин", "cottage", "house", "izba", "cabin")):
+                o = dict(o, shape="house")         # хату будуємо власною надійною фігурою, а не крихкою моделлю
+                o.pop("asset", None)
+            if not o.get("asset") and o.get("shape") != "house" \
+                    and role not in ("ground", "terrain", "water", "goal", "pickup"):
                 auto = self._model_for(s, o)       # ШІ дав фігуру, а модель для цього є — ставимо модель
                 if auto:
                     o = dict(o, asset=auto)
