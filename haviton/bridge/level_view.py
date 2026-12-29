@@ -52,7 +52,8 @@ def view_commands(level: dict, godot_dir: Path) -> list[dict]:
         asset = str(o.get("asset", ""))
         if asset.startswith("res://"):
             cmds.append({"cmd": "spawn_model", "id": oid, "position": pos,
-                         "path": str(Path(godot_dir) / asset[len("res://"):])})
+                         "path": str(Path(godot_dir) / asset[len("res://"):]),
+                         "smooth": str(o.get("role", "")) in ("player", "npc", "enemy", "boss", "critter")})
             continue
         cmd = {"cmd": "spawn_shape", "id": oid, "shape": str(o.get("shape", "box")),
                "size": [float(v) for v in (o.get("size") or [1, 1, 1])[:3]], "position": pos}

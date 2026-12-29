@@ -277,6 +277,47 @@ func _handle(cmd: Dictionary) -> void:
 			_send({"type": "error", "message": "Невідома команда: %s" % str(cmd.get("cmd", ""))})
 
 
+func _smooth_mesh(mesh: Mesh) -> ArrayMesh:
+	## Згладжене затінення: усереднюємо нормалі у спільних вершинах — low-poly виглядає обтічніше.
+	var out := ArrayMesh.new()
+	for s in mesh.get_surface_count():
+		if mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
+			return null
+		var arr: Array = mesh.surface_get_arrays(s)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var norms = arr[Mesh.ARRAY_NORMAL]
+		var mat := mesh.surface_get_material(s)
+		if norms == null or verts.size() == 0 or norms.size() != verts.size():
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		else:
+			var acc := {}
+			for i in verts.size():
+				var v: Vector3 = verts[i]
+				var k := "%d_%d_%d" % [roundi(v.x * 1000.0), roundi(v.y * 1000.0), roundi(v.z * 1000.0)]
+				acc[k] = acc.get(k, Vector3.ZERO) + norms[i]
+			var nn := PackedVector3Array()
+			nn.resize(verts.size())
+			for i in verts.size():
+				var v: Vector3 = verts[i]
+				var k := "%d_%d_%d" % [roundi(v.x * 1000.0), roundi(v.y * 1000.0), roundi(v.z * 1000.0)]
+				var g: Vector3 = acc[k]
+				nn[i] = g.normalized() if g.length() > 0.0001 else norms[i]
+			arr[Mesh.ARRAY_NORMAL] = nn
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		if mat:
+			out.surface_set_material(out.get_surface_count() - 1, mat)
+	return out
+
+
+func _smooth_tree(node: Node) -> void:
+	for mi in node.find_children("*", "MeshInstance3D", true, false):
+		var m: Mesh = (mi as MeshInstance3D).mesh
+		if m:
+			var sm := _smooth_mesh(m)
+			if sm and sm.get_surface_count() == m.get_surface_count():
+				(mi as MeshInstance3D).mesh = sm
+
+
 func _spawn(cmd: Dictionary) -> void:
 	var path := str(cmd.get("path", ""))
 	var id := str(cmd.get("id", path))
@@ -291,6 +332,8 @@ func _spawn(cmd: Dictionary) -> void:
 	if node == null:
 		_send({"type": "error", "message": "Модель порожня: %s" % path})
 		return
+	if bool(cmd.get("smooth", false)) and node is Node3D:    # персонажів показуємо згладженими
+		_smooth_tree(node)
 	if models.has(id):
 		models[id].queue_free()
 	var p = cmd.get("position", [0, 0, 0])

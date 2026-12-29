@@ -1785,6 +1785,14 @@ with _tf.TemporaryDirectory() as _scd:
     ok(_bbl.scenario_pending(_scr) and _agsc._scenario_gate(_sst) is None, "перемикач вимкнено — зупинки сценарію нема")
 _cfgs["stop_at_stages"] = False; config.save(_cfgs)
 
+# --- згладження: органічні моделі позначаються smooth, тверді — ні ---
+from haviton.bridge import level_view as _lv
+_cmds = _lv.view_commands({"objects": [
+    {"id": "vovk", "role": "enemy", "asset": "res://assets/wolf/wolf.glb"},
+    {"id": "hata", "role": "obstacle", "asset": "res://assets/house/house.glb"}]}, _P("/tmp"))
+_sm = {c["id"]: c.get("smooth") for c in _cmds if c.get("cmd") == "spawn_model"}
+ok(_sm.get("vovk") is True and _sm.get("hata") is False, f"персонаж → smooth, ящик/хата → ні ({_sm})")
+
 # --- живі індикатори роз'ємів (🔵 працює зараз) ---
 from haviton.core.orchestrator import Orchestrator as _Orc
 import time as _tm
