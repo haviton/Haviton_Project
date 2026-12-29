@@ -29,7 +29,7 @@ MAX_TOKENS = 6000          # перший запит
 MAX_TOKENS_CAP = 16000     # якщо відповідь обрізано — повторюємо з більшим лімітом, але не вище цього
 
 SHAPES = {"box", "sphere", "cylinder", "capsule", "plane", "tree", "pine", "rock", "bush", "character", "animal", "house",
-          "kolobok", "fence", "well", "gate", "basket", "path", "hidden", "stove", "table", "bench", "jug", "chest", "window", "towel", "sack", "bed"}
+          "kolobok", "fence", "well", "gate", "basket", "path", "hidden", "stove", "table", "bench", "jug", "chest", "window", "towel", "sack", "bed", "sculpt"}
 # Тварини, яких гра малює сама (props.gd); українські й англійські назви → вид
 ANIMALS = {"rabbit", "fox", "wolf", "dog", "cat", "bear", "deer", "horse", "cow", "pig", "sheep", "mouse", "squirrel",
            "hedgehog", "frog", "bird", "duck", "chicken"}
@@ -302,6 +302,33 @@ def _zone_layout(objects: list, scen: list[dict], manual: dict, chapter: int) ->
         elif r == "goal":
             o["position"] = [0.0, py(o, 1.5), -round(end_z, 2)]
     return zones
+
+
+def _sculpt_prompt(s: dict, desc: str, need: list[dict]) -> str:
+    """Запит до ШІ: описати фігури рецептами скульптора (sculpt.py)."""
+    listing = "\n".join(f'- "{m["key"]}" — {m["name"]} (роль {m["role"]}, приблизний розмір {m["size"]} м)' for m in need)
+    return (
+        "[[stage:sculpt]] Ти — скульптор ігрових фігур. Опиши кожну річ чи героя рецептом із простих об'ємів. Відповідай ЛИШЕ JSON:\n"
+        '{"recipes": {"ключ зі списку": {"colors": {"a": "#8a5a33", "b": "#e6c23a"}, "parts": [ ... ]}}}\n'
+        "Координати в метрах: y = 0 — земля, x — вправо, перед фігури дивиться в бік −z. Частини (поле s):\n"
+        '- {"s":"box","at":[x,y,z центр],"size":[ш,в,г],"rot":[градуси x,y,z],"bevel":0.03,"color":"a"}; так само cylinder, cone, pyramid, prism (двосхилий '
+        "дах, гребінь уздовж x), ball (еліпсоїд);\n"
+        '- {"s":"tube","path":[[x,y,z],...],"r":0.1,"r2":0.05,"color":"a"} — гнучка трубка: шия, хвіст, рука, гілка, мотузка;\n'
+        '- {"s":"torus","at":[...],"r":0.5,"r2":0.05} — кільце, лежить горизонтально; {"s":"plate","points":[[x,y],...],"at":[...],"thick":0.04} — пласка '
+        "деталь за контуром у площині XY: крило, вітрило, плавник.\n"
+        'Додатково: "join":"b" — м\'які частини (ball, tube) з однаковим join зливаються в одне гладке тіло (для живих істот — обов\'язково); '
+        '"mirror":true — дзеркальна копія по x (пиши лише праву сторону, x > 0); "repeat":{"n":8,"ring":true} — по колу навколо осі y, або '
+        '{"n":5,"step":[dx,dy,dz]}; "glow":true — світиться; "bone":"leg_r" / "arm_r" — рухома нога чи рука (з mirror ліва з\'явиться сама; у '
+        "чотирилапих передні лапи — arm_r, задні — leg_r).\n"
+        "ЯКІСТЬ: 12–45 частин на фігуру, 3–6 кольорів, упізнаваний силует, правильні пропорції, дрібні деталі, з яких видно, що це саме та річ за "
+        "твором. Живим — очі (білок, зіниця, блиск), ніс, рот. Частини мають торкатися одна одної, нічого не висить у повітрі. Стиль — м'яка "
+        "казкова іграшка, не реалізм.\n"
+        'Приклад (пташка): {"colors":{"a":"#d8322c","b":"#f0b83a","w":"#ffffff","k":"#14110f"},"parts":[{"s":"ball","at":[0,0.42,0],"size":[0.3,0.48,0.32],'
+        '"color":"a","join":"b"},{"s":"ball","at":[0,0.72,-0.03],"size":[0.26,0.26,0.28],"color":"a","join":"b"},{"s":"cone","at":[0,0.69,-0.2],"size":'
+        '[0.1,0.16,0.1],"rot":[-100,0,0],"color":"b"},{"s":"ball","at":[0.09,0.76,-0.12],"size":[0.07,0.08,0.06],"color":"k","mirror":true},{"s":"tube",'
+        '"path":[[0.07,0.2,0],[0.07,0.02,-0.03]],"r":0.025,"color":"b","bone":"leg_r","mirror":true}]}\n\n'
+        f"Твір: {s.get('title', '')}\nРівень: {desc[:800]}\n\nЩо зліпити:\n{listing}"
+    )
 
 
 def _levels_rule(s: dict, n: int) -> str:
@@ -1057,6 +1084,9 @@ class Agent:
             '(лише для ОСТАННЬОГО рівня розділу), "hearts": 3, "weather": "none|rain|snow", "day_cycle": 0, '
             '"quest_steps": [{"text": "Знайди 3 моркви", "item": "Морква", "count": 3}, {"text": "Поговори з бабусею", '
             '"talk": "Бабуся"}, {"text": "Прожени вовка", "defeat": "Вовк"}] (необов’язково), '
+            '"look": {"world": "village|meadow|forest|castle|city|sea|desert|jungle|mountain|swamp|cave|underwater|winter|space", "ground": "#rrggbb", '
+            '"ground2": "#rrggbb", "path": "#rrggbb", "sky": "#rrggbb", "horizon": "#rrggbb"} (world — ОБОВ’ЯЗКОВО: де відбувається саме цей рівень; '
+            'кольори — лише якщо твір вимагає незвичних, напр. червона планета), '
             '"notes": "що зроблено", "objects": [{"id": "унікальна_назва", "role": "player|enemy|boss|goal|pickup|hazard|'
             'ground|obstacle|decor|terrain|water|npc|item|checkpoint|critter", "shape": "box|sphere|cylinder|capsule|plane|tree|pine|rock|bush|'
             'character|animal|house|fence|well|gate|path", "size": [x, y, z], "color": "#rrggbb", '
@@ -1103,13 +1133,17 @@ class Agent:
             "МАТЕРІАЛИ: id фігур пиши словами, з яких видно матеріал (stina_liva, pich, pryzba, dakh, lava, stil, "
             "skrynia, tyn, vorota, kamin, kolodiaz) — гра сама вкриє їх побілкою, деревом, соломою чи каменем. "
             "Траву, квіти, камінці, гаї, пагорби й село на обрії гра розсипає сама — не став їх сотнями.\n"
-            "ГОТОВІ ФІГУРИ СЕЛА (гра малює їх гарно й детально — НЕ складай їх із коробок і не добирай моделей): house — ціла хата зі "
+            "БУДЬ-ЯКИЙ ТВІР: світ рівня бери з твору, а не з українського села. Гра сама будує землю, рослини, небо й обрій за look.world (вулиця з "
+            "будинками, острів і море, печера, поверхня планети…). Кожну важливу річ і героя твору постав ОКРЕМИМ об'єктом зі зрозумілою назвою "
+            "в name українською (Корабель, Дракон, Телескоп, Машина часу) і правдивим size — програма сама виліпить фігуру за назвою; не складай "
+            "річ із коробок. Нелюдських персонажів (робот, дракон, привид, лев) називай своїм словом у name.\n"
+            "ГОТОВІ ФІГУРИ СЕЛА — лише для сільських творів (гра малює їх гарно й детально — НЕ складай їх із коробок і не добирай моделей): house — ціла хата зі "
             "стріхою, вікнами й дверима (size напр. [7, 4.6, 5]; style: khata|wood|shed — біла хата, зруб, хлів чи курник), fence — "
             "плетений тин (size [довжина, 1.1, 0.2] або [0.2, 1.1, довжина]), well — криниця з дашком [1.4, 2.4, 1.4], gate — ворота "
             "[2.6, 2.6, 0.8], path — ґрунтова стежка: \"points\": [[x, z], [x, z], …] від старту до цілі з 2–4 лагідними поворотами, "
             "\"size\": [2.2, 0.02, 2.2]. Дерева: tree|pine|bush, вид — у полі species: tree|birch|poplar|apple|willow|pine.\n"
-            "КОМПОЗИЦІЯ: світ — не рядок на одній лінії. Герой починає біля свого дому (хата за 6–8 м збоку від старту, тин, криниця, "
-            "яблуня, лава, кури), далі стежка веде від сцени до сцени. Біля кожної зустрічі — свій куточок за твором: заєць — у траві біля "
+            "КОМПОЗИЦІЯ: світ — не рядок на одній лінії. Герой починає там, де починається твір (у сільській казці: хата за 6–8 м збоку від старту, тин, "
+            "криниця, яблуня, лава, кури; у морській — пристань і корабель; у міській — будинок, лавка, ліхтар), далі стежка веде від сцени до сцени. Біля кожної зустрічі — свій куточок за твором, напр.: заєць — у траві біля "
             "кущів, вовк — на узліссі між ялинами, ведмідь — біля поваленого дерева чи малинника, лисиця — на галявині з пеньком. "
             "Об'єкти кожного куточка став групою за 3–9 м від стежки по обидва її боки, різного розміру; на самій стежці — нічого.\n"
             "ПОВЕДІНКА: щоб об'єкт щось робив (обертався, рухався, відчинявся, переслідував героя), напиши скрипт і "
@@ -2104,6 +2138,35 @@ class Agent:
             path.write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
         return log
 
+    def _sculpt_missing(self, s: dict, lvl: dict, desc: str) -> tuple[dict, tuple[int, int]]:
+        """Скульптор: для названих речей і героїв, яких немає в бібліотеці фігур, ШІ описує форму з простих об'ємів,
+        а програма ліпить її сама. Один запит на рівень; готові рецепти лишаються в design/sculpt.json."""
+        import copy
+
+        from . import casting, sculpt
+        root = Path(s["root"])
+        own = casting.own_recipes(root)
+        probe = copy.deepcopy(lvl)                    # пробне розпізнавання: що лишиться коробкою?
+        casting.recast(probe, casting.manual_ids(root), None, root / "godot", s.get("title", "") + "\n" + desc, own)
+        need = [m for m in casting.missing(probe) if m["key"] not in own]
+        if not need:
+            return own, (0, 0)
+        self._say("Будівництво · скульптор ліпить: " + ", ".join(m["name"] for m in need[:6]) + ("…" if len(need) > 6 else ""))
+        ok, text, used = self._ask(s, _sculpt_prompt(s, desc, need))
+        if not ok:
+            return own, used                          # без ШІ гра однаково збереться — річ лишиться простою фігурою
+        data = _json_from(text)
+        got = data.get("recipes") if isinstance(data, dict) else None
+        for k, v in (got or {}).items() if isinstance(got, dict) else []:
+            key = str(k).lower().strip()
+            if key in {m["key"] for m in need} and sculpt.clean(v):
+                own[key] = sculpt.clean(v)
+        for m in need:                                # чого ШІ не описав — удруге не питаємо
+            own.setdefault(m["key"], {})
+        (root / "design").mkdir(parents=True, exist_ok=True)
+        safe_io.write_text(root / "design" / "sculpt.json", json.dumps(own, ensure_ascii=False))
+        return own, used
+
     def _gate_stamp(self, s: dict) -> str:
         """Мітка зупинок: та сама, доки будуємо цей розділ на цьому колі (переживає перерви й відновлення)."""
         return f"{s.get('design_file', '')}|розділ {s.get('chapter', 1)}|коло {s.get('lap', 1)}"
@@ -2322,7 +2385,12 @@ class Agent:
                 if _zn:
                     lvl["zones"] = _zn
             from . import casting          # хата, тин, криниця, стежка, герої твору — власними фігурами; дорога через усі сцени
-            made = casting.recast(lvl, casting.manual_ids(Path(s["root"])), casting.moved_ids(Path(s["root"])))
+            if isinstance(data.get("look"), dict):
+                lvl["look"] = {k: v for k, v in data["look"].items() if isinstance(v, str)}
+            own, (a, b) = self._sculpt_missing(s, lvl, str(desc))
+            tin, tout = tin + a, tout + b
+            made = casting.recast(lvl, casting.manual_ids(Path(s["root"])), casting.moved_ids(Path(s["root"])), godot_dir,
+                                  "\n".join([s.get("title", ""), str(desc), s.get("design_text", "")]), own)
             if made:
                 self._say(f"Будівництво · рівень {offset + li}: {made} об'єктів — власними фігурами за твором")
             if clean:

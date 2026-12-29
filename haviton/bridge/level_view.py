@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-EXTRA = ("role", "height", "seed", "roughness", "deep", "name", "kind", "human", "species", "style", "mat", "points")
+EXTRA = ("role", "height", "seed", "roughness", "deep", "name", "kind", "human", "species", "style", "mat", "points", "file", "turn", "afloat")
 
 
 def load_levels(godot_dir: Path) -> list[dict]:
@@ -48,8 +48,8 @@ def view_commands(level: dict, godot_dir: Path) -> list[dict]:
     cmds: list[dict] = [{"cmd": "clear"}]
     playable = any(o.get("role") == "goal" for o in objects) and len(objects) > 3
     if playable:     # надворі: земля, трава, село — як у грі
-        keys = ("id", "name", "role", "shape", "size", "position", "style", "height", "seed", "roughness", "points")
-        cmds.append({"cmd": "world", "level": {k: level[k] for k in ("scatter", "zones", "room", "floor_area") if k in level},
+        keys = ("id", "name", "role", "shape", "size", "position", "style", "height", "seed", "roughness", "points", "afloat")
+        cmds.append({"cmd": "world", "level": {k: level[k] for k in ("scatter", "zones", "room", "floor_area", "look") if k in level},
                      "objects": [{k: o[k] for k in keys if k in o} for o in objects]})
     for o in objects:
         oid = str(o.get("id", "obj"))

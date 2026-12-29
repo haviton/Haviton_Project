@@ -579,6 +579,15 @@ func _mesh_for(o: Dictionary) -> Node3D:
 	var prop_shape := str(o.get("shape", "box"))
 	if prop_shape in ["house", "fence", "well", "gate", "basket"]:
 		return World.make_building(prop_shape, o, _face_of(o))
+	if prop_shape == "sculpt":                        # виліпила станція: корабель, дракон, ракета…
+		var sc := Props.sculpted(str(o.get("file", "")), _size(o).y, -_size(o).y * 0.5, Color.from_string(str(o.get("tint", "")), Color(0, 0, 0, 0)))
+		if sc:
+			if o.has("turn"):
+				var tw := Node3D.new()
+				sc.rotation.y = PI * 0.5 * float(o["turn"])
+				tw.add_child(sc)
+				return tw
+			return sc
 	if prop_shape in World.FURNITURE:
 		return World.make_furniture(prop_shape, o)
 	if str(o.get("mat", "")) != "" and prop_shape in ["box", "cylinder"] and World.ready():
@@ -722,6 +731,23 @@ func _collision_for(o: Dictionary) -> CollisionShape3D:
 			col.shape = tr
 		"hidden", "path":                              # коробки, які вже є частиною хати, землі чи криниці
 			return col
+		"sculpt":
+			if bool(o.get("walk", false)):               # міст, причал, палуба — ходимо по самій формі
+				var probe := Props.sculpted(str(o.get("file", "")), size.y, -size.y * 0.5)
+				if probe:
+					var faces := PackedVector3Array()
+					for mi in probe.find_children("*", "MeshInstance3D", true, false):
+						for v in (mi as MeshInstance3D).mesh.get_faces():
+							faces.append(Props._to_root(mi) * v)
+					probe.free()
+					var tri := ConcavePolygonShape3D.new()
+					tri.backface_collision = true
+					tri.set_faces(faces)
+					col.shape = tri
+					return col
+			var sb := BoxShape3D.new()
+			sb.size = Vector3(size.x * 0.86, size.y, size.z * 0.86)
+			col.shape = sb
 		"fence":
 			var fb := BoxShape3D.new()
 			fb.size = Vector3(maxf(size.x, 0.25), size.y, maxf(size.z, 0.25))
@@ -768,7 +794,9 @@ func _build_level() -> bool:
 	if day_cycle > 0.0 and lv.get("day_cycle", 0) is bool:
 		day_cycle = 240.0
 	_weather_kind = str(lv.get("weather", ""))
-	_apply_sky(str(lv.get("sky", "day")))
+	var own_sky := World.ready() and World.mood(env, sky_mat, sun, lv)     # космос, печера, дно моря мають своє небо
+	if not own_sky:
+		_apply_sky(str(lv.get("sky", "day")))
 	var farea = lv.get("floor_area", null)
 	if typeof(farea) == TYPE_ARRAY and farea.size() == 4 and str(lv.get("ground", "")) != "" and not World.ready():
 		_apply_floor(str(lv.get("ground", "")))      # хата без даху: довкола двір, підлога — лише в стінах
@@ -808,7 +836,7 @@ func _build_level() -> bool:
 	for o in objects:
 		var role := str(o.get("role", "obstacle"))
 		var pos := _pos(o)
-		if not _world.is_empty() and role in ["decor", "obstacle", "critter"] and pos.y - _size(o).y * 0.5 < 0.4:
+		if not _world.is_empty() and not bool(o.get("afloat", false)) and role in ["decor", "obstacle", "critter"] and pos.y - _size(o).y * 0.5 < 0.4:
 			pos.y += World.height(_world["plan"], pos.x, pos.z)         # дерево на пагорбі стоїть на пагорбі
 		var node: Node3D = null
 		match role:
@@ -879,7 +907,7 @@ func _build_level() -> bool:
 				_register_rig(evis, area, "enemy")
 			"npc":
 				var no: Dictionary = o.duplicate()
-				if not (o.has("asset") or str(o.get("shape", "")) in ["animal", "kolobok"]):
+				if not (o.has("asset") or str(o.get("shape", "")) in ["animal", "kolobok", "sculpt"]):
 					no["shape"] = "character"
 				no["color"] = str(o.get("color", "#3f7fd9"))
 				var nvis := _character_visual(no, false)
@@ -977,7 +1005,7 @@ func _build_level() -> bool:
 				node = h
 			"critter":                       # тварина-мешканець: сама блукає довкола, нікому не шкодить
 				var co: Dictionary = o.duplicate()
-				if str(co.get("shape", "")) != "animal" and not co.has("asset"):
+				if not str(co.get("shape", "")) in ["animal", "sculpt"] and not co.has("asset"):
 					co["shape"] = "animal"
 				var holder := Node3D.new()
 				var cvis := _character_visual(co, false)
@@ -1352,6 +1380,11 @@ func _character_visual(o: Dictionary, is_player: bool) -> Node3D:
 		var kn := Props.make_kolobok(kd, Color.from_string(str(o.get("color", "")), Color(0, 0, 0, 0)), -0.8 if is_player else -_size(o).y * 0.5)
 		if kn:
 			return kn
+	if shape == "sculpt":
+		var sh := clampf(_size(o).y, 0.3, 1.7) if is_player else _size(o).y
+		var sn := Props.sculpted(str(o.get("file", "")), sh, -0.8 if is_player else -_size(o).y * 0.5)
+		if sn:
+			return sn
 	if is_player and o.has("asset"):        # герой-модель: стоїть на дні капсули героя (0.8 м нижче центру)
 		var po: Dictionary = o.duplicate()
 		po["fit"] = false
@@ -1415,6 +1448,10 @@ func _animate_rigs(delta: float) -> void:
 			continue
 		if not rig.has_meta("humanoid"):
 			continue
+		if rig.has_meta("still"):                # без ніг (корабель, привид, риба): плавно погойдується
+			rig.position.y = sin(_anim_time * 1.8 + float(body.get_instance_id() % 7)) * 0.05 if r["kind"] != "decor" else 0.0
+			rig.rotation.z = sin(_anim_time * 1.3) * 0.03 * (1.0 + k_of(speed)) if r["kind"] != "decor" else 0.0
+			continue
 		if rig.has_meta("roll"):                 # Колобок котиться туди, куди їде; зупинився — показує обличчя
 			_roll_rig(r, rig, move, speed, air, delta)
 			continue
@@ -1450,6 +1487,10 @@ func _animate_rigs(delta: float) -> void:
 			if r["kind"] == "player" and is_instance_valid(r["rig"]) and r["rig"].has_meta("arm_r"):
 				var arm: Node3D = r["rig"].get_meta("arm_r")
 				arm.rotation.x = -2.4 * (_swing / 0.25)
+
+
+func k_of(speed: float) -> float:
+	return clampf(speed / 3.5, 0.0, 1.0) * 2.0
 
 
 func _roll_rig(r: Dictionary, rig: Node3D, move: Vector3, speed: float, air: bool, delta: float) -> void:
@@ -3762,7 +3803,20 @@ func _bot_input() -> Vector2:
 		if is_instance_valid(e["node"]) and e["node"].global_position.distance_to(player.global_position) < 1.6:
 			_attack()
 			break
-	var d: Vector3 = Basis(Vector3.UP, -cam_yaw) * (goal.global_position - player.global_position)
+	var aim := goal.global_position
+	if not _world.is_empty() and goal == goals[0]:        # дорогою, як людина: від повороту до повороту, а не навпростець крізь персонажів
+		var me := Vector2(player.global_position.x, player.global_position.z)
+		var g2 := Vector2(aim.x, aim.z)
+		var best := 1e9
+		for s in _world["plan"]["paths"]:
+			if float(s[2]) < 0.57:
+				continue
+			for p in [s[0], s[1]]:
+				var dm := me.distance_to(p)
+				if (p as Vector2).distance_to(g2) < me.distance_to(g2) - 1.2 and dm > 1.0 and dm < best:
+					best = dm
+					aim = Vector3(p.x, aim.y, p.y)
+	var d: Vector3 = Basis(Vector3.UP, -cam_yaw) * (aim - player.global_position)
 	if player.is_on_wall() and (player.is_on_floor() or water_depth > 0):
 		player.velocity.y = JUMP
 		play_sound("jump")

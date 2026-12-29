@@ -16,7 +16,7 @@ from skimage.measure import marching_cubes
 
 # палітра: номер кольору, який підставляє гра (props.gd → PAL)
 KEYS = ["skin", "hair", "cloth", "dark", "accent", "boots", "white", "black", "iris", "blush", "main", "light",
-        "deep", "nose", "horn", "trim"]
+        "deep", "nose", "horn", "trim", "hat", "metal", "stitch"]
 K = {k: i for i, k in enumerate(KEYS)}
 DETAIL = 0.48          # густота сітки: більше — гладкіше й важче
 
@@ -314,7 +314,7 @@ def human(name, H=1.6, head=1.0, fem=False, old=False, child=False):
                    cone((-w * .62, sh - .055, lean * .8), (w * .62, sh - .055, lean * .8), .078, .078),
                    *( () if child else (ell((0, sh - .17, lean - .07), (.125, .07, .085)),)), k=.05)
         bod = scaled(bod, (1, 1, .84))
-        m.add(bod, "white", key2="accent", mix=embroid(leg + .2, sh + .02), res=44)
+        m.add(bod, "white", key2="stitch", mix=embroid(leg + .2, sh + .02), res=44)
         hem = .13 if not child else .24
         top = leg + .20
         rr = .30 if not child else .22
@@ -350,7 +350,7 @@ def human(name, H=1.6, head=1.0, fem=False, old=False, child=False):
         if old:
             bod = join(bod, ell((0, leg + .15, -.055), (.13, .13, .12)), k=.06)
         bod = scaled(bod, (1, 1, .84))
-        m.add(bod, "cloth", key2="accent", mix=embroid(leg + .16, sh + .03), res=46)
+        m.add(bod, "cloth", key2="stitch", mix=embroid(leg + .16, sh + .03), res=46)
         r0 = .19 if not child else .14
         m.add(lathe([(leg - .10, r0 + .026), (leg + .03, r0), (leg + .1, r0 - .018)], sz=.86, folds=9, amp=.006),
               "cloth", key2="accent",
@@ -459,6 +459,49 @@ def human(name, H=1.6, head=1.0, fem=False, old=False, child=False):
         return np.maximum(np.maximum(cr(p), -crin(p)), (p[..., 1] - top) * .7)
     crown.box = cr.box
     m.add(crown, "horn", when="crown", res=64)
+    # убори інших епох і країн
+    hy = hc[1]
+    hz = lean + .01
+    tri = lathe([(hy + .10 * hs, .30 * hs), (hy + .125 * hs, .31 * hs), (hy + .15 * hs, .2 * hs)], c=(0, hz))
+
+    def tricorne(p):                                    # трикутка: криси загнуті трьома хвилями
+        a = np.arctan2(p[..., 0], -(p[..., 2] - hz))
+        r = np.sqrt(p[..., 0] ** 2 + (p[..., 2] - hz) ** 2)
+        q = p.copy()
+        q[..., 1] = p[..., 1] - .15 * hs * np.clip((r - .19 * hs) / (.12 * hs), 0, 1) * (.55 - .45 * np.cos(a * 3))
+        return tri(q) * .6
+    tricorne.box = (tri.box[0], tri.box[1] + V(0, .17 * hs, 0))
+    m.add(tricorne, "hat", key2="horn", mix=lambda v, n: (np.sqrt(v[:, 0] ** 2 + (v[:, 2] - hz) ** 2) > .295 * hs).astype(float), when="tricorne", res=80)
+    dome_ = ell(hp(0, .13, .01), (.212 * hs, .165 * hs, .212 * hs))
+    m.add(cut(dome_, ell(hp(0, -.30, 0), (2, .36 * hs, 2)), .01), "hat", when="tricorne", res=40)
+    hel = cut(cut(ell(hp(0, .045, .01), (.232 * hs, .25 * hs, .228 * hs)), ell(hp(0, -.05, -.24), (.125 * hs, .15 * hs, .16 * hs)), .012), ell(hp(0, -.42, 0), (2, .27 * hs, 2)), .02)
+    m.add(hel, "metal", when="helmet", res=56)
+    m.add(lathe([(hy + .055 * hs, .238 * hs), (hy + .085 * hs, .236 * hs)], c=(0, hz)), "horn", when="helmet", res=36)
+    m.add(join(cone(hp(0, .28, .02), hp(0, .43, .06), .022 * hs, .05 * hs), cone(hp(0, .43, .06), hp(0, .36, .26), .06 * hs, .03 * hs), k=.05), "accent", when="helmet", res=28)
+    wb = lathe([(hy + .115 * hs, .37 * hs), (hy + .13 * hs, .375 * hs), (hy + .15 * hs, .21 * hs)], c=(0, hz))
+    wc = join(cone(hp(0, .13, .01), hp(0, .44, .03), .195 * hs, .085 * hs), cone(hp(0, .44, .03), hp(.05, .66, .14), .08 * hs, .012 * hs), k=.05)
+    m.add(join(wb, wc, k=.03), "hat", key2="horn", mix=lambda v, n: (np.sin(v[:, 0] * 46 + 1) * np.sin(v[:, 1] * 46) * np.sin(v[:, 2] * 46 + 2) > .52).astype(float), when="wizard_hat", res=74)
+    m.add(lathe([(hy + .148 * hs, .212 * hs), (hy + .185 * hs, .2 * hs)], c=(0, hz)), "accent", when="wizard_hat", res=32)
+    cp = cut(ell(hp(0, .075, .01), (.217 * hs, .2 * hs, .217 * hs)), ell(hp(0, -.30, 0), (2, .365 * hs, 2)), .01)
+    m.add(cp, "hat", when="cap", res=44)
+    m.add(cut(ell(hp(0, .075, -.2), (.155 * hs, .02 * hs, .15 * hs)), ell(hp(0, .075, 0), (.18 * hs,) * 3), .01), "black", when="cap", res=30)
+    m.add(ball(hp(0, .278, .01), .022 * hs), "hat", when="cap", res=10)
+    m.add(join(lathe([(hy + .12 * hs, .30 * hs), (hy + .14 * hs, .30 * hs)], c=(0, hz)), lathe([(hy + .13 * hs, .196 * hs), (hy + .42 * hs, .205 * hs)], c=(0, hz)), k=.015), "hat", when="top_hat", res=52)
+    m.add(lathe([(hy + .15 * hs, .203 * hs), (hy + .19 * hs, .204 * hs)], c=(0, hz)), "accent", when="top_hat", res=32)
+    for i in range(3):
+        m.add(turned(lathe([(hy + (.075 + i * .062) * hs, (.225 - .022 * i) * hs), (hy + (.135 + i * .062) * hs, (.225 - .03 * i) * hs)], c=(0, hz), r_round=.022), "z", (.16, -.13, .08)[i], hp(0, .1, 0)), "white", when="turban", res=44)
+    m.add(ell(hp(0, .15, -.225), (.034 * hs, .042 * hs, .02 * hs)), "accent", when="turban", res=14)
+    sph = cut(ell(hp(0, .02, .01), (.27 * hs, .275 * hs, .265 * hs)), ell(hp(0, -.0, -.27), (.19 * hs, .185 * hs, .2 * hs)), .015)
+    m.add(sph, "white", when="space_helmet", res=60)
+    m.add(lathe([(sh - .01, .175 * hs), (sh + .04, .18 * hs)], c=(0, lean * .8)), "accent", when="space_helmet", res=34)
+    pack_ = join(ell((0, sh - .17, .20), (.14, .17, .075)), k=.01)
+    m.add(pack_, "white", key2="dark", mix=lambda v, n: (np.abs(v[:, 1] - sh + .17) < .02).astype(float), when="space_helmet", res=30)
+    # довга мантія чарівника й королівський плащ
+    rob = lathe([(.05, .27 if not child else .2), (leg * .6, .235 if not child else .17), (sh - .16, .185 if not child else .135), (sh - .02, .10)], sz=.9, folds=10, amp=.013, c=(0, lean * .5))
+    m.add(rob, "cloth", key2="horn", mix=lambda v, n: ((np.abs(v[:, 1] - .1) < .022) | ((np.abs(v[:, 0]) < .02) & (n[:, 2] < 0))).astype(float), when="robe", res=60)
+    cl = lathe([(.10, .34 if not child else .24), (leg, .285 if not child else .2), (sh - .08, w + .03), (sh + .02, .105)], sz=.86, folds=8, amp=.016, c=(0, lean * .5 + .035))
+    front = ell((0, sh * .5, -.42), (.36, sh * .8, .42))
+    m.add(cut(cl, front, .02), "accent", key2="white", mix=lambda v, n: (v[:, 1] < .15).astype(float), when="cape", res=64)
     # вінок із квітів
     if fem:
         for i in range(11):

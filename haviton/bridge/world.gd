@@ -19,6 +19,15 @@ const BIOMES := {
 	"forest": {"a": Color(0.16, 0.30, 0.09), "b": Color(0.29, 0.42, 0.13), "trees": ["tree", "pine", "birch", "pine", "tree"], "wood": 1.5, "flowers": 0.45, "fields": 0.0},
 	"water": {"a": Color(0.25, 0.44, 0.17), "b": Color(0.41, 0.57, 0.24), "trees": ["willow", "birch", "willow"], "wood": 0.45, "flowers": 0.9, "fields": 0.5},
 	"castle": {"a": Color(0.27, 0.42, 0.15), "b": Color(0.42, 0.53, 0.22), "trees": ["pine", "tree"], "wood": 0.6, "flowers": 0.5, "fields": 0.6},
+	"sea": {"a": Color(0.86, 0.75, 0.52), "b": Color(0.93, 0.84, 0.63), "trees": ["palm", "palm", "palm"], "wood": 0.55, "flowers": 0.0, "fields": 0.0, "grass": 0.10, "bush": 0.5, "stone": 0.4, "dirt": Color(0.80, 0.68, 0.46), "gcol": Color(0.52, 0.58, 0.24)},
+	"desert": {"a": Color(0.87, 0.66, 0.38), "b": Color(0.95, 0.78, 0.50), "trees": ["cactus", "cactus", "palm", "dead"], "wood": 0.22, "flowers": 0.0, "fields": 0.0, "grass": 0.03, "bush": 0.0, "stone": 0.8, "dirt": Color(0.78, 0.57, 0.34), "gcol": Color(0.62, 0.55, 0.28)},
+	"jungle": {"a": Color(0.12, 0.34, 0.10), "b": Color(0.27, 0.50, 0.14), "trees": ["palm", "tree", "palm", "tree", "willow"], "wood": 1.5, "flowers": 1.2, "fields": 0.0, "bush": 2.2, "dirt": Color(0.42, 0.29, 0.17)},
+	"swamp": {"a": Color(0.20, 0.26, 0.12), "b": Color(0.34, 0.38, 0.17), "trees": ["dead", "willow", "dead", "pine"], "wood": 0.9, "flowers": 0.15, "fields": 0.0, "dirt": Color(0.30, 0.25, 0.16)},
+	"mountain": {"a": Color(0.31, 0.42, 0.19), "b": Color(0.50, 0.53, 0.33), "trees": ["pine", "pine", "birch"], "wood": 0.6, "flowers": 0.8, "fields": 0.0, "hills": 3.2, "stone": 3.0, "rocks": 1.0},
+	"city": {"a": Color(0.30, 0.46, 0.17), "b": Color(0.42, 0.56, 0.23), "trees": ["tree", "poplar"], "wood": 0.10, "flowers": 0.5, "fields": 0.0, "grass": 0.6, "bush": 0.4, "stone": 0.0, "paved": 1.0, "hills": 0.35, "dirt": Color(0.27, 0.28, 0.31)},
+	"cave": {"a": Color(0.23, 0.21, 0.26), "b": Color(0.35, 0.31, 0.37), "trees": ["stalagmite", "stalagmite", "crystal", "toadstool"], "wood": 1.1, "flowers": 0.0, "fields": 0.0, "grass": 0.0, "bush": 0.0, "stone": 2.0, "hills": 3.5, "rocks": 1.0, "dirt": Color(0.42, 0.37, 0.37), "far": ["stalagmite"]},
+	"underwater": {"a": Color(0.62, 0.66, 0.50), "b": Color(0.78, 0.78, 0.58), "trees": ["seaweed", "coral", "seaweed", "coral2"], "wood": 1.3, "flowers": 0.0, "fields": 0.0, "grass": 0.12, "bush": 0.0, "stone": 1.6, "hills": 1.6, "dirt": Color(0.85, 0.80, 0.62), "gcol": Color(0.18, 0.48, 0.34), "far": ["seaweed"]},
+	"space": {"a": Color(0.42, 0.41, 0.44), "b": Color(0.58, 0.56, 0.57), "trees": ["crystal", "moonrock", "moonrock"], "wood": 0.35, "flowers": 0.0, "fields": 0.0, "grass": 0.0, "bush": 0.0, "stone": 2.0, "hills": 1.5, "rocks": 1.0, "dirt": Color(0.33, 0.32, 0.36), "far": ["moonrock"]},
 	"winter": {"a": Color(0.80, 0.85, 0.93), "b": Color(0.92, 0.94, 0.97), "trees": ["pine", "pine", "birch"], "wood": 0.8, "flowers": 0.0, "fields": 0.0},
 }
 
@@ -36,6 +45,11 @@ uniform float widths[16];
 uniform int path_n = 0;
 uniform vec4 zones[8];
 uniform int zone_n = 0;
+uniform vec4 zone_a[8] : source_color;
+uniform vec4 zone_b[8] : source_color;
+uniform float paved = 0.0;
+uniform float stony = 1.0;
+uniform float shore = 0.0;
 uniform vec4 yards[8];
 uniform int yard_n = 0;
 uniform float fields = 0.0;
@@ -60,6 +74,7 @@ void fragment() {
 	for (int i = 0; i < zone_n; i++) {
 		float zd = length(p - zones[i].xy) - zones[i].z;
 		float zk = (1.0 - smoothstep(-3.0, 5.0, zd + (n1.r - 0.5) * 8.0));
+		if (zone_a[i].a > 0.5) col = mix(col, mix(zone_a[i].rgb, zone_b[i].rgb, mixv) * shade, zk);
 		if (zones[i].w > 0.5) col = mix(col, mix(wood_floor.rgb, grass_a.rgb * 0.62, clamp(n1.r * 1.5 - 0.1, 0.0, 1.0)) * (0.7 + 0.6 * n2.g), zk * 0.85);
 	}
 	// далекі поля: клапті жита, соняшнику й озимини
@@ -84,18 +99,29 @@ void fragment() {
 		vec2 yq = abs(p - yards[i].xy) - yards[i].zw;
 		d = min(d, length(max(yq, 0.0)) + min(max(yq.x, yq.y), 0.0) - 0.9);
 	}
-	float wob = (n1.g - 0.5) * 0.75 + (n1.r - 0.5) * 0.6 + (n2.g - 0.5) * 0.35;
+	float wob = (1.0 - paved) * ((n1.g - 0.5) * 0.75 + (n1.r - 0.5) * 0.6 + (n2.g - 0.5) * 0.35);
 	float pk = 1.0 - smoothstep(-0.22, 0.20, d + wob);
 	float rim = (1.0 - smoothstep(0.0, 1.3, d + wob)) * (1.0 - pk);
 	vec3 dc = dirt.rgb * (0.74 + 0.42 * n2.g + 0.25 * (n1.r - 0.5));
 	float stone = smoothstep(0.80, 0.90, texture(noise, p / 4.3).b) * step(0.5, n1.r);
-	dc = mix(dc, vec3(0.56, 0.50, 0.42) * (0.75 + 0.5 * n2.g), stone * 0.6);
+	dc = mix(dc, vec3(0.56, 0.50, 0.42) * (0.75 + 0.5 * n2.g), stone * 0.6 * min(stony, 1.0));
 	dc *= 1.0 - 0.20 * smoothstep(-0.9, -0.2, d);
 	dc = mix(dc, grass_a.rgb * 0.9, 0.35 * smoothstep(0.62, 0.72, n1.g));
 	col = mix(col, col * vec3(0.95, 0.86, 0.72), rim * 0.7);
 	col = mix(col, mix(dc, vec3(0.78, 0.82, 0.90) * (0.85 + 0.2 * n2.g), winter * 0.6), pk);
+	if (paved > 0.5) {                      // вулиця: асфальт, бордюр і тротуар із плит
+		float walk = 1.0 - smoothstep(2.35, 2.45, d);
+		vec2 tl = abs(fract(p / 0.9) - 0.5);
+		float seam = smoothstep(0.47, 0.49, max(tl.x, tl.y));
+		vec3 slab = vec3(0.60, 0.59, 0.57) * (0.86 + 0.3 * n2.g) * (1.0 - 0.28 * seam) * (0.94 + 0.12 * fract(sin(dot(floor(p / 0.9), vec2(12.9, 78.2))) * 4375.5));
+		vec3 road = dirt.rgb * (0.86 + 0.3 * n2.g);
+		col = mix(col, slab, walk);
+		col = mix(col, vec3(0.74, 0.73, 0.70), 1.0 - smoothstep(0.10, 0.16, abs(d - 0.05)));
+		col = mix(col, road, 1.0 - smoothstep(-0.10, -0.04, d));
+	}
+	if (shore > 0.5) col = mix(col, vec3(0.72, 0.60, 0.40) * (0.8 + 0.3 * n2.g), smoothstep(0.05, -0.5, wp.y));
 	float steep = 1.0 - normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
-	col = mix(col, vec3(0.46, 0.42, 0.35) * (0.7 + 0.6 * n1.g), smoothstep(0.32, 0.5, steep) * (1.0 - winter));
+	col = mix(col, vec3(0.46, 0.42, 0.35) * (0.7 + 0.6 * n1.g), smoothstep(0.32, 0.5, steep) * (1.0 - winter) * step(0.5, stony));
 	ALBEDO = col;
 	ROUGHNESS = 0.95;
 	SPECULAR = 0.12;
@@ -168,6 +194,7 @@ uniform vec4 col : source_color;
 uniform vec4 col2 : source_color;
 uniform vec2 grain = vec2(1.0, 1.0);
 uniform float amount = 0.5;
+uniform float snow = 0.0;
 uniform float low_line = -1.0;
 uniform vec4 low_col : source_color = vec4(0.45, 0.32, 0.2, 1.0);
 void fragment() {
@@ -175,6 +202,8 @@ void fragment() {
 	vec3 b = texture(noise, UV * grain * 0.23 + 0.3).rgb;
 	float k = clamp(0.5 + (a.g - 0.5) * 1.6 + (b.r - 0.5) * 1.0, 0.0, 1.0);
 	vec3 c = mix(col.rgb, col2.rgb, k * amount) * mix(vec3(1.0), COLOR.rgb, 1.0);
+	float upy = (INV_VIEW_MATRIX * vec4(NORMAL * (FRONT_FACING ? 1.0 : -1.0), 0.0)).y;
+	c = mix(c, vec3(0.93, 0.95, 0.99), snow * smoothstep(0.35, 0.6, upy + (a.g - 0.5) * 0.3));
 	ALBEDO = c;
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.12;
@@ -196,7 +225,8 @@ void fragment() {
 	if (shore < 0.0) discard;
 	vec2 f1 = texture(noise, wp.xz / 5.0 + vec2(TIME * 0.018, TIME * 0.011)).rg - 0.5;
 	vec2 f2 = texture(noise, wp.xz / 2.6 - vec2(TIME * 0.021, -TIME * 0.016)).rg - 0.5;
-	vec3 wn = normalize(vec3((f1.x + f2.y) * 0.32, 1.0, (f1.y + f2.x) * 0.32));
+	float nearw = mix(0.05, 0.32, 1.0 - smoothstep(12.0, 90.0, length(VERTEX)));
+	vec3 wn = normalize(vec3((f1.x + f2.y) * nearw, 1.0, (f1.y + f2.x) * nearw));
 	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
 	float fr = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 	float foam = smoothstep(0.42, 0.0, shore + (f2.x) * 0.5);
@@ -261,9 +291,14 @@ static func stuff(kind: String) -> ShaderMaterial:
 		"stone": [Color(0.66, 0.63, 0.58), Color(0.38, 0.36, 0.33), Vector2(0.6, 0.6), 0.9],
 		"pot": [Color(0.74, 0.38, 0.20), Color(0.52, 0.24, 0.12), Vector2(0.5, 0.5), 0.7],
 		"bark": [Color(0.44, 0.32, 0.22), Color(0.20, 0.13, 0.08), Vector2(1.4, 0.25), 1.0],
+		"rock": [Color(0.50, 0.46, 0.50), Color(0.26, 0.23, 0.28), Vector2(0.5, 0.5), 1.0],
+		"moon": [Color(0.66, 0.65, 0.68), Color(0.38, 0.37, 0.41), Vector2(0.4, 0.4), 1.0],
+		"palmbark": [Color(0.62, 0.48, 0.32), Color(0.36, 0.26, 0.16), Vector2(0.3, 3.2), 0.9],
+		"deadwood": [Color(0.46, 0.41, 0.36), Color(0.24, 0.21, 0.19), Vector2(1.4, 0.25), 1.0],
+		"metal": [Color(0.72, 0.75, 0.79), Color(0.55, 0.58, 0.63), Vector2(0.3, 0.3), 0.5],
 		"birchbark": [Color(0.95, 0.94, 0.90), Color(0.16, 0.14, 0.13), Vector2(0.18, 1.5), 0.62],
 	}.get(kind, [Color(0.6, 0.6, 0.6), Color(0.4, 0.4, 0.4), Vector2.ONE, 0.5])
-	_mats[kind] = _shader_mat(STUFF_SHADER, {"noise": tex("noise"), "col": d[0], "col2": d[1], "grain": d[2], "amount": d[3]})
+	_mats[kind] = _shader_mat(STUFF_SHADER, {"snow": Props.snow, "noise": tex("noise"), "col": d[0], "col2": d[1], "grain": d[2], "amount": d[3]})
 	return _mats[kind]
 
 
@@ -366,6 +401,16 @@ class Builder:
 			g.emission = Color(0.95, 0.70, 0.35)
 			g.emission_energy_multiplier = 0.10
 			return g
+		if k == "gem":
+			var ge := StandardMaterial3D.new()
+			ge.vertex_color_use_as_albedo = true
+			ge.vertex_color_is_srgb = true
+			ge.roughness = 0.15
+			ge.emission_enabled = true
+			ge.emission = Color(0.35, 0.55, 0.75)
+			ge.emission_energy_multiplier = 0.55
+			ge.metallic_specular = 0.8
+			return ge
 		if k == "fire":
 			var fi := StandardMaterial3D.new()
 			fi.albedo_color = Color(1.0, 0.55, 0.12)
@@ -721,7 +766,8 @@ static func make_building(shape: String, o: Dictionary, face: Vector3 = Vector3.
 
 
 # ------------------------------------------------------------------ дерева
-const LEAVES := {"tree": Color(0.27, 0.45, 0.10), "apple": Color(0.31, 0.49, 0.13), "birch": Color(0.42, 0.56, 0.15), "poplar": Color(0.22, 0.40, 0.12),
+const LEAVES := {"palm": Color(0.30, 0.50, 0.14), "cactus": Color(0.28, 0.48, 0.22), "dead": Color(0.4, 0.35, 0.3), "seaweed": Color(0.16, 0.46, 0.26), "coral": Color(0.9, 0.4, 0.35), "coral2": Color(0.8, 0.5, 0.7),
+	"stalagmite": Color.GRAY, "crystal": Color(0.4, 0.8, 0.95), "toadstool": Color(0.7, 0.2, 0.2), "moonrock": Color.GRAY, "tree": Color(0.27, 0.45, 0.10), "apple": Color(0.31, 0.49, 0.13), "birch": Color(0.42, 0.56, 0.15), "poplar": Color(0.22, 0.40, 0.12),
 	"willow": Color(0.40, 0.55, 0.20), "pine": Color(0.13, 0.30, 0.15), "bush": Color(0.27, 0.45, 0.12)}
 
 
@@ -749,9 +795,17 @@ static func tree_mesh(kind: String, variant: int, winter := false) -> ArrayMesh:
 			leaf.set_color(tone)
 			leaf.add_vertex(p)
 	var bark := "birchbark" if kind == "birch" else "bark"
+	if kind in ["palm", "cactus", "dead", "seaweed", "coral", "coral2", "stalagmite", "crystal", "toadstool", "moonrock"]:
+		var own := _odd_plant(b, leaf, kind, rng)
+		var om := b.done()
+		if own:
+			leaf.commit(om)
+			om.surface_set_material(om.get_surface_count() - 1, _shader_mat(LEAF_SHADER, {"tex": tex("needle"), "tint": LEAVES[kind], "sway": 0.03 if kind != "seaweed" else 0.09, "snow": 0.0}))
+		_meshes[key] = om
+		return om
 	if kind == "pine":
 		b.tube(bark, Vector3.ZERO, Vector3(0, 0.55, 0), 0.030, 0.016, 7)
-		b.tube(bark, Vector3(0, 0.55, 0), Vector3(0, 0.98, 0), 0.016, 0.003, 5)
+		b.tube(bark, Vector3(0, 0.55, 0), Vector3(0, 0.94, 0), 0.016, 0.002, 5)
 		var tiers := 11
 		for t in tiers:
 			var k := float(t) / (tiers - 1)
@@ -861,6 +915,147 @@ static func tree_mesh(kind: String, variant: int, winter := false) -> ArrayMesh:
 	return mesh
 
 
+static func _odd_plant(b: Builder, leaf: SurfaceTool, kind: String, rng: RandomNumberGenerator) -> bool:
+	## Рослини й каміння інших світів, заввишки 1. true — є ще й листя (картки).
+	match kind:
+		"palm":
+			var top := Vector3(rng.randf_range(0.10, 0.20), 0.80, rng.randf_range(-0.08, 0.08))
+			var prev := Vector3(0, -0.03, 0)
+			for i in 8:
+				var t := (i + 1) / 8.0
+				var p := Vector3(top.x * t * t, 0.80 * t, top.z * t * t)
+				b.tube("palmbark", prev, p, 0.034 - 0.014 * t + 0.004, 0.034 - 0.014 * t, 8, Color.WHITE, false)
+				prev = p
+			for i in 4:
+				var a := i * 1.7
+				b.ball("paint", top + Vector3(cos(a) * 0.035, -0.035, sin(a) * 0.035), Vector3.ONE * 0.024, Color(0.42, 0.27, 0.14), 7, 5)
+			for i in 13:
+				var a := TAU * i / 13.0 + rng.randf_range(-0.15, 0.15)
+				var o := Vector3(cos(a), 0, sin(a))
+				var s := Vector3(-sin(a), 0, cos(a))
+				var ln := rng.randf_range(0.34, 0.43)
+				var rise := rng.randf_range(0.05, 0.22)
+				var pr := top
+				var pw := 0.03
+				for k in 5:
+					var t := (k + 1) / 5.0
+					var q := top + o * ln * t * (1.0 - 0.12 * t) + Vector3(0, rise * t * 1.6 - (0.42 + rise * 0.5) * t * t, 0)
+					var w := [0.062, 0.078, 0.074, 0.054, 0.012][k] as float
+					var n := s.cross(q - pr).normalized()
+					if n.y < 0.0:
+						n = -n
+					for sd in [-1.0, 1.0]:                 # дві половинки листка — ледь складені дахом
+						var e0: Vector3 = pr + s * sd * pw + Vector3(0, -pw * 0.45, 0)
+						var e1: Vector3 = q + s * sd * w + Vector3(0, -w * 0.45, 0)
+						for v in [[pr, 0.5, 0.18], [e0, 0.42, 0.18], [e1, 0.42, 0.24], [pr, 0.5, 0.18], [e1, 0.42, 0.24], [q, 0.5, 0.24]]:
+							leaf.set_normal((n + s * sd * 0.4).normalized())
+							leaf.set_uv(Vector2(0.5, 0.10))
+							var c := lerpf(0.72, 1.35, t) * (0.9 if sd > 0.0 else 1.08)
+							leaf.set_color(Color(c, c, c * 0.9, t))
+							leaf.add_vertex(v[0])
+					pr = q
+					pw = w
+			return true
+		"cactus":
+			var g := Color(0.30, 0.52, 0.25)
+			var rib := func(p0: Vector3, p1: Vector3, r: float) -> void:
+				b.tube("paint", p0, p1, r, r * 0.92, 10, g)
+				b.ball("paint", p1, Vector3(r, r, r) * 0.95, g.lightened(0.05), 10, 6)
+				for i in 8:
+					var a := TAU * i / 8.0
+					var ax := (p1 - p0).normalized()
+					var u := ax.cross(Vector3.FORWARD if absf(ax.z) < 0.9 else Vector3.RIGHT).normalized()
+					var d := u * cos(a) + ax.cross(u) * sin(a)
+					b.tube("paint", p0 + d * r * 0.96, p1 + d * r * 0.88, r * 0.16, r * 0.14, 4, g.darkened(0.22), false)
+			rib.call(Vector3.ZERO, Vector3(0, 0.88, 0), 0.105)
+			for s in [-1.0, 1.0]:
+				var y := rng.randf_range(0.34, 0.52)
+				rib.call(Vector3(0, y, 0), Vector3(s * 0.25, y + 0.02, 0), 0.062)
+				rib.call(Vector3(s * 0.25, y + 0.02, 0), Vector3(s * 0.27, y + rng.randf_range(0.18, 0.32), 0), 0.062)
+			b.ball("paint", Vector3(0.02, 0.985, 0), Vector3(0.045, 0.03, 0.045), Color(0.95, 0.35, 0.50), 8, 5)
+		"dead":
+			var grow := func(f: Callable, p: Vector3, d: Vector3, ln: float, r: float, lv: int) -> void:
+				var q := p + d * ln
+				b.tube("deadwood", p, q, r, r * 0.62, 6 if lv < 2 else 4, Color.WHITE, false)
+				if lv < 4:
+					for i in (3 if lv == 0 else 2):
+						var nd := (d + Vector3(rng.randf_range(-0.9, 0.9), rng.randf_range(-0.1, 0.5), rng.randf_range(-0.9, 0.9))).normalized()
+						f.call(f, q, nd, ln * rng.randf_range(0.58, 0.76), r * 0.58, lv + 1)
+			grow.call(grow, Vector3(0, -0.03, 0), Vector3(0.06, 1, 0.03).normalized(), 0.36, 0.05, 0)
+		"seaweed":
+			for i in 9:
+				var a := i * 2.4
+				var o := Vector3(cos(a), 0, sin(a)) * rng.randf_range(0.03, 0.17)
+				var h := rng.randf_range(0.55, 1.0)
+				var d := Vector3(cos(a + 1.0), 0, sin(a + 1.0))
+				var pr := o
+				for k in 8:
+					var t := (k + 1) / 8.0
+					var q := o + Vector3(0, h * t, 0) + d * sin(t * 7.0 + i) * 0.045
+					var w0 := 0.036 * (1.0 - (t - 0.125) * 0.7)
+					var w1 := 0.036 * (1.0 - t * 0.7) * (0.2 if k == 7 else 1.0)
+					var s := d.cross(Vector3.UP)
+					for v in [[pr - s * w0, 0], [pr + s * w0, 0], [q + s * w1, 1], [pr - s * w0, 0], [q + s * w1, 1], [q - s * w1, 1]]:
+						leaf.set_normal((d + Vector3.UP * 0.6).normalized())
+						leaf.set_uv(Vector2(0.5, 0.10))
+						var c := lerpf(0.55, 1.5, t)
+						leaf.set_color(Color(c, c, c * 0.8, t))
+						leaf.add_vertex(v[0])
+					pr = q
+			return true
+		"coral", "coral2":
+			var cols := [Color(0.93, 0.42, 0.36), Color(0.96, 0.62, 0.30), Color(0.88, 0.40, 0.62)] if kind == "coral" else [Color(0.62, 0.45, 0.85), Color(0.35, 0.72, 0.75), Color(0.95, 0.80, 0.45)]
+			var col: Color = cols[rng.randi() % 3]
+			var br := func(f: Callable, p: Vector3, d: Vector3, ln: float, r: float, lv: int) -> void:
+				var q := p + d * ln
+				b.tube("paint", p, q, r, r * 0.8, 6, col.lightened(0.07 * lv), false)
+				b.ball("paint", q, Vector3.ONE * r * 0.92, col.lightened(0.07 * lv + 0.05), 6, 4)
+				if lv < 3:
+					for i in 3 if lv == 0 else 2:
+						f.call(f, q, (d + Vector3(rng.randf_range(-0.9, 0.9), rng.randf_range(0.0, 0.6), rng.randf_range(-0.9, 0.9))).normalized(), ln * 0.72, r * 0.72, lv + 1)
+			br.call(br, Vector3(0, -0.03, 0), Vector3.UP, 0.32, 0.075, 0)
+		"stalagmite", "moonrock":
+			var mat := "rock" if kind == "stalagmite" else "moon"
+			for i in (5 if kind == "stalagmite" else 4):
+				var a := i * 2.4 + rng.randf()
+				var o := Vector3(cos(a), 0, sin(a)) * (0.0 if i == 0 else rng.randf_range(0.14, 0.26))
+				if kind == "stalagmite":
+					var h := 1.0 if i == 0 else rng.randf_range(0.25, 0.6)
+					var pr := o + Vector3(0, -0.05, 0)
+					var r := 0.15 * (0.6 + h * 0.4)
+					for k in 5:
+						var t := (k + 1) / 5.0
+						var q := o + Vector3(rng.randf_range(-0.02, 0.02), h * t, rng.randf_range(-0.02, 0.02))
+						var r1 := r * (0.70 if k < 4 else 0.1)
+						b.tube(mat, pr, q, r, r1, 9, Color.WHITE.darkened(0.10 * (k % 2)), k == 4)
+						pr = q
+						r = r1
+				else:
+					var r := 0.42 if i == 0 else rng.randf_range(0.12, 0.24)
+					b.ball(mat, o * 1.8 + Vector3(0, r * 0.45, 0), Vector3(r * 1.2, r * rng.randf_range(0.75, 1.15), r), Color.WHITE, 7, 5)
+		"crystal":
+			for i in 6:
+				var a := i * 2.4
+				var h := 0.92 if i == 0 else rng.randf_range(0.35, 0.7)
+				var o := Vector3(cos(a), 0, sin(a)) * (0.0 if i == 0 else 0.13)
+				var d := (Vector3.UP + Vector3(cos(a), 0, sin(a)) * (0.08 if i == 0 else 0.45)).normalized()
+				var c := Color(0.45, 0.85, 1.0).lerp(Color(0.75, 0.50, 1.0), rng.randf())
+				b.tube("gem", o, o + d * h * 0.8, 0.065, 0.07, 6, c, false)
+				b.tube("gem", o + d * h * 0.8, o + d * h, 0.07, 0.004, 6, c.lightened(0.2), false)
+			b.ball("rock", Vector3(0, 0, 0), Vector3(0.28, 0.10, 0.26), Color.WHITE, 9, 5)
+		"toadstool":
+			var c := [Color(0.80, 0.16, 0.14), Color(0.45, 0.35, 0.80), Color(0.25, 0.60, 0.65)][rng.randi() % 3] as Color
+			for q in [[Vector3.ZERO, 0.80], [Vector3(0.28, 0, 0.12), 0.45], [Vector3(-0.22, 0, 0.2), 0.34]]:
+				var p: Vector3 = q[0]
+				var h: float = q[1]
+				b.tube("paint", p, p + Vector3(0, h, 0), h * 0.13, h * 0.09, 9, Color(0.93, 0.90, 0.84))
+				b.ball("paint", p + Vector3(0, h, 0), Vector3(h * 0.42, h * 0.26, h * 0.42), c, 14, 8)
+				for k in 7:
+					var a := TAU * k / 7.0
+					b.ball("gem", p + Vector3(cos(a) * h * 0.27, h * 1.18, sin(a) * h * 0.27), Vector3.ONE * h * 0.05, Color(1.0, 0.95, 0.75), 6, 4)
+	return false
+
+
 static func make_tree(o: Dictionary, winter := false) -> Node3D:
 	## Дерево чи кущ, який поставив агент: size.y — висота, центр — у середині висоти.
 	var size := Props.size_of(o)
@@ -871,7 +1066,7 @@ static func make_tree(o: Dictionary, winter := false) -> Node3D:
 	var v := absi(str(o.get("id", "")).hash()) % 3
 	var mi := MeshInstance3D.new()
 	mi.mesh = tree_mesh(kind, v, winter)
-	var wide := {"poplar": 0.22, "pine": 0.5, "birch": 0.5, "bush": 1.3}.get(kind, 0.85) as float
+	var wide := {"poplar": 0.22, "pine": 0.5, "birch": 0.5, "bush": 1.3, "palm": 0.8, "cactus": 0.7}.get(kind, 0.85) as float
 	var h := size.y
 	var sx := clampf(maxf(size.x, size.z) / maxf(h * wide, 0.01), 0.8, 1.35)
 	mi.scale = Vector3(h * sx, h, h * sx)
@@ -888,6 +1083,13 @@ static func plan(lv: Dictionary, objects: Array) -> Dictionary:
 	var kind := str(lv.get("scatter", ""))
 	if not BIOMES.has(kind):
 		kind = "village"
+	var look: Dictionary = lv.get("look", {}) if typeof(lv.get("look", null)) == TYPE_DICTIONARY else {}
+	var base: Dictionary = BIOMES[kind].duplicate()          # кольори, які назвав ШІ для цього твору (червона планета тощо)
+	if look.has("ground"):
+		base["a"] = Color.from_string(str(look["ground"]), base["a"])
+		base["b"] = Color.from_string(str(look.get("ground2", "")), (base["a"] as Color).lightened(0.16))
+	if look.has("path"):
+		base["dirt"] = Color.from_string(str(look["path"]), Color(0.66, 0.52, 0.36))
 	var bounds := Rect2()
 	var first := true
 	var paths := []
@@ -904,6 +1106,8 @@ static func plan(lv: Dictionary, objects: Array) -> Dictionary:
 		var role := str(o.get("role", "obstacle"))
 		if role == "terrain":
 			terrain = o
+			continue
+		if bool(o.get("afloat", false)):          # корабель у морі не розсуває острова
 			continue
 		var p: Vector3 = Props.pos_of(o)
 		var s: Vector3 = Props.size_of(o)
@@ -977,6 +1181,11 @@ static func plan(lv: Dictionary, objects: Array) -> Dictionary:
 		for i in pts.size() - 1:
 			paths.append([pts[i], pts[i + 1], 1.05])
 	paths = _detour(paths, objects)
+	if float(base.get("paved", 0.0)) > 0.5 and not paths.is_empty():      # вулиця ширша й починається задовго до героя
+		for s in paths:
+			s[2] = maxf(float(s[2]), 1.7)
+		var d0: Vector2 = ((paths[0][0] as Vector2) - paths[0][1]).normalized()
+		paths.push_front([paths[0][0] + d0 * 34.0, paths[0][0], 1.7])
 	for hs2 in houses:                                 # від дверей кожної хати — стежинка до дороги
 		var hp: Vector3 = Props.pos_of(hs2)
 		var h2 := Vector2(hp.x, hp.z)
@@ -995,7 +1204,7 @@ static func plan(lv: Dictionary, objects: Array) -> Dictionary:
 	hills.seed = 11 + int(terrain.get("seed", 7))
 	hills.frequency = 0.011
 	hills.fractal_octaves = 3
-	return {"kind": kind, "bounds": bounds, "play": play, "paths": paths, "blocked": blocked, "yards": yards, "waters": waters, "houses": houses,
+	return {"kind": kind, "look": look, "base": base, "bounds": bounds, "play": play, "paths": paths, "blocked": blocked, "yards": yards, "waters": waters, "houses": houses,
 		"anchors": anchors, "hero": hero, "goals": goals, "stops": stops, "zones": zones, "room": room, "terrain": terrain, "noise": noise, "hills": hills,
 		"amp": clampf(float(terrain.get("height", 2.5)), 0.0, 6.0) if not terrain.is_empty() else 0.0}
 
@@ -1068,8 +1277,11 @@ static func height(pl: Dictionary, x: float, z: float) -> float:
 		var k2 := clampf((out - 2.0) / 70.0, 0.0, 1.0)
 		var n := (pl["hills"] as FastNoiseLite).get_noise_2d(x, z)
 		var side := clampf(path_dist(p, pl["paths"]) / 14.0, 0.15, 1.0)
-		h += (maxf(n + 0.42, 0.0) * 15.0 + 1.6) * k2 * k2 * (3.0 - 2.0 * k2) * side
-		h += clampf((out - 120.0) / 200.0, 0.0, 1.0) * 14.0
+		var tall := float((pl["base"] as Dictionary).get("hills", 1.0))
+		if pl["kind"] == "sea":                          # острів: берег іде під воду
+			return lerpf(h, -3.4 + n * 0.6, smoothstep(9.0, 30.0, out + n * 9.0))
+		h += (maxf(n + 0.42, 0.0) * 15.0 + 1.6) * k2 * k2 * (3.0 - 2.0 * k2) * side * tall
+		h += clampf((out - 120.0) / 200.0, 0.0, 1.0) * 14.0 * tall
 	for w in pl["waters"]:
 		var wd := rect_dist(p, w)
 		if wd < 5.0:
@@ -1107,6 +1319,10 @@ static func _lines(a: float, b: float) -> PackedFloat32Array:
 	for s in side:
 		out.append(b + s)
 	return out
+
+
+static func _green(kind: String) -> bool:
+	return kind in ["village", "home", "clearing", "meadow", "path", "forest", "water", "castle", "mountain", "swamp", "jungle"]
 
 
 static func make_ground(pl: Dictionary, detail: Texture2D) -> StaticBody3D:
@@ -1153,7 +1369,7 @@ static func make_ground(pl: Dictionary, detail: Texture2D) -> StaticBody3D:
 	arr[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	var bio: Dictionary = BIOMES[pl["kind"]]
+	var bio: Dictionary = pl["base"]
 	var segs := []
 	var wd := PackedFloat32Array()
 	for s in pl["paths"]:
@@ -1161,14 +1377,22 @@ static func make_ground(pl: Dictionary, detail: Texture2D) -> StaticBody3D:
 			segs.append(Vector4(s[0].x, s[0].y, s[1].x, s[1].y))
 			wd.append(float(s[2]))
 	var zn := []
+	var za := []
+	var zbb := []
 	for z in pl["zones"]:
 		if zn.size() < MAX_ZONES:
-			zn.append(Vector4(z["c"].x, z["c"].y, z["r"], 1.0 if z["env"] == "forest" else 0.0))
+			zn.append(Vector4(z["c"].x, z["c"].y, z["r"], 1.0 if z["env"] == "forest" and _green(pl["kind"]) else 0.0))
+			var zb: Dictionary = BIOMES.get(z["env"], bio)
+			var other: bool = z["env"] != pl["kind"] and BIOMES.has(z["env"]) and not (_green(z["env"]) and _green(pl["kind"]))
+			za.append(Color(zb["a"], 1.0 if other else 0.0))
+			zbb.append(zb["b"])
 	if pl["zones"].is_empty() and pl["kind"] == "forest":
 		zn.append(Vector4(play.get_center().x, play.get_center().y, maxf(play.size.x, play.size.y), 1.0))
 	var yd: Array = (pl["yards"] as Array).slice(0, 8)
 	var par := {"noise": tex("noise"), "grass_a": bio["a"], "grass_b": bio["b"], "path_n": segs.size(), "zone_n": zn.size(), "yard_n": yd.size(),
 		"fields": bio["fields"], "play": Vector4(play.position.x, play.position.y, play.end.x, play.end.y), "winter": 1.0 if pl["kind"] == "winter" else 0.0,
+		"dirt": bio.get("dirt", Color(0.66, 0.52, 0.36)), "paved": float(bio.get("paved", 0.0)), "stony": 0.0 if pl["kind"] in ["sea", "desert", "space", "cave", "underwater"] else 1.0,
+		"shore": 1.0 if pl["kind"] == "sea" else 0.0,
 		"detail_on": 1.0 if detail else 0.0}
 	if detail:
 		par["detail_tex"] = detail
@@ -1177,6 +1401,11 @@ static func make_ground(pl: Dictionary, detail: Texture2D) -> StaticBody3D:
 		wd.append(0.0)
 	while zn.size() < MAX_ZONES:
 		zn.append(Vector4.ZERO)
+	while za.size() < MAX_ZONES:
+		za.append(Color(0, 0, 0, 0))
+		zbb.append(Color(0, 0, 0, 0))
+	par["zone_a"] = za
+	par["zone_b"] = zbb
 	while yd.size() < 8:
 		yd.append(Vector4.ZERO)
 	par["paths"] = segs
@@ -1339,7 +1568,8 @@ static func add_plants(root: Node3D, pl: Dictionary, quality: int, body: StaticB
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1234 + int(play.get_area())
 	var winter: bool = pl["kind"] == "winter"
-	var bio: Dictionary = BIOMES[pl["kind"]]
+	var bio: Dictionary = pl["base"]
+	var lush := float(bio.get("grass", 1.0))
 	var blocked: Array = pl["blocked"] + pl["waters"]
 	var paths: Array = pl["paths"]
 	# --- дерева: рідко в грі (не на шляху й не перед камерою), густо довкола, гаї на пагорбах
@@ -1348,7 +1578,7 @@ static func add_plants(root: Node3D, pl: Dictionary, quality: int, body: StaticB
 	var put_tree := func(p: Vector2, env: String, solid: bool, scale: float) -> void:
 		var list: Array = BIOMES[env]["trees"]
 		var kind: String = list[rng.randi() % list.size()]
-		var h: float = {"tree": 6.2, "apple": 3.7, "birch": 7.4, "poplar": 11.0, "willow": 6.0, "pine": 8.6}.get(kind, 6.0) * rng.randf_range(0.78, 1.22) * scale
+		var h: float = {"tree": 6.2, "apple": 3.7, "birch": 7.4, "poplar": 11.0, "willow": 6.0, "pine": 8.6, "palm": 6.6, "cactus": 2.6, "dead": 5.2, "seaweed": 3.2, "coral": 1.7, "coral2": 1.4, "stalagmite": 4.2, "crystal": 1.7, "toadstool": 2.0, "moonrock": 1.5}.get(kind, 6.0) * rng.randf_range(0.78, 1.22) * scale
 		var y := height(pl, p.x, p.y)
 		var key := "%s|%d" % [kind, rng.randi() % 3]
 		if not trees.has(key):
@@ -1379,6 +1609,8 @@ static func add_plants(root: Node3D, pl: Dictionary, quality: int, body: StaticB
 			continue
 		var pd := path_dist(p, paths)
 		if pd < (3.6 if env == "forest" else 5.0) or _busy(p, blocked, 1.7):
+			continue
+		if pl["kind"] == "sea" and out > 10.0:
 			continue
 		var hp: Vector3 = pl["hero"]                         # за спиною героя — місце для камери
 		if Vector2(p.x - hp.x, p.y - hp.z).length() < 8.5:
@@ -1411,7 +1643,9 @@ static func add_plants(root: Node3D, pl: Dictionary, quality: int, body: StaticB
 			continue
 		if groves.get_noise_2d(p.x, p.y) < (0.05 if pl["kind"] != "forest" else -0.35):
 			continue
-		put_tree.call(p, str(pl["kind"]) if pl["kind"] in ["forest", "winter", "castle"] else "path", false, 1.1)
+		if pl["kind"] == "sea" and rect_dist(p, play) > 14.0:
+			continue
+		put_tree.call(p, "path" if pl["kind"] in ["village", "home", "clearing", "meadow", "path", "water"] else str(pl["kind"]), false, 1.1)
 	for key in trees:
 		var kv: PackedStringArray = (key as String).split("|")
 		for f in 2:
@@ -1419,9 +1653,11 @@ static func add_plants(root: Node3D, pl: Dictionary, quality: int, body: StaticB
 				root.add_child(_scatter_mm(tree_mesh(kv[0], int(kv[1]), winter), trees[key][f], 0.0, f == 0, true))
 	# --- кущі
 	var bushes := [[], [], []]
-	for i in int(near.get_area() * 0.020 * dens):
+	for i in int(near.get_area() * 0.020 * dens * float(bio.get("bush", 1.0))):
 		var p := Vector2(rng.randf_range(near.position.x, near.end.x), rng.randf_range(near.position.y, near.end.y))
 		if path_dist(p, paths) < 2.2 or _busy(p, blocked, 0.9) or groves.get_noise_2d(p.x * 3.0, p.y * 3.0) < 0.0:
+			continue
+		if pl["kind"] == "sea" and rect_dist(p, play) > 7.0:
 			continue
 		var h := rng.randf_range(0.7, 1.7)
 		var v := rng.randf_range(0.82, 1.15)
@@ -1430,8 +1666,8 @@ static func add_plants(root: Node3D, pl: Dictionary, quality: int, body: StaticB
 		if not bushes[v].is_empty():
 			root.add_child(_scatter_mm(tree_mesh("bush", v, winter), bushes[v], 90.0, true, true))
 	# --- трава клаптями 14×14 м: далекі клапті не малюються
-	var grass_mat := _shader_mat(GRASS_SHADER, {"noise": tex("noise"), "grass_a": bio["a"], "grass_b": bio["b"]})
-	var per: float = [1.1, 2.6, 4.6][clampi(quality, 0, 2)] * (0.12 if winter else 1.0)
+	var grass_mat := _shader_mat(GRASS_SHADER, {"noise": tex("noise"), "grass_a": bio.get("gcol", bio["a"]), "grass_b": (bio["gcol"] as Color).lightened(0.12) if bio.has("gcol") else bio["b"]})
+	var per: float = [1.1, 2.6, 4.6][clampi(quality, 0, 2)] * (0.12 if winter else lush)
 	var reach := play.grow(9.0)
 	var cell := 14.0
 	var patch := FastNoiseLite.new()
@@ -1442,7 +1678,7 @@ static func add_plants(root: Node3D, pl: Dictionary, quality: int, body: StaticB
 	var gx := int(ceilf(reach.size.x / cell))
 	var gz := int(ceilf(reach.size.y / cell))
 	per = minf(per, [9000.0, 20000.0, 42000.0][clampi(quality, 0, 2)] / maxf(reach.get_area(), 1.0))
-	for cz in gz:
+	for cz in (gz if lush > 0.0 else 0):
 		for cx in gx:
 			var o := reach.position + Vector2(cx, cz) * cell
 			var items := []
@@ -1453,6 +1689,10 @@ static func add_plants(root: Node3D, pl: Dictionary, quality: int, body: StaticB
 					continue
 				var env := _zone_at(pl, p)
 				if env == "forest" and rng.randf() < 0.55:
+					continue
+				if pd < 2.6 and float(bio.get("paved", 0.0)) > 0.5:      # на тротуарі трава не росте
+					continue
+				if env != pl["kind"] and float(BIOMES[env].get("grass", 1.0)) < rng.randf():
 					continue
 				var tall := clampf(0.55 + pd * 0.13, 0.55, 1.15) + patch.get_noise_2d(p.x, p.y) * 0.45
 				var s := rng.randf_range(0.8, 1.25)
@@ -1478,7 +1718,7 @@ static func add_plants(root: Node3D, pl: Dictionary, quality: int, body: StaticB
 		root.add_child(_scatter_mm(_meshes[k], flowers[k], 45.0, false))
 	# --- камінці край стежки
 	var stones := []
-	for i in int(play.get_area() * 0.035):
+	for i in int(play.get_area() * 0.035 * float(bio.get("stone", 1.0))):
 		var p := Vector2(rng.randf_range(play.position.x, play.end.x), rng.randf_range(play.position.y, play.end.y))
 		var pd := path_dist(p, paths)
 		if pd < -0.25 or pd > 5.0 or _busy(p, blocked, 0.1) or rng.randf() < pd * 0.18:
@@ -1495,7 +1735,7 @@ static func add_plants(root: Node3D, pl: Dictionary, quality: int, body: StaticB
 
 static func add_yards(root: Node3D, pl: Dictionary) -> void:
 	## Біля хат — соняшники й мальви, поліно й копиця: село живе. Лише на вільних місцях, осторонь стежок.
-	if pl["kind"] == "winter":
+	if not pl["kind"] in ["village", "home", "meadow", "forest"] or str((pl["look"] as Dictionary).get("culture", "ua")) != "ua":
 		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 91
@@ -1573,7 +1813,7 @@ static func _corner_mesh(kind: String) -> ArrayMesh:
 
 static func add_corners(root: Node3D, pl: Dictionary, objects: Array) -> void:
 	## Свій куточок біля кожної зустрічі: зайцеві — грядка капусти, ведмедеві — повалене дерево й гриби, вовкові — каміння, лисиці — пеньок.
-	if pl["kind"] == "winter" or (pl["room"] as Rect2).has_area():
+	if not _green(pl["kind"]) or (pl["room"] as Rect2).has_area():
 		return
 	var sets := {"rabbit": ["cabbage", "stump"], "bear": ["log", "mushrooms", "stump"], "wolf": ["rocks", "log"], "fox": ["stump", "mushrooms"],
 		"hedgehog": ["mushrooms", "stump"], "frog": ["rocks"], "mouse": ["mushrooms"], "goat": ["cabbage"], "deer": ["log"], "squirrel": ["stump", "mushrooms"]}
@@ -1598,7 +1838,8 @@ static func add_corners(root: Node3D, pl: Dictionary, objects: Array) -> void:
 
 static func add_neighbours(root: Node3D, pl: Dictionary) -> void:
 	## Село на обрії: кілька хат із тинами за межами гри (тільки сільські рівні).
-	if not pl["kind"] in ["village", "home"]:
+	_around(root, pl)
+	if not pl["kind"] in ["village", "home"] or str((pl["look"] as Dictionary).get("culture", "ua")) != "ua":
 		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 17
@@ -1631,6 +1872,223 @@ static func add_neighbours(root: Node3D, pl: Dictionary) -> void:
 		root.add_child(mi)
 
 
+static func _stand(root: Node3D, pl: Dictionary, a: Dictionary, q: Vector2, yaw: float, k: float, sink := 0.15) -> void:
+	## Ставить виліплену споруду на землю (на схилі — за найнижчим кутом, щоб не висіла).
+	var dim: Array = a["dim"]
+	var y := 1e9
+	var hw := Vector2(float(dim[0]), float(dim[2])) * 0.5 * k
+	for cx in [-1.0, 0.0, 1.0]:
+		for cz in [-1.0, 0.0, 1.0]:
+			y = minf(y, height(pl, q.x + cx * hw.x, q.y + cz * hw.y))
+	var n: Node3D = Props.sculpted(str(a["file"]), float(dim[1]) * k, 0.0)
+	pl["blocked"].append(Rect2(q - Vector2(hw.x, hw.y), Vector2(hw.x, hw.y) * 2.0).grow(0.4))
+	if n:
+		n.position = Vector3(q.x, y - sink, q.y)
+		n.rotation.y = yaw
+		for mi in n.find_children("*", "MeshInstance3D", true, false):
+			(mi as MeshInstance3D).visibility_range_end = 0.0
+		root.add_child(n)
+		if rect_dist(q, pl["play"]) < 26.0 and hw.x > 0.8:         # крізь будинок поруч із грою не пройти
+			var body := StaticBody3D.new()
+			var cs := CollisionShape3D.new()
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(hw.x * 1.9, float(dim[1]) * k, hw.y * 1.9)
+			cs.shape = bs
+			cs.position.y = float(dim[1]) * k * 0.5
+			body.add_child(cs)
+			n.add_child(body)
+
+
+static func _around(root: Node3D, pl: Dictionary) -> void:
+	## Що видно довкола: міська вулиця, кораблі в морі, замок на пагорбі, хати казкового села, планета в небі.
+	var list = (pl["look"] as Dictionary).get("around", [])
+	if typeof(list) != TYPE_ARRAY or (list as Array).is_empty():
+		return
+	var by := {}
+	for a in list:
+		if typeof(a) == TYPE_DICTIONARY and a.has("file"):
+			by[str(a.get("kind", ""))] = a
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 23
+	var play: Rect2 = pl["play"]
+	var c := play.get_center()
+	var taken := []
+	if pl["kind"] == "city":                              # будинки вздовж вулиці з обох боків, ліхтарі на тротуарі
+		var kinds := ["city1", "city2", "city3", "city4"].filter(func(k): return by.has(k))
+		var main: Array = (pl["paths"] as Array).filter(func(s): return float(s[2]) > 0.56)
+		for row in 2:
+			for s in main:
+				var a: Vector2 = s[0]
+				var b: Vector2 = s[1]
+				var d := (b - a).normalized()
+				var side := Vector2(-d.y, d.x)
+				var t := 0.0
+				while t < a.distance_to(b):
+					for sg in [-1.0, 1.0]:
+						var ad: Dictionary = by[kinds[rng.randi() % kinds.size()]] if not kinds.is_empty() else {}
+						if ad.is_empty():
+							continue
+						var w := float(ad["dim"][0])
+						var dp := float(ad["dim"][2])
+						var q: Vector2 = a + d * t + side * sg * (float(s[2]) + 7.2 + dp * 0.5 + row * 15.0)
+						var r := Rect2(q - Vector2(w, w) * 0.5, Vector2(w, w)).grow(0.7)
+						var hero: Vector3 = pl["hero"]
+						var bad := path_dist(q, pl["paths"]) < dp * 0.5 + 3.4 or q.distance_to(Vector2(hero.x, hero.z)) < 9.5
+						for o in taken + pl["blocked"]:
+							bad = bad or (o as Rect2).intersects(r)
+						if not bad:
+							taken.append(r)
+							_stand(root, pl, ad, q, atan2(side.x * sg, side.y * sg), 1.0)
+					t += 3.0
+		if by.has("lamp"):
+			for s in main:
+				var ln := (s[0] as Vector2).distance_to(s[1])
+				for i in int(ln / 11.0) + 1:
+					for sg in [-1.0, 1.0]:
+						var d2: Vector2 = ((s[1] as Vector2) - s[0]).normalized()
+						var q: Vector2 = s[0] + d2 * (i * 11.0 + (0.0 if sg > 0.0 else 5.5)) + Vector2(-d2.y, d2.x) * sg * (float(s[2]) + 0.75)
+						if path_dist(q, pl["paths"]) > 0.4 and not _busy(q, pl["blocked"], 0.4):
+							_stand(root, pl, by["lamp"], q, 0.0, 1.0, 0.0)
+		return
+	if by.has("cottage"):
+		for i in 70:
+			if taken.size() >= 7:
+				break
+			var a := rng.randf() * TAU
+			var q := c + Vector2(cos(a) * (play.size.x * 0.5 + rng.randf_range(16, 40)), sin(a) * (play.size.y * 0.5 + rng.randf_range(16, 40)))
+			var r := Rect2(q - Vector2(6, 6), Vector2(12, 12))
+			if path_dist(q, pl["paths"]) < 9.0 or _zone_at(pl, q) == "forest" or taken.any(func(o): return (o as Rect2).intersects(r)):
+				continue
+			taken.append(r)
+			var to := c - q
+			_stand(root, pl, by["cottage"], q, atan2(-to.x, -to.y) + rng.randf_range(-0.5, 0.5), 1.0)
+	var goal: Vector3 = pl["goals"][0] if not (pl["goals"] as Array).is_empty() else Vector3(0, 0, -40)
+	var fwd := (Vector2(goal.x, goal.z) - Vector2(pl["hero"].x, pl["hero"].z)).normalized()
+	var perp := Vector2(-fwd.y, fwd.x)
+	var end := Vector2(goal.x, goal.z)
+	if by.has("castle"):                                  # замок видно з усієї дороги — за ціллю, на пагорбі
+		_stand(root, pl, by["castle"], end + fwd * 62.0 + perp * 16.0, atan2(fwd.x, fwd.y), 2.3, 0.6)
+	if by.has("ship"):
+		for q in [[end + fwd * 46.0 + perp * 20.0, 0.9], [c + perp * (play.size.x * 0.5 + 52.0), 2.2], [c - perp * (play.size.x * 0.5 + 64.0) + fwd * 20.0, -0.7]]:
+			var sh: Node3D = Props.sculpted(str(by["ship"]["file"]), float(by["ship"]["dim"][1]) * 1.25, 0.0)
+			if sh:
+				sh.position = Vector3(q[0].x, -1.5, q[0].y)
+				sh.rotation.y = q[1]
+				root.add_child(sh)
+	for k in [["dome", 24.0, 1.0], ["dome", -34.0, 1.4], ["rocket", -20.0, 1.3], ["tent", 17.0, 1.2], ["tent", -21.0, 1.3], ["pyramid", 74.0, 2.6], ["pyramid", -98.0, 3.4]]:
+		if by.has(k[0]):
+			var far := absf(k[1]) > 50.0
+			var q: Vector2 = c + perp * (signf(k[1]) * play.size.x * 0.5 + k[1]) + fwd * (play.size.y * 0.5 + 30.0 if far else rng.randf_range(-0.3, 0.3) * play.size.y)
+			_stand(root, pl, by[k[0]], q, atan2(-(c - q).x, -(c - q).y), k[2], 0.4)
+	if by.has("planet"):
+		var pn: Node3D = Props.sculpted(str(by["planet"]["file"]), 70.0, 0.0)
+		if pn:
+			var q := c + fwd * 420.0 - perp * 190.0
+			pn.position = Vector3(q.x, 90.0, q.y)
+			for mi in pn.find_children("*", "MeshInstance3D", true, false):
+				(mi as MeshInstance3D).visibility_range_end = 0.0
+				(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(pn)
+
+
+static func _sea(pl: Dictionary) -> MeshInstance3D:
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1400, 1400)
+	var mi := MeshInstance3D.new()
+	mi.name = "Sea"
+	mi.mesh = pm
+	mi.material_override = _shader_mat(WATER_SHADER, {"noise": tex("noise"), "tint": Color(0.05, 0.36, 0.46), "half_size": Vector2(700, 700)})
+	mi.position = Vector3((pl["play"] as Rect2).get_center().x, -0.55, (pl["play"] as Rect2).get_center().y)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+static func mood(env: Environment, sky: ProceduralSkyMaterial, sun: DirectionalLight3D, lv: Dictionary) -> bool:
+	## Небо, світло й повітря світу. true — небо цього світу особливе (космос, печера, дно) і «день» його не міняє.
+	light(env, sky, sun)
+	var own := true
+	match str(lv.get("scatter", "")):
+		"space":
+			sky.sky_top_color = Color(0.004, 0.005, 0.015)
+			sky.sky_horizon_color = Color(0.03, 0.03, 0.08)
+			sky.ground_horizon_color = Color(0.03, 0.03, 0.08)
+			sky.sky_cover = tex("stars")
+			sky.sky_cover_modulate = Color.WHITE
+			env.fog_enabled = false
+			env.ambient_light_color = Color(0.45, 0.50, 0.72)
+			env.ambient_light_energy = 0.45
+			sun.light_color = Color(1.0, 0.97, 0.92)
+			sun.light_energy = 1.9
+		"cave":
+			sky.sky_top_color = Color(0.015, 0.012, 0.025)
+			sky.sky_horizon_color = Color(0.07, 0.05, 0.11)
+			sky.ground_horizon_color = Color(0.07, 0.05, 0.11)
+			sky.sky_cover = null
+			env.fog_light_color = Color(0.10, 0.08, 0.17)
+			env.fog_density = 0.016
+			env.fog_sky_affect = 1.0
+			env.ambient_light_color = Color(0.58, 0.55, 0.80)
+			env.ambient_light_energy = 0.95
+			env.glow_intensity = 0.8
+			sun.light_color = Color(1.0, 0.82, 0.62)
+			sun.light_energy = 1.05
+			sun.rotation_degrees = Vector3(-62, -30, 0)
+		"underwater":
+			sky.sky_top_color = Color(0.10, 0.48, 0.62)
+			sky.sky_horizon_color = Color(0.03, 0.24, 0.38)
+			sky.ground_horizon_color = Color(0.03, 0.24, 0.38)
+			sky.sky_cover = null
+			env.fog_light_color = Color(0.05, 0.32, 0.45)
+			env.fog_density = 0.012
+			env.fog_sky_affect = 0.7
+			env.ambient_light_color = Color(0.50, 0.75, 0.88)
+			env.ambient_light_energy = 0.55
+			sun.light_color = Color(0.70, 0.95, 0.95)
+			sun.light_energy = 1.0
+			sun.rotation_degrees = Vector3(-75, -30, 0)
+		"desert":
+			own = false
+			sky.sky_top_color = Color(0.20, 0.47, 0.80)
+			sky.sky_horizon_color = Color(0.95, 0.86, 0.70)
+			sky.ground_horizon_color = Color(0.95, 0.86, 0.70)
+			sky.sky_cover_modulate = Color(0.35, 0.35, 0.35)
+			env.fog_light_color = Color(0.95, 0.85, 0.68)
+			sun.light_energy = 1.6
+			sun.light_color = Color(1.0, 0.90, 0.72)
+		"swamp":
+			own = false
+			sky.sky_top_color = Color(0.33, 0.40, 0.40)
+			sky.sky_horizon_color = Color(0.62, 0.66, 0.54)
+			sky.ground_horizon_color = Color(0.62, 0.66, 0.54)
+			env.fog_light_color = Color(0.55, 0.60, 0.46)
+			env.fog_density = 0.012
+			sun.light_energy = 0.95
+			env.adjustment_saturation = 0.95
+		"winter":
+			own = false
+			sky.sky_top_color = Color(0.36, 0.55, 0.80)
+			sky.sky_horizon_color = Color(0.86, 0.90, 0.95)
+			sky.ground_horizon_color = Color(0.86, 0.90, 0.95)
+			env.fog_light_color = Color(0.84, 0.89, 0.95)
+			env.ambient_light_energy = 0.42
+			sun.light_energy = 1.05
+			sun.light_color = Color(1.0, 0.90, 0.78)
+		_:
+			own = false
+	var look = lv.get("look", {})
+	if typeof(look) == TYPE_DICTIONARY:
+		if look.has("sky"):
+			sky.sky_top_color = Color.from_string(str(look["sky"]), sky.sky_top_color)
+			own = true
+		if look.has("horizon"):
+			sky.sky_horizon_color = Color.from_string(str(look["horizon"]), sky.sky_horizon_color)
+			sky.ground_horizon_color = sky.sky_horizon_color
+			env.fog_light_color = sky.sky_horizon_color
+		if look.has("fog"):
+			env.fog_light_color = Color.from_string(str(look["fog"]), env.fog_light_color)
+	return own
+
+
 # ------------------------------------------------------------------ усе разом
 static func look_yaw(pl: Dictionary, p: Vector3) -> float:
 	## Куди дивиться персонаж: на стежку, назустріч герою (обличчя фігур — у бік −Z).
@@ -1640,25 +2098,46 @@ static func look_yaw(pl: Dictionary, p: Vector3) -> float:
 	return atan2(-to.x, -to.y) if to.length() > 0.2 else 0.0
 
 
+static func snow_cover(on: bool) -> void:
+	## Узимку сніг лежить на дахах, тинах, криницях і на всьому, що виліпив скульптор (крім живих).
+	Props.snow = 1.0 if on else 0.0
+	for k in _mats:
+		if _mats[k] is ShaderMaterial:
+			(_mats[k] as ShaderMaterial).set_shader_parameter("snow", Props.snow)
+
+
 static func build(lv: Dictionary, objects: Array, quality: int, detail: Texture2D = null) -> Dictionary:
 	## Земля, рослини й село довкола рівня. Повертає {"node", "plan"}; висоту землі дає height(plan, x, z).
 	var pl := plan(lv, objects)
+	snow_cover(pl["kind"] == "winter")
 	var root := Node3D.new()
 	root.name = "World"
 	var ground := make_ground(pl, detail)
 	root.add_child(ground)
+	add_neighbours(root, pl)                    # спершу споруди — тоді дерева не проростуть крізь будинки
 	add_plants(root, pl, quality, ground)
 	add_yards(root, pl)
 	add_corners(root, pl, objects)
-	add_neighbours(root, pl)
+	if pl["kind"] == "sea":
+		root.add_child(_sea(pl))
 	if (pl["room"] as Rect2).has_area():
-		root.add_child(_room_floor(pl["room"]))
+		root.add_child(_room_floor(pl["room"], pl["kind"]))
 	return {"node": root, "plan": pl}
 
 
-static func _room_floor(r: Rect2) -> MeshInstance3D:
-	## Дощата підлога хати й доріжка-килимок посередині.
+static func _room_floor(r: Rect2, kind := "village") -> MeshInstance3D:
+	## Підлога: у хаті — дошки й доріжка, у замку й печері — кам'яні плити, на станції — метал.
 	var b := Builder.new()
+	if kind in ["castle", "cave", "space", "underwater", "desert"]:
+		var nx := maxi(2, int(r.size.x / 1.1))
+		var nz := maxi(2, int(r.size.y / 1.1))
+		for i in nx:
+			for j in nz:
+				b.box("metal" if kind in ["space", "underwater"] else ("plaster" if kind == "desert" else "stone"), Vector3(r.position.x + (i + 0.5) * r.size.x / nx, 0.0, r.position.y + (j + 0.5) * r.size.y / nz),
+					Vector3(r.size.x / nx - 0.03, 0.05, r.size.y / nz - 0.03), Color.WHITE.darkened(0.07 * float((i * 3 + j * 5) % 4)))
+		var fm := MeshInstance3D.new()
+		fm.mesh = b.done()
+		return fm
 	var n := maxi(2, int(r.size.x / 0.34))
 	for i in n:
 		var w := r.size.x / n

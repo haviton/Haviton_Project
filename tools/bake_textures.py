@@ -121,9 +121,28 @@ def clouds():
     save("clouds", im, "RGB")
 
 
+def stars():
+    h, w = 1024, 2048
+    im = np.zeros((h, w, 3))
+    for _ in range(2600):
+        v = rng.random() * 2 - 1
+        y, x = int((np.arccos(v) / np.pi) * h) % h, rng.integers(w)
+        b = rng.random() ** 4 * .9 + .12
+        c = np.array([1, .95, .9]) if rng.random() < .5 else np.array([.8, .88, 1])
+        im[y, x] += c * b
+        if b > .55:
+            for dy, dx in ((0, 1), (1, 0), (0, -1), (-1, 0)):
+                im[(y + dy) % h, (x + dx) % w] += c * b * .45
+    band = np.exp(-((np.arange(h)[:, None] - h * (.32 + .10 * np.sin(np.arange(w)[None] / w * 2 * np.pi))) / 90) ** 2)
+    n = fbm(2048, 3, 60, 1.3)[:h, :w]
+    im += (band * np.clip(n - .42, 0, 1) * 1.1)[..., None] * np.array([.42, .36, .62])
+    save("stars", im, "RGB")
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     noise()
     save("leaf", spray(256, leaf, 74, .40), "RGBA")
     save("needle", needles(), "RGBA")
     clouds()
+    stars()

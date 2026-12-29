@@ -222,7 +222,8 @@ with _tf.TemporaryDirectory() as _d:
     old_ask = _agent_mod.ask
 
     def _fake(p, m, k, system, msgs, **kw):
-        calls.append(msgs[0]["content"])
+        if "[[stage:sculpt]]" not in msgs[0]["content"]:        # запити скульптора — окремо від рівнів
+            calls.append(msgs[0]["content"])
         return type("R", (), {"ok": True, "truncated": False, "input_tokens": 1, "output_tokens": 1,
                               "text": _fm.answer(system, msgs[0]["content"])})()
     _agent_mod.ask = _fake
@@ -523,10 +524,12 @@ with _tf.TemporaryDirectory() as _d:
     old_ask = _agent_mod.ask
 
     def _flaky(p, m, k, system, msgs, **kw):
-        asked.append(msgs[0]["content"])
+        if "[[stage:sculpt]]" not in msgs[0]["content"]:
+            asked.append(msgs[0]["content"])
         if len(asked) == 2 and "boom" in globals().get("_MODE", ""):
             raise KeyboardInterrupt("світло вимкнули")
-        return type("R", (), {"ok": True, "truncated": False, "input_tokens": 100, "output_tokens": 50,
+        _own = "[[stage:sculpt]]" in msgs[0]["content"]         # тут рахуємо витрати лише самих рівнів
+        return type("R", (), {"ok": True, "truncated": False, "input_tokens": 0 if _own else 100, "output_tokens": 0 if _own else 50,
                               "text": _fm.answer(system, msgs[0]["content"])})()
     _agent_mod.ask = _flaky
     ag = _agent_mod.Agent(type("O", (), {})())
@@ -2023,10 +2026,10 @@ ok('bible.char_menace(_bib, _chap, extra["name"])' in _agm and 'extra["menace"] 
 
 # --- версія: читабельний стандартний рядок (не склеєне число) ---
 import haviton as _hv
-ok(_hv.version_date() == "29.12.2026", "дата версії читабельна ДД.ММ.РРРР")
+ok(_hv.version_date() == "30.12.2026", "дата версії читабельна ДД.ММ.РРРР")
 _lbl = _hv.version_label()
 ok(_lbl.startswith("v. " + _hv.VERSION_NUMBER + " · "), "версія починається з v. <номер>")
-ok("29.12.2026" in _lbl and _hv.VERSION_DATE not in _lbl, "у рядку читабельна дата, без склеєного числа")
+ok("30.12.2026" in _lbl and _hv.VERSION_DATE not in _lbl, "у рядку читабельна дата, без склеєного числа")
 ok(("збірка" in _lbl) or ("розробка" in _lbl), "показує збірку або розробку")
 
 # --- паспорт: за замовчуванням детальний режим ---
@@ -2144,5 +2147,32 @@ _lk = Path("haviton/bridge/link.py").read_text(encoding="utf-8")
 ok("for item in self._restore():" in _lk and "view_commands(levels[0], godot_dir)" in _lk, "після перезапуску Godot сцена — зі світом, а не зі старого відбитка")
 for _wf in ("build-windows.yml",):
     ok(Path(f".github/workflows/{_wf}").read_text(encoding="utf-8").count("haviton/bridge/kit/*.bin") == 2, "фігури йдуть в обидві збірки: Windows і Mac")
+
+# --- будь-який твір: світ за словами, скульптор, рецепти, костюми ---
+from haviton.core import look as _lk2, recipes as _rc, sculpt as _sc2  # noqa: E402
+
+for _t, _w in (("Острів скарбів: пірати, корабель, капітан", "sea"), ("Детектив у місті, вулиця, школа", "city"), ("Маленький принц: планета, ракета, космос", "space"),
+               ("Лицар і дракон у замку короля", "castle"), ("Снігова королева: зима, мороз", "winter"), ("Аладдін у пустелі, султан, верблюд", "desert"), ("Русалонька на дні моря", "underwater"),
+               ("Гноми в печері шукають самоцвіти", "cave"), ("Мауглі в джунглях, тигр", "jungle"), ("Колобок: хата діда й баби", "village")):
+    ok(_lk2.world_of(_t) == _w, f"світ твору «{_t}» — {_w}")
+ok(_lk2.culture_of("Колобок: хата діда й баби") == "ua" and not _lk2.culture_of("Лицар і дракон у замку"), "українське село — лише де воно є у творі")
+ok(all(_sc2.clean(_f()) and len(_f()["colors"]) <= 16 for _k, _f, _a in _rc.LIBRARY), "усі рецепти бібліотеки ліпляться")
+ok(_rc.find(["рибалка"]) is None and _rc.find(["місто"]) is None and _rc.find(["дракон"])[1], "рибалка — не риба, місто — не міст, дракон — істота")
+ok(_sc2.clean({"parts": [{"s": "import os"}]}) is None and _sc2.clean("x") is None and _sc2.clean({"parts": [{"s": "ball", "at": ["a", None, 1e99], "size": "z"}]}) is not None,
+   "рецепт ШІ: чуже відкидається, криві числа не ламають")
+with _tf.TemporaryDirectory() as _d:
+    _lv = {"title": "Лицар і дракон", "objects": [
+        {"id": "r", "name": "Лицар", "role": "player", "shape": "character", "size": [.6, 1.7, .6], "position": [0, 1, 0]},
+        {"id": "d", "name": "Дракон", "role": "npc", "shape": "box", "size": [4, 4, 5], "position": [3, 2, -14]},
+        {"id": "h", "name": "Будинок", "role": "obstacle", "shape": "house", "size": [6, 4, 5], "position": [-9, 2, -4]},
+        {"id": "m", "name": "Машина часу", "role": "obstacle", "shape": "box", "size": [2, 2, 2], "position": [6, 1, -9]},
+        {"id": "g", "name": "Замок", "role": "goal", "shape": "box", "size": [1, 1, 1], "position": [0, 1, -40]}]}
+    _cs.recast(_lv, None, None, _P(_d), "замок короля, лицар, дракон")
+    _q = {o["id"]: o for o in _lv["objects"]}
+    ok(_lv["scatter"] == "castle" and _q["d"]["shape"] == "sculpt" and (_P(_d) / _q["d"]["file"][6:]).stat().st_size > 5000, "дракона виліплено у файл гри")
+    ok(_q["r"]["human"]["outfit"] == "knight" and _q["h"]["shape"] == "sculpt" and _q["g"]["size"][1] > 6, "лицар в обладунку, будинок не під стріхою, замок — справжній замок")
+_pb = _agent_mod._sculpt_prompt({"title": "Т"}, "рівень", [{"key": "телескоп", "name": "Телескоп", "role": "decor", "size": [1, 2, 1]}])
+_ans = _json.loads(_fm.answer("", _pb))
+ok(_sc2.clean(_ans["recipes"]["телескоп"]) is not None, "річ, якої немає в бібліотеці, описує ШІ, а ліпить програма")
 
 print(f"ЯДРО OK: перевірок {checks}")

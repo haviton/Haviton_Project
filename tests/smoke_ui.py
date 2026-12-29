@@ -59,6 +59,11 @@ from haviton.ui.passport_dialog import PassportDialog  # noqa: E402
 from haviton.ui.sources_dialog import SourcesDialog  # noqa: E402
 
 app = QApplication(sys.argv)
+from haviton.core import config as _cfg_mod  # noqa: E402
+
+_c0 = _cfg_mod.load()
+_c0["stop_at_stages"] = False          # тут агент проходить коло сам; зупинки перевіряє tests/test_core.py
+_cfg_mod.save(_c0)
 from haviton.ui import theme  # noqa: E402
 
 theme.apply(app)

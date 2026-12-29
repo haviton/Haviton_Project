@@ -377,9 +377,13 @@ def char_menace(b: dict | None, chapter: int, name: str) -> bool:
 
 
 def scene_env(sc: dict) -> str:
-    """Тип середовища сцени за словами місця/опису: home|path|forest|water|clearing."""
+    """Тип середовища сцени за словами місця/опису: home|path|forest|water|clearing чи назва світу (look.py)."""
     text = (str(sc.get("place") or "") + " " + str(sc.get("look") or "") + " "
             + str(sc.get("action") or "")).lower()
+    from .look import scene_world
+    own = scene_world(str(sc.get("place") or "") + " " + str(sc.get("look") or ""))
+    if own and own not in ("sea", "jungle"):         # місто, космос, печера, зима… — не «галявина»
+        return own
     for env, words in ENV_WORDS.items():
         if any(w in text for w in words):
             return env

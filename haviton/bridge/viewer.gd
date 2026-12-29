@@ -23,6 +23,9 @@ var pitch := -20.0
 var distance := 6.0
 var target := Vector3(0, 0.5, 0)
 var models := {}   # id -> Node3D
+var _env: Environment
+var _sky: ProceduralSkyMaterial
+var _sun: DirectionalLight3D
 var world := {}    # світ довкола рівня (world.gd) — той самий, що у грі: земля, стежки, трава, гаї, хати
 var ground: MeshInstance3D
 var _awake := 0.0              # секунди, поки сцена малюється постійно (після команд Haviton)
@@ -107,6 +110,9 @@ func _build_world() -> void:
 	add_child(sun)
 	if World.ready():                       # те саме світло й небо, що у грі
 		World.light(env, sky_mat, sun)
+		_env = env
+		_sky = sky_mat
+		_sun = sun
 		sun.directional_shadow_max_distance = 140.0
 
 	ground = MeshInstance3D.new()
@@ -203,6 +209,7 @@ func _handle(cmd: Dictionary) -> void:
 				world = World.build(cmd.get("level", {}), cmd.get("objects", []),
 					0 if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU else 1, null)
 				add_child(world["node"])
+				World.mood(_env, _sky, _sun, cmd.get("level", {}))
 				ground.visible = false
 				pitch = -32.0
 			_send({"type": "world"})
@@ -219,6 +226,7 @@ func _handle(cmd: Dictionary) -> void:
 			if not world.is_empty():
 				world["node"].free()
 				world = {}
+				World.light(_env, _sky, _sun)
 			if ground:
 				ground.visible = true
 			_send({"type": "cleared"})
@@ -375,7 +383,7 @@ func _spawn_special(cmd: Dictionary) -> Node3D:
 	var shape := str(cmd.get("shape", "box"))
 	if shape in ["hidden", "path"]:              # стежка — на самій землі; деталь — у фігурі хати чи криниці
 		return Node3D.new()
-	if not world.is_empty() and str(cmd.get("role", "")) in ["decor", "obstacle", "critter"]:
+	if not world.is_empty() and not bool(cmd.get("afloat", false)) and str(cmd.get("role", "")) in ["decor", "obstacle", "critter"]:
 		var gp: Vector3 = Props.pos_of(cmd)
 		if gp.y - Props.size_of(cmd).y * 0.5 < 0.4:
 			cmd["lift"] = World.height(world["plan"], gp.x, gp.z)
@@ -389,6 +397,13 @@ func _spawn_special(cmd: Dictionary) -> Node3D:
 		var bld: Node3D = World.make_building(shape, cmd, face)
 		bld.position = Props.pos_of(cmd)
 		return bld
+	if shape == "sculpt":
+		var sz: Vector3 = Props.size_of(cmd)
+		var sc: Node3D = Props.sculpted(str(cmd.get("file", "")), sz.y, -sz.y * 0.5)
+		if sc:
+			sc.rotation.y = PI * 0.5 * float(cmd.get("turn", 0))
+			sc.position = Props.pos_of(cmd)
+			return sc
 	if shape in World.FURNITURE and World.ready():
 		var fur: Node3D = World.make_furniture(shape, cmd)
 		fur.position = Props.pos_of(cmd)
@@ -435,9 +450,9 @@ func _spawn_special(cmd: Dictionary) -> Node3D:
 func _spawn_shape(cmd: Dictionary) -> void:
 	var id := str(cmd.get("id", "shape"))
 	var special := _spawn_special(cmd)
-	if special != null and not world.is_empty() and str(cmd.get("shape", "")) in ["character", "animal", "kolobok"]:
+	if special != null and not world.is_empty() and str(cmd.get("shape", "")) in ["character", "animal", "kolobok", "sculpt"] and (str(cmd.get("shape", "")) != "sculpt" or str(cmd.get("role", "")) in ["npc", "enemy", "boss", "player"]):
 		special.rotation.y = World.look_yaw(world["plan"], Props.pos_of(cmd)) if str(cmd.get("role", "")) != "player" else PI
-	if special != null and world.is_empty() and str(cmd.get("shape", "")) in ["character", "animal", "kolobok"]:
+	if special != null and world.is_empty() and str(cmd.get("shape", "")) in ["character", "animal", "kolobok", "sculpt"]:
 		special.rotation.y = PI + deg_to_rad(yaw)          # окремий персонаж — обличчям до глядача
 	if special != null:
 		special.name = id

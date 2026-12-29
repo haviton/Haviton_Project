@@ -72,10 +72,11 @@ static func _outfit(color: Color) -> Color:
 # ------------------------------------------------------------------ виліплені фігури (kit/figures.bin)
 const KIT := "res://haviton/kit/"
 const PAL_KEYS := ["skin", "hair", "cloth", "dark", "accent", "boots", "white", "black", "iris", "blush", "main",
-	"light", "deep", "nose", "horn", "trim"]
+	"light", "deep", "nose", "horn", "trim", "hat", "metal", "stitch"]
 const FIGURE_SHADER := """shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
-uniform vec4 pal[16] : source_color;
+uniform vec4 pal[19] : source_color;
+uniform float snow = 0.0;
 varying vec3 tone;
 void vertex() {
 	vec3 a = pal[int(UV.x + 0.5)].rgb;
@@ -84,7 +85,8 @@ void vertex() {
 	tone = mix(a, b, UV2.x) * mix(vec3(0.60, 0.50, 0.54), vec3(1.0), ao);
 }
 void fragment() {
-	ALBEDO = tone;
+	float upy = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y;
+	ALBEDO = mix(tone, vec3(0.93, 0.95, 0.99), snow * smoothstep(0.45, 0.62, upy));
 	ROUGHNESS = 0.72;
 	SPECULAR = 0.28;
 	RIM = 0.22;
@@ -95,6 +97,8 @@ void fragment() {
 static var _fig := {}                 # назва → {"groups": […], "pivots": {…}}; читаємо файл один раз
 static var _fig_ready := false
 static var _fig_shader: Shader
+static var _glow_shader: Shader
+static var snow := 0.0                # зима: сніг на дахах і речах (ставить world.gd)
 
 
 static func _load_figures() -> void:
@@ -136,6 +140,37 @@ static func _group_mesh(fig: Dictionary, i: int) -> ArrayMesh:
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	fig["mesh"][i] = am
 	return am
+
+
+static func sculpted(path: String, h: float, floor_y: float, tint: Color = Color(0, 0, 0, 0)) -> Node3D:
+	## Річ чи герой, яких виліпив скульптор станції (res://haviton/sculpt/*.bin): h — висота, floor_y — де низ.
+	if not _fig.has(path):
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			return null
+		var head = JSON.parse_string(f.get_buffer(f.get_32()).get_string_from_utf8())
+		if typeof(head) != TYPE_DICTIONARY:
+			return null
+		var raw := f.get_buffer(f.get_length() - f.get_position()).decompress(int(head["size"]), FileAccess.COMPRESSION_DEFLATE)
+		var md: Dictionary = head["models"]["it"]
+		var cols := []
+		for c in head["pal"]:
+			cols.append(Color.from_string(str(c), Color.GRAY))
+		_fig[path] = {"raw": raw, "groups": md["groups"], "pivots": md["pivots"], "mesh": {}, "pal": cols, "dim": head["dim"]}
+	var fig: Dictionary = _fig[path]
+	var pal := {}
+	for i in (fig["pal"] as Array).size():
+		var c: Color = fig["pal"][i]
+		if i == 0 and tint.a > 0.0 and tint.s > 0.15:        # колір, який дав агент чи людина, — головному кольору
+			c = c.lerp(tint, 0.6)
+		pal[PAL_KEYS[i]] = c
+	var n := figure(path, h / maxf(float(fig["dim"][1]), 0.01), pal, [], floor_y)
+	if n and snow > 0.0 and not fig["pivots"].has("leg_l"):
+		for mi in n.find_children("*", "MeshInstance3D", true, false):
+			((mi as MeshInstance3D).material_override as ShaderMaterial).set_shader_parameter("snow", snow)
+	if n and not fig["pivots"].has("leg_l"):                 # без ніг: плавно погойдується, а не «йде»
+		n.set_meta("still", true)
+	return n
 
 
 static func figure(name: String, h: float, pal: Dictionary, wear: Array, floor_y: float) -> Node3D:
@@ -180,10 +215,24 @@ static func figure(name: String, h: float, pal: Dictionary, wear: Array, floor_y
 		var mi := MeshInstance3D.new()
 		mi.mesh = _group_mesh(fig, i)
 		mi.material_override = mat
+		if bool(g.get("glow", false)):
+			mi.material_override = _glow_of(cols)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.scale = Vector3.ONE * h
 		mi.visibility_range_end = 95.0        # далі персонажа однаково не видно, а планшету легше
 		bones[str(g["bone"])].add_child(mi)
 	return rig
+
+
+static func _glow_of(cols: PackedColorArray) -> ShaderMaterial:
+	## Те, що світиться: вікна вночі, вогонь, ліхтар, кристал.
+	if _glow_shader == null:
+		_glow_shader = Shader.new()
+		_glow_shader.code = FIGURE_SHADER.replace("RIM = 0.22;", "EMISSION = tone * 1.6; RIM = 0.0;")
+	var m := ShaderMaterial.new()
+	m.shader = _glow_shader
+	m.set_shader_parameter("pal", cols)
+	return m
 
 
 static func _hex(feat: Dictionary, key: String, dflt: Color) -> Color:
@@ -224,9 +273,12 @@ static func make_humanoid(h: float, color: Color, skin: Color = _SKIN, hair: Col
 	var hat := str(feat.get("hat", ""))
 	if bool(feat.get("kerchief", false)) and hat == "":
 		hat = "kerchief"
-	if hat in ["kerchief", "hood", "crown", "straw_hat", "wreath"]:
+	if hat in ["kerchief", "hood", "crown", "straw_hat", "wreath", "tricorne", "helmet", "wizard_hat", "cap", "top_hat", "turban", "space_helmet"]:
 		wear.append(hat)
-	if hat != "kerchief" and hat != "hood":
+	var outfit := str(feat.get("outfit", "folk"))
+	if hat in ["helmet", "space_helmet", "turban"]:
+		pass
+	elif hat != "kerchief" and hat != "hood":
 		if not fem:
 			wear.append("hair_bald" if age == "old" and hat == "" else "hair")
 		else:
@@ -237,8 +289,12 @@ static func make_humanoid(h: float, color: Color, skin: Color = _SKIN, hair: Col
 		wear.append("beard")
 	if bool(feat.get("beard", false)) or bool(feat.get("moustache", false)):
 		wear.append("moustache")
-	if fem and hat != "hood":
+	if fem and hat != "hood" and outfit in ["folk", "plain"]:
 		wear.append("apron")
+	if outfit == "wizard":
+		wear.append("robe")
+	if outfit == "royal" or outfit == "knight" or hat == "crown":
+		wear.append("cape")
 	# сорочка чоловіка — світле полотно з вишивкою, якщо колір блідий; інакше — колір, який задали
 	var linen := Color(0.96, 0.93, 0.85)
 	var pale := color.a <= 0.0 or (color.s < 0.25 and color.v > 0.7)
@@ -256,9 +312,56 @@ static func make_humanoid(h: float, color: Color, skin: Color = _SKIN, hair: Col
 		pal["accent"] = _hex(feat, "hat_color", Color(0.80, 0.10, 0.12))
 		if absf(pal["cloth"].h - pal["accent"].h) < 0.08:
 			pal["cloth"] = Color(0.28, 0.36, 0.55)
+	pal["hat"] = _hex(feat, "hat_color", Color(0.16, 0.14, 0.15))
+	pal["metal"] = Color(0.70, 0.73, 0.77)
+	if outfit != "folk" and hat != "hood":                # не село — без вишивки: оздоба в тон одягу
+		var c: Color = [Color(0.34, 0.44, 0.62), Color(0.62, 0.30, 0.24), Color(0.36, 0.52, 0.36), Color(0.70, 0.55, 0.30), Color(0.48, 0.36, 0.56)][seed_v % 5] if color.a <= 0.0 else color
+		if pale and color.a > 0.0:
+			c = [Color(0.40, 0.52, 0.66), Color(0.58, 0.44, 0.34), Color(0.44, 0.56, 0.46)][seed_v % 3]
+		pal["cloth"] = c
+		pal["accent"] = c.darkened(0.28)
+		pal["dark"] = Color(0.27, 0.25, 0.27).lerp(c, 0.12)
+		match outfit:
+			"pirate":
+				pal["white"] = Color(0.93, 0.90, 0.82)
+				pal["accent"] = Color(0.74, 0.14, 0.14) if not c.h < 0.05 else Color(0.90, 0.72, 0.25)
+				pal["boots"] = Color(0.16, 0.12, 0.10)
+			"sailor":
+				pal["cloth"] = Color(0.93, 0.94, 0.95) if pale or color.a <= 0.0 else c
+				pal["accent"] = Color(0.16, 0.30, 0.55)
+				pal["dark"] = Color(0.17, 0.25, 0.42)
+				pal["hat"] = Color(0.18, 0.28, 0.48)
+			"knight":
+				pal["cloth"] = Color(0.62, 0.65, 0.69)
+				pal["dark"] = Color(0.45, 0.48, 0.53)
+				pal["boots"] = Color(0.40, 0.42, 0.46)
+				pal["accent"] = c if c.s > 0.3 else Color(0.70, 0.13, 0.16)
+			"wizard", "gnome":
+				pal["cloth"] = c if c.s > 0.25 else Color(0.26, 0.22, 0.52)
+				pal["hat"] = (pal["cloth"] as Color).darkened(0.12) if outfit == "wizard" else Color(0.78, 0.14, 0.14)
+				pal["accent"] = Color(0.86, 0.68, 0.25)
+			"royal":
+				pal["accent"] = Color(0.66, 0.08, 0.14) if absf(c.h - 0.97) > 0.08 and c.h > 0.05 else Color(0.22, 0.24, 0.58)
+				pal["white"] = Color(0.97, 0.95, 0.92)
+			"space":
+				pal["cloth"] = Color(0.92, 0.93, 0.95)
+				pal["white"] = Color(0.92, 0.93, 0.95)
+				pal["dark"] = Color(0.80, 0.82, 0.86)
+				pal["boots"] = Color(0.35, 0.38, 0.44)
+				pal["accent"] = c if c.s > 0.3 else Color(0.90, 0.45, 0.14)
+			"east":
+				pal["dark"] = Color(0.90, 0.86, 0.76)
+				pal["accent"] = Color(0.80, 0.55, 0.16)
+				pal["boots"] = Color(0.55, 0.32, 0.16)
+			"modern", "gentleman":
+				pal["dark"] = Color(0.20, 0.26, 0.38) if outfit == "modern" else Color(0.18, 0.17, 0.19)
+				pal["boots"] = Color(0.86, 0.86, 0.86) if outfit == "modern" and seed_v % 2 == 0 else Color(0.14, 0.12, 0.12)
+				pal["accent"] = c.lightened(0.20) if outfit == "modern" else Color(0.55, 0.16, 0.18)
+				pal["white"] = c.lightened(0.45) if fem else Color(0.95, 0.95, 0.95)
 	for k in ["skin", "boots", "accent"]:
 		if feat.has(k):
 			pal[k] = _hex(feat, k, pal[k])
+	pal["stitch"] = pal["accent"] if outfit == "folk" else (pal["white"] if fem else pal["cloth"])     # вишивка на грудях — лише в селі
 	return figure(kind, h, pal, wear, -h * 0.5)
 
 

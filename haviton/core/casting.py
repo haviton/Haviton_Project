@@ -12,9 +12,9 @@ import math
 import re
 from pathlib import Path
 
-from . import human
+from . import human, look, recipes, sculpt
 
-VERSION = 1
+VERSION = 2
 
 _LAT = {"kolobok": "колобок", "did": "дід", "didus": "дідусь", "dido": "дід", "baba": "баба", "babusia": "бабуся", "babusya": "бабуся",
         "maty": "мати", "mama": "мама", "tato": "тато", "batko": "батько", "divchynka": "дівчинка", "divchyna": "дівчина",
@@ -64,7 +64,7 @@ HATS = [(("червон", "шапочк", "каптур", "riding", "hood"), "ho
 
 
 # «лава біля колодязя» — це лава: усе після прийменника каже, ДЕ, а не ЩО
-_WHERE = {"біля", "bilia", "bilya", "під", "pid", "над", "nad", "на", "na", "за", "za", "коло", "у", "в", "v", "u", "до", "do", "з", "z", "із",
+_WHERE = {"біля", "bilia", "bilya", "під", "pid", "над", "nad", "на", "na", "за", "za", "коло", "у", "в", "v", "u", "до", "do", "з", "z", "із", "зі", "зо",
           "перед", "pered", "near", "at", "on", "in", "by", "behind", "of", "for", "to"}
 
 
@@ -107,18 +107,49 @@ def is_person(o: dict) -> bool:
     return any(w == k or (len(k) >= 3 and w.startswith(k)) for w in ws for k in PEOPLE)
 
 
-def people_features(o: dict, extra: str = "") -> dict:
+MALE_A = {"микола", "ілля", "кузьма", "сава", "лука", "хома", "фома", "слуга", "суддя", "воєвода", "дядя", "юнга", "староста", "нікіта", "микита", "данила", "гаврила", "кирила", "пилипа", "саша", "женя", "ваня", "петя", "вітя", "міша", "коля", "льова", "діма", "тьома"}
+# вбрання за словами: (слова) → риси
+COSTUMES = [(("пірат", "корсар", "розбійник", "pirat", "сільвер", "silver"), {"outfit": "pirate", "hat": "tricorne"}), (("капітан", "адмірал", "kapitan", "captain"), {"outfit": "pirate", "hat": "tricorne", "beard": True}),
+            (("матрос", "моряк", "юнга", "sailor"), {"outfit": "sailor", "hat": "cap"}), (("лицар", "рицар", "стражник", "охорон", "вартов", "воїн", "knight", "guard", "lytsar"), {"outfit": "knight", "hat": "helmet"}),
+            (("чарівник", "чаклун", "маг", "мерлін", "wizard", "charivnyk", "chaklun"), {"outfit": "wizard", "hat": "wizard_hat", "beard": True, "hair": "#e6e6e6"}), (("відьм", "чаклунк", "яга", "witch", "vidma", "yaha"), {"outfit": "wizard", "hat": "wizard_hat", "sex": "f"}),
+            (("астронавт", "космонавт", "пілот", "astronaut", "kosmonavt"), {"outfit": "space", "hat": "space_helmet"}), (("поліц", "полісмен", "водій", "шофер", "police", "driver"), {"outfit": "modern", "hat": "cap"}),
+            (("джентльмен", "детектив", "сищик", "пан", "граф", "барон", "gentleman", "detective"), {"outfit": "gentleman", "hat": "top_hat"}), (("султан", "шейх", "падишах", "аладд", "sultan"), {"outfit": "east", "hat": "turban"}),
+            (("корол", "цар", "цариц", "принц", "князь", "княз", "king", "queen", "prince", "korol", "prynts", "tsar"), {"outfit": "royal"}),
+            (("гном", "ельф", "gnome", "elf", "dwarf"), {"outfit": "gnome", "hat": "wizard_hat"})]
+
+
+def people_features(o: dict, extra: str = "", world: str = "village", culture: str = "ua") -> dict:
     ws = words(o)
     text = " ".join(ws)
     feat = human.features(text, extra, str(o.get("role", "")))
     own = o.get("human")
     if isinstance(own, dict):
         feat.update(own)
+    for keys, add in COSTUMES:
+        if any(w == k or (len(k) >= 4 and w.startswith(k)) for w in ws for k in keys):
+            feat = {**feat, **{k: v for k, v in add.items() if not (k == "beard" and feat.get("sex") == "f")}, **(own if isinstance(own, dict) else {})}
+            feat["outfit"] = add["outfit"]
+            if feat.get("hat") != "kerchief":
+                feat.pop("kerchief", None)
+            break
+    if "outfit" not in feat:
+        feat["outfit"] = "folk" if culture == "ua" else {"city": "modern", "space": "space", "castle": "royal" if has(ws, ("корол", "цар", "принц", "king", "queen", "prince")) else "plain",
+                                                         "sea": "sailor", "desert": "east"}.get(world, "plain")
+        if feat["outfit"] == "space":
+            feat.setdefault("hat", "space_helmet")
+        if feat["outfit"] in ("modern", "space"):
+            feat.pop("kerchief", None)
     if "hat" not in feat and not feat.get("kerchief"):
         for keys, hat in HATS:
             if has(ws, keys):
                 feat["hat"] = hat
                 break
+    if "sex" not in feat:                          # ім'я на -а/-я — зазвичай дівчина чи жінка (Герда, Оля), крім винятків
+        first = next((w for w in re.split(r"\W+", str(o.get("name", "")).lower()) if w), "")
+        if re.search(r"[а-яіїєґ](а|я)$", first) and first not in MALE_A:
+            feat["sex"] = "f"
+    if feat.get("sex") == "f":
+        feat.pop("beard", None)
     if feat.get("hat") == "hood":
         feat.setdefault("sex", "f")
         feat.setdefault("age", "child")
@@ -157,11 +188,19 @@ def _on_ground(o: dict) -> None:
         o["position"] = [p[0], round(z[1] * 0.5 + max(p[1], 0) * 0.2, 3), p[2]]
 
 
-def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None = None) -> int:
-    """Переосмислює об'єкти рівня на місці. Повертає, скільком дано власну фігуру."""
+def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None = None, godot_dir: Path | None = None,
+           text: str = "", own: dict | None = None) -> int:
+    """Переосмислює об'єкти рівня на місці. Повертає, скільком дано власну фігуру.
+
+    godot_dir — куди скульптор кладе виліплені речі; own — рецепти, які для цієї гри написав ШІ ({назва: рецепт}).
+    """
     manual = manual or set()
+    view = look.settle(level, text)
+    world, culture = view["world"], view.get("culture", "")
+    carve = _Carver(godot_dir, own or {}, world)
     objs = [o for o in level.get("objects", []) if isinstance(o, dict)]
     room = _room(objs)
+    hand = {str(o.get("id")): list(o["position"]) for o in objs if str(o.get("id", "")) in (moved or set()) and isinstance(o.get("position"), list)}
     n = 0
     hero = next((o for o in objs if o.get("role") == "player"), None)
     hero_p = _nums((hero or {}).get("position"), (0, 0, 2))
@@ -172,6 +211,9 @@ def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None =
         ws, role = words(o), str(o.get("role", "obstacle"))
         z, p = _nums(o.get("size"), (1, 1, 1)), _nums(o.get("position"), (0, 0, 0))
         shape = str(o.get("shape", ""))
+        if role not in ("terrain", "water") and carve.take(o, ws, role, z, room):
+            n += 1
+            continue
         if role in ("terrain", "water", "pickup", "item", "goal", "hazard", "checkpoint"):
             if role == "goal" and shape not in ("gate", "house") and not room and z[1] < 4 and (has(ws, GATE) or (not o.get("asset") and has(ws, GOAL))):
                 _use(o, shape="gate", size=[max(z[0], 2.4), 2.6, max(z[2], .8)] if z[0] * 1.3 >= z[2] else [max(z[0], .8), 2.6, max(z[2], 2.4)])
@@ -198,14 +240,14 @@ def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None =
                     n += 1
                 continue
             if is_person(o) or (shape in ("character", "capsule") and role != "decor"):
-                feat = people_features(o)
+                feat = people_features(o, "", world, culture)
                 if shape != "character" or o.get("human") != feat or o.get("asset"):
                     _use(o, shape="character", human=feat)
                     if role != "player" and p[1] - z[1] * 0.5 < _support(o, objs) - 0.12:
                         o["position"] = [p[0], round(_support(o, objs) + z[1] / 2, 3), p[2]]
                     n += 1
                 continue
-        if role not in ("obstacle", "decor", "ground") or shape == "hidden":
+        if role not in ("obstacle", "decor", "ground") or shape in ("hidden", "sculpt"):
             continue
         flat = z[1] <= 0.13 and p[1] < 0.4
         if flat and has(ws, ARROW) and not room:
@@ -239,6 +281,10 @@ def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None =
             if thin >= 2 and z[1] >= 1.6 and not wall:
                 box = [p[0], p[2], z[0], z[2]]
                 hgt = z[1] if o.get("was") else max(z[1], 2.2 if is_shed else min(wide * .72, 4.6))
+                if not is_shed and culture != "ua" and _style(ws) != "wood" and carve.house(o, z, world):
+                    houses.append((o, box))
+                    n += 1
+                    continue
                 if shape != "house" or o.get("asset"):
                     _use(o, shape="house", style="shed" if is_shed else str(o.get("style") or _style(ws)), size=[z[0], round(hgt, 2), z[2]])
                     n += 1
@@ -287,6 +333,17 @@ def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None =
     if room:                                      # дія в хаті: підлога — в стінах, а довкола справжній двір
         level["room"] = _walls(objs, hero_p)
         n += _furnish(objs, manual)
+    if world == "sea":                            # корабель — на воді біля берега, а не посеред піску
+        land = [_nums(o.get("position"), (0, 0, 0))[0] for o in objs if "/ship_" not in str(o.get("file", "")) and o.get("role") != "terrain"] or [0.0]
+        for o in objs:
+            if "/ship_" in str(o.get("file", "")) and o.get("role") in ("decor", "obstacle") and not o.get("afloat"):
+                q, z = _nums(o.get("position"), (0, 0, 0)), _nums(o.get("size"), (1, 1, 1))
+                q[0] = round((max(land) + 34.0) if q[0] > 0 else (min(land) - 34.0), 2)
+                o.update(afloat=True, role="decor", position=[q[0], round(z[1] / 2 - 1.5, 2), q[2]])
+    for o in objs:                                # куди людина поставила руками — там і стоїть
+        if str(o.get("id")) in hand:
+            o["position"] = hand[str(o.get("id"))]
+    carve.around(level, view)
     known = {id(q) for q in level.get("objects", [])}
     level.get("objects", []).extend(q for q in objs if id(q) not in known)
     level["cast"] = VERSION
@@ -404,16 +461,19 @@ def _road(level: dict, objs: list[dict], hero: list[float], moved: set[str]) -> 
         half = sz[0] / 2
         if role == "npc":
             side = 1.0 if p[0] > cx else -1.0
-            if abs(p[0] - cx) > 3.2 or abs(p[0] - cx) < 1.6:
-                o["position"] = [round(cx + side * 2.3, 2), p[1], p[2]]
+            off = max(2.3, half + 1.7)                # дракон чи восьминіг не перегороджує дороги
+            if abs(p[0] - cx) > off + 0.9 or abs(p[0] - cx) < min(1.6, off) or half > 0.7:
+                o["position"] = [round(cx + side * off, 2), p[1], p[2]]
         elif o.get("shape") == "fence" and sz[0] > sz[2]:
             continue                              # поперечний тин розступиться сам (_open_fences)
         elif role in ("obstacle", "decor", "water", "item", "critter"):
             need = half + (1.9 if role != "item" else 0.0)
+            if sz[2] > 2.5:                           # довга річ (автобус) поруч із вигином — дорога може вигнутись у неї
+                need += max(abs(road_x(way * p[2] + e * sz[2] / 2, end) - cx) for e in (-1, 1))
             if abs(p[0] - cx) < need:
                 s = 1.0 if p[0] > cx else (-1.0 if p[0] < cx else side)
                 o["position"] = [round(cx + s * (need + (0.6 if role != "item" else 1.2)), 2), p[1], p[2]]
-    if str(zones[0].get("env")) == "home" and not any(o.get("shape") == "house" and abs(_nums(o.get("position"), (0, 0, 0))[2]) < 30 for o in objs):
+    if str(zones[0].get("env")) == "home" and (level.get("look") or {}).get("culture") == "ua" and not any(o.get("shape") == "house" and abs(_nums(o.get("position"), (0, 0, 0))[2]) < 30 for o in objs):
         objs.append({"id": "khata_kazky", "name": "Хата", "role": "obstacle", "shape": "house", "style": "khata", "size": [7.0, 4.6, 5.0],
                      "position": [round(hero[0] - 7.4, 2), 2.3, round(hero[2] + way * 4.0, 2)]})      # казка починається вдома — дім має бути
     objs.append({"id": "doroha_kazky", "role": "decor", "shape": "path", "points": pts, "size": [2.2, 0.02, 2.2], "position": [hero[0], 0.02, hero[2]]})
@@ -525,6 +585,128 @@ def manual_ids(root: Path) -> set[str]:
         if isinstance(data, dict) else set()
 
 
+# «рибалка» — не риба, «книгар» — не книга, «ключник» — не ключ
+NOT_THING = ("рибал", "рибак", "рибач", "книгар", "ключник", "автор", "літакар", "замковий", "машиніст", "мостов", "корабельник", "мечник", "квіткар", "зміїн", "левко", "слонова", "ведмеж", "містер", "місто", "міста", "місті", "міськ")
+WALK = ("ship", "bridge", "dock")                 # на це герой сходить ногами
+
+
+class _Carver:
+    """Дає об'єктам фігури скульптора: з бібліотеки рецептів або з рецептів, які ШІ написав для цієї гри."""
+
+    def __init__(self, godot_dir: Path | None, own: dict, world: str):
+        self.dir, self.own, self.world = Path(godot_dir) if godot_dir else None, own, world
+
+    def _put(self, o: dict, name: str, recipe: dict, z: list[float], living: bool) -> bool:
+        got = sculpt.store(self.dir, name, recipe) if self.dir else None
+        if got is None:
+            return False
+        path, dim = got
+        given = o.get("size") if not o.get("was") else (o["was"].get("size") or o.get("size"))
+        z = _nums(given, z)
+        plain = given is None or z == [1.0, 1.0, 1.0]
+        if living:
+            k = 1.0 if plain else min(max(z[1] / dim[1], 0.35), 4.0)
+        else:                                      # річ — за найбільшим розміром, який назвав ШІ, але в межах здорового
+            k = 1.0 if plain else min(max(max(z) / max(dim), 0.4), 3.0)
+        size = [round(d * k, 3) for d in dim]
+        p = _nums(o.get("position"), (0, 0, 0))
+        low = p[1] - z[1] / 2
+        base = 0.0 if low < 0.35 or size[1] > 1.6 else low          # на столі — на столі, на землі — на землі
+        _use(o, shape="sculpt", file=path, size=size)
+        if o.get("role") != "player":
+            o["position"] = [p[0], round(base + size[1] / 2, 3), p[2]]
+        if name in WALK:
+            o["walk"] = True
+        return True
+
+    def take(self, o: dict, ws: list[str], role: str, z: list[float], room: bool) -> bool:
+        if o.get("shape") in ("sculpt", "hidden", "path") or self.dir is None or not ws:
+            return False
+        flat = z[1] <= 0.13 and max(z) > 1.5
+        if flat or has(ws, NOT_THING) or (role == "ground" and not has(ws, ("міст", "mist", "bridge", "причал", "dock", "палуб", "корабл", "korabl", "ship"))):
+            return False
+        living = role in ("player", "npc", "enemy", "boss", "critter")
+        for key in (str(o.get("name", "")).lower().strip(), str(o.get("id", "")).lower().strip()):
+            if key and self.own.get(key):            # рецепт, написаний саме для цієї гри, — найточніший
+                return self._put(o, key, self.own[key], z, living)
+        if living and has(ws, ("русал", "rusal", "mermaid")):
+            return self._put(o, "mermaid", recipes.mermaid(), z, True)
+        if living and (has(ws, ("колоб", "kolob")) or is_person(o)):
+            return False
+        if has(ws, ("ніжках", "nizhkakh", "курячих", "kuriachykh")):
+            return self._put(o, "chicken_hut", recipes.chicken_hut(), z, False)
+        first = ws if living else ws[:1] + [w for w in ws if w in ws[1:2]]
+        got = recipes.find(first, living)
+        if got is None and not living and role == "decor":
+            got = recipes.find(first, True)
+        if got is None or (living and animal_of(o) and has(ws, ("зайч", "вовч", "лисич"))):
+            return False
+        fn = got[0]
+        name = getattr(fn, "__name__", "rich")
+        if name == "<lambda>":
+            name = "budivlia"
+        if name == "treasure" and room and role == "obstacle":
+            return False                           # скриня в хаті — меблі, а не скарб
+        if name == "dome" and self.world not in ("space", "underwater"):
+            return False
+        if name in ("castle", "lighthouse", "budivlia", "windmill", "pyramid", "ship") and max(z) < 3:
+            z = [1.0, 1.0, 1.0]                    # замок завбільшки з табурет — ШІ просто не подумав про розмір
+            o["size"] = z
+        return self._put(o, name, fn(), z, living)
+
+    def house(self, o: dict, z: list[float], world: str) -> bool:
+        """Будинок за стилем світу: у місті — кам'яниця, у казці — фахверк, на іншій планеті — купол."""
+        style = {"city": ("city1", "city2", "city3")[abs(int(z[0] * 10 + _nums(o.get("position"), (0, 0, 0))[2])) % 3], "space": "dome", "underwater": "dome", "desert": "tent"}.get(world, "cottage")
+        if not self._put(o, style, recipes.STYLES[style](), z, False):
+            return False
+        x = _nums(o.get("position"), (0, 0, 0))[0]
+        if abs(x) > 3 and style not in ("dome", "tent"):      # двері — до дороги, а не в поле
+            s = o["size"]
+            o["turn"], o["size"] = (1 if x > 0 else -1), [s[2], s[1], s[0]]
+        return True
+
+    def around(self, level: dict, view: dict) -> None:
+        """Що видно довкола й на обрії: вулиця, корабель у морі, замок на пагорбі, планета в небі."""
+        if self.dir is None or "around" in view:
+            return
+        sets = {"city": ["city1", "city2", "city3", "city4", "lamp"], "sea": ["ship"], "castle": ["cottage", "castle"], "space": ["dome", "rocket", "planet"], "desert": ["tent", "pyramid"], "underwater": []}
+        names = sets.get(self.world, ["cottage"] if self.world in ("village", "meadow", "mountain", "winter") and view.get("culture") != "ua" else [])
+        out = []
+        for nm in names:
+            got = sculpt.store(self.dir, "st_" + nm, recipes.STYLES[nm]())
+            if got:
+                out.append({"kind": nm, "file": got[0], "dim": got[1]})
+        view["around"] = out
+
+
+def missing(level: dict) -> list[dict]:
+    """Іменовані об'єкти, для яких гарної фігури досі немає (коробка чи куля «Телескоп») — їх опише ШІ."""
+    out, seen = [], set()
+    for o in level.get("objects", []):
+        role = str(o.get("role", ""))
+        if not isinstance(o, dict) or role in ("terrain", "water", "ground", "hazard", "checkpoint") or o.get("asset") or o.get("mat") \
+                or str(o.get("shape", "box")) not in ("box", "sphere", "cylinder", "capsule", "plane", ""):
+            continue
+        z = _nums(o.get("size"), (1, 1, 1))
+        ws = words(o)
+        name = str(o.get("name") or o.get("item") or "").strip() or str(o.get("id", "")).replace("_", " ").strip()
+        key = str(o.get("name", "") or o.get("id", "")).lower().strip()
+        if not ws or min(z) < 0.03 or (role == "pickup" and has(ws, ("coin", "monet", "монет"))) or key in seen or has(ws, HOUSE_PART + PATH + ARROW + ("stin", "стін", "wall")):
+            continue
+        seen.add(key)
+        out.append({"key": key, "name": name, "role": role, "size": z})
+    return out[:14]
+
+
+def own_recipes(root: Path) -> dict:
+    """Рецепти, які ШІ вже написав для цієї гри (design/sculpt.json): удруге за них не платимо."""
+    try:
+        data = json.loads((Path(root) / "design" / "sculpt.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+
+
 def moved_ids(root: Path) -> set[str]:
     """Об'єкти, які людина сама пересунула на «Карті», — їхнє місце не міняємо."""
     try:
@@ -546,9 +728,10 @@ def recast_file(godot_dir: Path) -> int:
     before = json.dumps(doc, ensure_ascii=False, sort_keys=True)
     manual = manual_ids(Path(godot_dir).parent)
     moved = moved_ids(Path(godot_dir).parent)
-    n = sum(recast(lv, manual, moved) for lv in (doc.get("levels") or [doc]) if isinstance(lv, dict) and isinstance(lv.get("objects"), list))
+    own = own_recipes(Path(godot_dir).parent)
+    n = sum(recast(lv, manual, moved, Path(godot_dir), "", own) for lv in (doc.get("levels") or [doc]) if isinstance(lv, dict) and isinstance(lv.get("objects"), list))
     if json.dumps(doc, ensure_ascii=False, sort_keys=True) != before:
-        keep = Path(godot_dir).parent / "design" / "level_before_v112.json"     # рівень до переосмислення — про всяк випадок
+        keep = Path(godot_dir).parent / "design" / "level_before_v113.json"     # рівень до переосмислення — про всяк випадок
         if not keep.exists():
             keep.parent.mkdir(parents=True, exist_ok=True)
             keep.write_text(before, encoding="utf-8")
