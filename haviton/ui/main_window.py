@@ -1398,6 +1398,8 @@ class MainWindow(QMainWindow):
 
     def _maybe_design_gate(self, run):
         """Чотири зупинки спливають самі (якщо увімкнено): Характеристика → Сценарій → Персонажі → Карта."""
+        if os.environ.get("HAVITON_NO_GATES"):      # перевірка вікон без людини: спливаюче вікно ніхто не закриє
+            return
         from ..core import bible, stage_gate
         root = getattr(run, "root", None)
         kind = ""

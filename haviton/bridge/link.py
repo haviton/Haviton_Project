@@ -194,7 +194,7 @@ class GodotLink(QObject):
                 self.send({"cmd": "stream", "on": bool(self.hidden_override is not False), "fps": 15})
             else:
                 self.send({"cmd": "stream", "on": True, "fps": 10})
-                for item in self.scene.items:      # відновлюємо сцену після перезапуску
+                for item in self._restore():       # відновлюємо сцену після перезапуску
                     self.send(item)
                 if self.scene.items:
                     self.send({"cmd": "focus"})
@@ -300,6 +300,19 @@ class GodotLink(QObject):
             return False
         item = self.scene.add(path)
         return self.send(item)
+
+    def _restore(self) -> list[dict]:
+        """Після запуску Godot — рівень гри з level.json (з усім світом довкола), а не його старий відбиток у scene.json."""
+        items = self.scene.items
+        if self.orc.project and any(i.get("cmd") == "spawn_shape" for i in items):
+            from .level_view import load_levels, view_commands
+            godot_dir = self.orc.project.root / "godot"
+            levels = load_levels(godot_dir)
+            if levels:
+                cmds = view_commands(levels[0], godot_dir)
+                self.scene.replace(cmds)
+                return cmds
+        return items
 
     def apply_level(self, commands: list[dict]):
         """Агент збудував рівень: запам'ятати й показати в Godot (якщо він на зв'язку)."""

@@ -39,6 +39,7 @@ faulthandler.dump_traceback_later(int(os.environ.get("HAVITON_TEST_WATCHDOG", "1
 
 sys.path.insert(0, ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("HAVITON_NO_GATES", "1")
 if os.path.isdir(r"C:\Windows\Fonts"):
     os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
 tmp = tempfile.mkdtemp()

@@ -2140,6 +2140,8 @@ from haviton.bridge import level_view as _lvw  # noqa: E402
 
 ok(any(c["cmd"] == "world" for c in _lvw.view_commands(_old, Path("."))), "«Карта» показує той самий світ, що й гра")
 ok((Path("haviton/bridge/kit/figures.bin")).stat().st_size > 1_000_000, "файл виліплених фігур на місці")
+_lk = Path("haviton/bridge/link.py").read_text(encoding="utf-8")
+ok("for item in self._restore():" in _lk and "view_commands(levels[0], godot_dir)" in _lk, "після перезапуску Godot сцена — зі світом, а не зі старого відбитка")
 for _wf in ("build-windows.yml",):
     ok(Path(f".github/workflows/{_wf}").read_text(encoding="utf-8").count("haviton/bridge/kit/*.bin") == 2, "фігури йдуть в обидві збірки: Windows і Mac")
 
