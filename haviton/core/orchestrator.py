@@ -32,7 +32,39 @@ class Orchestrator:
         self.sources: SourceLibrary | None = None
         self.external_issues: list[Issue] = []   # від Godot і агента
         self._log_cb = log or (lambda _t: None)
+        self._busy_depth: dict[str, int] = {}     # роз'єм працює просто зараз (вкладеність викликів)
+        self._busy_fade: dict[str, float] = {}    # короткий «післясвіт», щоб швидкі виклики було видно
         self.load_settings()
+
+    # --- хто з роз'ємів працює просто зараз (сині індикатори) ---------
+    def busy(self, key: str):
+        """Контекст: поки виконується, роз'єм `key` світиться синім у списку."""
+        import time
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _mark():
+            self._busy_depth[key] = self._busy_depth.get(key, 0) + 1
+            try:
+                yield
+            finally:
+                self._busy_depth[key] = self._busy_depth.get(key, 1) - 1
+                if self._busy_depth[key] <= 0:
+                    self._busy_depth.pop(key, None)
+                    self._busy_fade[key] = time.monotonic() + 1.2   # «післясвіт», щоб короткий виклик помітив таймер (1 с)
+        return _mark()
+
+    def busy_connectors(self) -> set:
+        """Ключі роз'ємів, що працюють зараз (або щойно відпрацювали) — читає головний потік."""
+        import time
+        now = time.monotonic()
+        out = {k for k, d in list(self._busy_depth.items()) if d > 0}
+        for k, t in list(self._busy_fade.items()):
+            if now < t:
+                out.add(k)
+            else:
+                self._busy_fade.pop(k, None)
+        return out
 
     # --- журнал -------------------------------------------------------
     def log(self, text: str) -> None:
@@ -251,8 +283,9 @@ class Orchestrator:
             return {"ok": False, "report": "Спершу відкрийте гру"}
         comp = self.connector("compiler")
         self.write_game_info()
-        res = comp.build(self.project.root, self.connector("godot").value("godot_path"), self.project.name,
-                         log=log or (lambda _t: None), info=self.game_info())
+        with self.busy("compiler"):          # 🔵 компілятор збирає інсталятор
+            res = comp.build(self.project.root, self.connector("godot").value("godot_path"), self.project.name,
+                             log=log or (lambda _t: None), info=self.game_info())
         return res
 
     # --- бюджет ---------------------------------------------------------------------
@@ -291,7 +324,8 @@ class Orchestrator:
         if problem:
             return problem
         msg = message or f"Версія гри: {self.corridor.label()}"
-        report = self.connector("git").save_version(self.project.root, msg, push=push)
+        with self.busy("git"):               # 🔵 Git зберігає версію
+            report = self.connector("git").save_version(self.project.root, msg, push=push)
         self.log(report)
         return report
 
@@ -301,7 +335,10 @@ class Orchestrator:
 
     def push_version(self) -> str:
         """Надіслати версії на GitHub (довго — викликати у фоновому потоці)."""
-        return "" if self._git_ready() else self.connector("git").push(self.project.root)
+        if self._git_ready():
+            return ""
+        with self.busy("git"):               # 🔵 Git надсилає на GitHub
+            return self.connector("git").push(self.project.root)
 
     def version_history(self, limit: int = 50) -> list[tuple[str, str, str]]:
         return [] if self._git_ready() else self.connector("git").history(self.project.root, limit)

@@ -503,6 +503,13 @@ if godot_exe:
     _chd = _ChDlg(win.orc, win.agent)
     assert _chd.btn_send and _chd.msg is not None and _chd.btn_confirm.text().startswith("✓"), "вікно Персонажів: розмова з агентом"
     _chd.close()
+    # живі індикатори роз'ємів: 🔵 поки роз'єм працює
+    with win.orc.busy("godot"):
+        win._fill_tree()
+        assert any(it.text(0).startswith("🔵") for _cid, (it, _n, _m) in win._conn_items.items()), "активний роз'єм світиться 🔵"
+    win.orc._busy_depth.clear(); win.orc._busy_fade.clear()
+    win._fill_tree()
+    assert not any(it.text(0).startswith("🔵") for _cid, (it, _n, _m) in win._conn_items.items()), "вільні роз'єми — без 🔵"
     _s0 = _bd["scenes"][0]["id"]
     bdlg._move_scene(_s0, 1)
     assert bdlg.b["scenes"][0]["place"] == "Стежка", "сценарій: зміна порядку сцен"

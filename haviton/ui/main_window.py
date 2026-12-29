@@ -747,13 +747,16 @@ class MainWindow(QMainWindow):
             for i, st in enumerate(orc.corridor.stages):
                 node(cor, f"{STAGE_MARK[st.state]}  {i + 1}. {st.title}", ("stage", i))
         con = node(None, f"🔌  Роз'єми  ({len(orc.active_connectors())})", ("connectors",), True)
+        self._conn_items = {}                  # id → (пункт, назва, базовий кружечок) для живого 🔵
+        busy = orc.busy_connectors()
         for c in orc.active_connectors():
             try:                               # перевірка роз'єму не повинна зламати все дерево/оновлення
                 mark = {Status.READY: "🟢", Status.NOT_CONFIGURED: "⚪",
                         Status.ERROR: "🔴", Status.OFF: "⚫"}.get(c.check().status, "⚪")
             except Exception:  # noqa: BLE001
                 mark = "⚪"
-            node(con, f"{mark}  {c.name}", ("connector", c.id))
+            it = node(con, f"{'🔵' if c.id in busy else mark}  {c.name}", ("connector", c.id))
+            self._conn_items[c.id] = (it, c.name, mark)
         for it in self._iter_items():          # розгорнути все, крім згорнутого користувачем
             if it.childCount() > 0:
                 it.setExpanded(self._node_key(it) not in self._collapsed)
@@ -1022,13 +1025,27 @@ class MainWindow(QMainWindow):
         t = self._live_text()
         return f"<br><span style='color:{theme.C['accent']}'><b>{t}</b></span>" if t else ""
 
+    def _paint_conn_dots(self):
+        """Живі сині кружечки: роз'єм, що працює просто зараз, світиться 🔵 (решта — свій статус)."""
+        items = getattr(self, "_conn_items", None)
+        if not items or not self.orc.project:
+            return
+        busy = self.orc.busy_connectors()
+        for cid, (it, name, mark) in items.items():
+            try:
+                it.setText(0, f"{'🔵' if cid in busy else mark}  {name}")
+            except RuntimeError:               # пункт перемальовано заново — оновиться наступного разу
+                return
+
     def _tick_live(self):
         if not self.agent.busy:
             if getattr(self, "_live_was", False):
                 self._live_was = False
                 self.refresh_all()
+            self._paint_conn_dots()            # фінальний «післясвіт» після завершення
             return
         self._live_was = True
+        self._paint_conn_dots()                # поки агент працює — оновлюємо сині індикатори щосекунди
         t = self._live_text()
         self.stage_label.setText(t)
         run = self.orc.corridor

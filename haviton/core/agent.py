@@ -707,6 +707,12 @@ class Agent:
     STAGE_TITLES = {"idea": "Задум", "design": "Дизайн", "build": "Будівництво", "check": "Перевірка",
                     "review": "Оцінка"}
 
+    def _busy(self, key: str):
+        """🔵 Поки виконується — роз'єм `key` світиться в списку. Без оркестратора (у тестах) — нічого не робить."""
+        from contextlib import nullcontext
+        orc = getattr(self, "orc", None)
+        return orc.busy(key) if orc is not None and hasattr(orc, "busy") else nullcontext()
+
     def _say(self, what: str) -> None:
         """Що агент робить просто зараз — для живого рядка у вікні (читається з головного потоку)."""
         if getattr(self, "live", None) is None:
@@ -754,8 +760,9 @@ class Agent:
             self._budget_guard(s)
             if live is not None:
                 live["asking"] = True
-            reply = ask(s["provider"], s["model"], s["api_key"], system, [{"role": "user", "content": prompt}],
-                        max_tokens=limit, timeout=300)
+            with self._busy("ai_model"):          # 🔵 ШІ-модель працює зараз
+                reply = ask(s["provider"], s["model"], s["api_key"], system, [{"role": "user", "content": prompt}],
+                            max_tokens=limit, timeout=300)
             tin, tout = tin + reply.input_tokens, tout + reply.output_tokens
             steps = getattr(self, "_step_tokens", None)
             if steps is not None:
@@ -1162,8 +1169,9 @@ class Agent:
                         break
                     self._say(f"Ресурси · шукаю варіанти «{q}» у {lib.name}")
                     try:
-                        found = lib.search(q, lib_kind, 12, duration=(lo, hi)) if lib_kind == "sounds" and \
-                            lib.id == "freesound" else lib.search(q, lib_kind, 12)
+                        with self._busy(lib.id):      # 🔵 бібліотека ассетів працює зараз
+                            found = lib.search(q, lib_kind, 12, duration=(lo, hi)) if lib_kind == "sounds" and \
+                                lib.id == "freesound" else lib.search(q, lib_kind, 12)
                     except Exception:  # noqa: BLE001
                         continue
                     found = [a for a in found if license_ok(a.license)
@@ -2669,8 +2677,9 @@ class Agent:
             return StepResult("stuck", [("fail", "Для перевірки потрібен Godot — вкажіть шлях у роз'ємі «Рушій Godot»")])
         for i, rel in enumerate(scripts, 1):
             self._say(f"Перевірка · Godot перевіряє код {i} з {len(scripts)}: {rel}")
-            rc, out = proc.run([exe, "--headless", "--path", str(godot_dir), "--check-only", "--script", f"res://{rel}"],
-                               timeout=120)
+            with self._busy("godot"):             # 🔵 Godot перевіряє код
+                rc, out = proc.run([exe, "--headless", "--path", str(godot_dir), "--check-only", "--script", f"res://{rel}"],
+                                   timeout=120)
             found = []
             for line in out.splitlines():
                 if "Parse Error" in line or "SCRIPT ERROR" in line or line.strip().startswith("ERROR:"):
@@ -2696,8 +2705,9 @@ class Agent:
             n_levels = len(mine) or n_levels
             limit = 60 + 30 * n_levels          # бот проходить рівні цього розділу підряд, до 20 с на кожен
             self._say(f"Перевірка · бот проходить рівні розділу ({n_levels})")
-            rc, out = proc.run([exe, "--headless", "--path", str(godot_dir), GAME_SCENE, "--", "--haviton-autotest", *rng],
-                               timeout=limit)
+            with self._busy("godot"):             # 🔵 Godot: бот проходить рівні
+                rc, out = proc.run([exe, "--headless", "--path", str(godot_dir), GAME_SCENE, "--", "--haviton-autotest", *rng],
+                                   timeout=limit)
             if rc == 124 and "HAVITON_AUTOTEST_" not in out:
                 out += f"\nHAVITON_AUTOTEST_FAIL · Godot не завершив автотест за {limit} с"
             line = next((ln for ln in out.splitlines() if "HAVITON_AUTOTEST_" in ln), "")
@@ -2739,8 +2749,9 @@ class Agent:
             for suf in ("_hero.png", "_top.png", "_cover.png"):
                 Path(str(base) + suf).unlink(missing_ok=True)
             self._say(f"Перевірка · агент дивиться на рівень {n}")
-            proc.run([exe, "--path", str(godot_dir), "--resolution", "960x540", "--position", "-4000,-4000",
-                      GAME_SCENE, "--", f"--haviton-shot={base.as_posix()}", f"--haviton-level={n}"], timeout=120)
+            with self._busy("godot"):             # 🔵 Godot знімає рівень
+                proc.run([exe, "--path", str(godot_dir), "--resolution", "960x540", "--position", "-4000,-4000",
+                          GAME_SCENE, "--", f"--haviton-shot={base.as_posix()}", f"--haviton-level={n}"], timeout=120)
             images += [p for p in (Path(str(base) + "_hero.png"), Path(str(base) + "_top.png")) if p.is_file()]
         if not images:
             return [("info", "Знімки рівня не вдалися (немає відеокарти чи вікна) — агент оцінить гру лише кодом")], (0, 0)

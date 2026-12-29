@@ -1785,6 +1785,21 @@ with _tf.TemporaryDirectory() as _scd:
     ok(_bbl.scenario_pending(_scr) and _agsc._scenario_gate(_sst) is None, "перемикач вимкнено — зупинки сценарію нема")
 _cfgs["stop_at_stages"] = False; config.save(_cfgs)
 
+# --- живі індикатори роз'ємів (🔵 працює зараз) ---
+from haviton.core.orchestrator import Orchestrator as _Orc
+import time as _tm
+_o = _Orc()
+ok(_o.busy_connectors() == set(), "спершу жоден роз'єм не працює")
+with _o.busy("godot"):
+    ok("godot" in _o.busy_connectors(), "під час роботи роз'єм — у списку працюючих")
+ok("godot" in _o.busy_connectors(), "одразу після завершення — ще світиться (післясвіт)")
+with _o.busy("ai_model"):
+    with _o.busy("ai_model"):
+        pass
+    ok("ai_model" in _o.busy_connectors(), "вкладені виклики: світиться, доки не завершились усі")
+_tm.sleep(1.3)
+ok("godot" not in _o.busy_connectors() and "ai_model" not in _o.busy_connectors(), "післясвіт згас — роз'єми вільні")
+
 # Майстерня отримує ескіз: у завданні ШІ — SVG, у перевірці оком — спершу ескіз
 _seen_task: dict = {}
 _ws_b = __import__("haviton.core.workshop", fromlist=["x"])
