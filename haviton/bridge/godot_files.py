@@ -72,7 +72,16 @@ def ensure_viewer(godot_dir: Path, game_name: str) -> Path:
     (hv / "viewer.tscn").write_text(VIEWER_TSCN, encoding="utf-8")
     (hv / "game.gd").write_text((HERE / "game.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "props.gd").write_text((HERE / "props.gd").read_text(encoding="utf-8"), encoding="utf-8")
+    (hv / "world.gd").write_text((HERE / "world.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "dress.gd").write_text((HERE / "dress.gd").read_text(encoding="utf-8"), encoding="utf-8")
+    kit = hv / "kit"                                 # виліплені фігури, листя, шум землі — двійкові файли
+    kit.mkdir(exist_ok=True)
+    for f in sorted((HERE / "kit").glob("*")):
+        dst = kit / f.name
+        if not dst.exists() or dst.stat().st_size != f.stat().st_size or dst.read_bytes() != f.read_bytes():
+            dst.write_bytes(f.read_bytes())
+    from ..core.casting import recast_file            # хата, тин, криниця, дід, вовк… — власними фігурами гри
+    recast_file(godot_dir)
     (hv / "game.tscn").write_text(GAME_TSCN, encoding="utf-8")
     if "run/main_scene" not in proj.read_text(encoding="utf-8"):
         text = proj.read_text(encoding="utf-8").replace(

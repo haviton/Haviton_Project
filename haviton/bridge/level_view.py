@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-EXTRA = ("role", "height", "seed", "roughness", "deep", "name", "kind", "human")
+EXTRA = ("role", "height", "seed", "roughness", "deep", "name", "kind", "human", "species", "style", "mat", "points")
 
 
 def load_levels(godot_dir: Path) -> list[dict]:
@@ -46,12 +46,18 @@ def view_commands(level: dict, godot_dir: Path) -> list[dict]:
     objects = [o for o in level.get("objects", []) if isinstance(o, dict)]
     anchors, paths = _anchors(objects)
     cmds: list[dict] = [{"cmd": "clear"}]
+    playable = any(o.get("role") == "goal" for o in objects) and len(objects) > 3
+    if playable:     # надворі: земля, трава, село — як у грі
+        keys = ("id", "name", "role", "shape", "size", "position", "style", "height", "seed", "roughness", "points")
+        cmds.append({"cmd": "world", "level": {k: level[k] for k in ("scatter", "zones", "room", "floor_area") if k in level},
+                     "objects": [{k: o[k] for k in keys if k in o} for o in objects]})
     for o in objects:
         oid = str(o.get("id", "obj"))
         pos = [float(v) for v in (o.get("position") or [0, 0, 0])[:3]]
         asset = str(o.get("asset", ""))
         if asset.startswith("res://"):
-            cmds.append({"cmd": "spawn_model", "id": oid, "position": pos,
+            cmds.append({"cmd": "spawn_model", "id": oid, "position": pos, "fit": bool(o.get("fit")),
+                         "size": [float(v) for v in (o.get("size") or [1, 1, 1])[:3]],
                          "path": str(Path(godot_dir) / asset[len("res://"):]),
                          "smooth": str(o.get("role", "")) in ("player", "npc", "enemy", "boss", "critter")})
             continue

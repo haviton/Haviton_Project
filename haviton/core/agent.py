@@ -28,7 +28,8 @@ class BudgetStop(Exception):
 MAX_TOKENS = 6000          # перший запит
 MAX_TOKENS_CAP = 16000     # якщо відповідь обрізано — повторюємо з більшим лімітом, але не вище цього
 
-SHAPES = {"box", "sphere", "cylinder", "capsule", "plane", "tree", "pine", "rock", "bush", "character", "animal", "house"}
+SHAPES = {"box", "sphere", "cylinder", "capsule", "plane", "tree", "pine", "rock", "bush", "character", "animal", "house",
+          "kolobok", "fence", "well", "gate", "basket", "path", "hidden", "stove", "table", "bench", "jug", "chest", "window", "towel", "sack", "bed"}
 # Тварини, яких гра малює сама (props.gd); українські й англійські назви → вид
 ANIMALS = {"rabbit", "fox", "wolf", "dog", "cat", "bear", "deer", "horse", "cow", "pig", "sheep", "mouse", "squirrel",
            "hedgehog", "frog", "bird", "duck", "chicken"}
@@ -259,7 +260,7 @@ def search_warn(log: list, lib, what: str, exc: Exception) -> None:
 
 
 def _zone_layout(objects: list, scen: list[dict], manual: dict, chapter: int) -> list[dict]:
-    """Розкладає сцени в зони вздовж шляху (вісь Z): старт → зона 1 → … → ціль.
+    """Розкладає сцени в зони вздовж шляху (у бік −Z, куди ШІ будує й сам рівень): старт → зона 1 → … → ціль.
     Ставить персонажа кожної сцени в її зону, гравця на старт, ціль у кінці —
     щоб світ змінювався разом із подіями казки. Ручні позиції («Сцена») не чіпаємо."""
     from .bible import _key
@@ -284,12 +285,12 @@ def _zone_layout(objects: list, scen: list[dict], manual: dict, chapter: int) ->
 
     zones: list[dict] = []
     for i, st in enumerate(scen):
-        zc = Z0 + i * SP
+        zc = -(Z0 + i * SP)      # раніше тут був +: персонажі опинялися по один бік, а світ — по інший
         zones.append({"c": [0.0, round(zc, 2)], "r": R, "env": st.get("env", "clearing"),
                       "label": st.get("place", "")})
         o = npc_by.get(_key(st["talk"]))
         if o is not None and not is_manual(str(o.get("id", ""))):
-            o["position"] = [6.0 if i % 2 else -6.0, py(o, 1.0), round(zc, 2)]
+            o["position"] = [2.4 if i % 2 else -2.4, py(o, 1.0), round(zc, 2)]
 
     end_z = Z0 + (n - 1) * SP + SP
     for o in objects:
@@ -299,7 +300,7 @@ def _zone_layout(objects: list, scen: list[dict], manual: dict, chapter: int) ->
         if r == "player":
             o["position"] = [0.0, py(o, 1.0), 0.0]
         elif r == "goal":
-            o["position"] = [0.0, py(o, 1.5), round(end_z, 2)]
+            o["position"] = [0.0, py(o, 1.5), -round(end_z, 2)]
     return zones
 
 
@@ -1058,7 +1059,7 @@ class Agent:
             '"talk": "Бабуся"}, {"text": "Прожени вовка", "defeat": "Вовк"}] (необов’язково), '
             '"notes": "що зроблено", "objects": [{"id": "унікальна_назва", "role": "player|enemy|boss|goal|pickup|hazard|'
             'ground|obstacle|decor|terrain|water|npc|item|checkpoint|critter", "shape": "box|sphere|cylinder|capsule|plane|tree|pine|rock|bush|'
-            'character", "size": [x, y, z], "color": "#rrggbb", '
+            'character|animal|house|fence|well|gate|path", "size": [x, y, z], "color": "#rrggbb", '
             '"position": [x, y, z], "patrol": [dx, dy, dz], "speed": 0.3} або замість shape/size/color — '
             '"asset": "назва моделі", "script": "scripts/назва.gd" (необов’язково)], '
             '"scripts": [{"path": "scripts/назва.gd", "code": "GDScript для Godot 4"}]}\n'
@@ -1101,7 +1102,16 @@ class Agent:
             "маленький герой (колобок, мишка) — маленький, а світ довкола нього великий. "
             "МАТЕРІАЛИ: id фігур пиши словами, з яких видно матеріал (stina_liva, pich, pryzba, dakh, lava, stil, "
             "skrynia, tyn, vorota, kamin, kolodiaz) — гра сама вкриє їх побілкою, деревом, соломою чи каменем. "
-            "Траву, квіти, камінці й дерева на обрії гра розсипає сама — не став їх сотнями.\n"
+            "Траву, квіти, камінці, гаї, пагорби й село на обрії гра розсипає сама — не став їх сотнями.\n"
+            "ГОТОВІ ФІГУРИ СЕЛА (гра малює їх гарно й детально — НЕ складай їх із коробок і не добирай моделей): house — ціла хата зі "
+            "стріхою, вікнами й дверима (size напр. [7, 4.6, 5]; style: khata|wood|shed — біла хата, зруб, хлів чи курник), fence — "
+            "плетений тин (size [довжина, 1.1, 0.2] або [0.2, 1.1, довжина]), well — криниця з дашком [1.4, 2.4, 1.4], gate — ворота "
+            "[2.6, 2.6, 0.8], path — ґрунтова стежка: \"points\": [[x, z], [x, z], …] від старту до цілі з 2–4 лагідними поворотами, "
+            "\"size\": [2.2, 0.02, 2.2]. Дерева: tree|pine|bush, вид — у полі species: tree|birch|poplar|apple|willow|pine.\n"
+            "КОМПОЗИЦІЯ: світ — не рядок на одній лінії. Герой починає біля свого дому (хата за 6–8 м збоку від старту, тин, криниця, "
+            "яблуня, лава, кури), далі стежка веде від сцени до сцени. Біля кожної зустрічі — свій куточок за твором: заєць — у траві біля "
+            "кущів, вовк — на узліссі між ялинами, ведмідь — біля поваленого дерева чи малинника, лисиця — на галявині з пеньком. "
+            "Об'єкти кожного куточка став групою за 3–9 м від стежки по обидва її боки, різного розміру; на самій стежці — нічого.\n"
             "ПОВЕДІНКА: щоб об'єкт щось робив (обертався, рухався, відчинявся, переслідував героя), напиши скрипт і "
             "вкажи його в полі script об'єкта. Шаблон скрипта:\n"
             "extends Node\nvar target: Node3D  # об'єкт, до якого прикріплено\nvar game: Node  # гра\n"
@@ -2311,6 +2321,10 @@ class Agent:
                 _zn = _zone_layout(objects, _scen, manual, chapter)
                 if _zn:
                     lvl["zones"] = _zn
+            from . import casting          # хата, тин, криниця, стежка, герої твору — власними фігурами; дорога через усі сцени
+            made = casting.recast(lvl, casting.manual_ids(Path(s["root"])), casting.moved_ids(Path(s["root"])))
+            if made:
+                self._say(f"Будівництво · рівень {offset + li}: {made} об'єктів — власними фігурами за твором")
             if clean:
                 lvl["quest_steps"] = clean[:6]
             if isinstance(data.get("hearts"), (int, float)) and 1 <= int(data["hearts"]) <= 10:
@@ -2672,6 +2686,16 @@ class Agent:
             item = {"id": oid, "shape": shape, "size": size, "position": pos, **extra}
             if color:                 # без кольору дерева, каміння й ландшафт мають природні кольори гри
                 item["color"] = color
+            if isinstance(o.get("points"), list) and shape == "path":       # звивиста стежка: точки [x, z]
+                pts = [[round(float(q[0]), 2), round(float(q[1]), 2)] for q in o["points"][:15]
+                       if isinstance(q, (list, tuple)) and len(q) >= 2 and all(isinstance(v, (int, float)) for v in q[:2])]
+                if len(pts) >= 2:
+                    item["points"] = pts
+            for key in ("style", "species"):
+                if isinstance(o.get(key), str):
+                    item[key] = o[key][:20]
+            if o.get("gap"):
+                item["gap"] = True
             level.append(item)
             roles_found[role] = roles_found.get(role, 0) + 1
         return level, roles_found, view
@@ -2714,7 +2738,7 @@ class Agent:
             mine = [i for i, x in enumerate(allv, 1) if int(x.get("chapter", 1)) == int(s.get("chapter", 1))]
             rng = [f"--haviton-test-from={mine[0]}", f"--haviton-test-to={mine[-1]}"] if mine else []
             n_levels = len(mine) or n_levels
-            limit = 60 + 30 * n_levels          # бот проходить рівні цього розділу підряд, до 20 с на кожен
+            limit = 60 + 115 * n_levels         # бот проходить рівні розділу підряд: 20 с на короткий, до 110 с на довгу дорогу
             self._say(f"Перевірка · бот проходить рівні розділу ({n_levels})")
             with self._busy("godot"):             # 🔵 Godot: бот проходить рівні
                 rc, out = proc.run([exe, "--headless", "--path", str(godot_dir), GAME_SCENE, "--", "--haviton-autotest", *rng],

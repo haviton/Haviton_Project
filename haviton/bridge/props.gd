@@ -69,8 +69,201 @@ static func _outfit(color: Color) -> Color:
 	return color
 
 
+# ------------------------------------------------------------------ виліплені фігури (kit/figures.bin)
+const KIT := "res://haviton/kit/"
+const PAL_KEYS := ["skin", "hair", "cloth", "dark", "accent", "boots", "white", "black", "iris", "blush", "main",
+	"light", "deep", "nose", "horn", "trim"]
+const FIGURE_SHADER := """shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx;
+uniform vec4 pal[16] : source_color;
+varying vec3 tone;
+void vertex() {
+	vec3 a = pal[int(UV.x + 0.5)].rgb;
+	vec3 b = pal[int(UV.y + 0.5)].rgb;
+	float ao = UV2.y;
+	tone = mix(a, b, UV2.x) * mix(vec3(0.60, 0.50, 0.54), vec3(1.0), ao);
+}
+void fragment() {
+	ALBEDO = tone;
+	ROUGHNESS = 0.72;
+	SPECULAR = 0.28;
+	RIM = 0.22;
+	RIM_TINT = 0.65;
+}
+"""
+
+static var _fig := {}                 # назва → {"groups": […], "pivots": {…}}; читаємо файл один раз
+static var _fig_ready := false
+static var _fig_shader: Shader
+
+
+static func _load_figures() -> void:
+	_fig_ready = true
+	var f := FileAccess.open(KIT + "figures.bin", FileAccess.READ)
+	if f == null:
+		push_warning("Haviton: немає файла фігур — будуємо прості")
+		return
+	var head = JSON.parse_string(f.get_buffer(f.get_32()).get_string_from_utf8())
+	if typeof(head) != TYPE_DICTIONARY:
+		return
+	var raw := f.get_buffer(f.get_length() - f.get_position()).decompress(int(head["size"]), FileAccess.COMPRESSION_DEFLATE)
+	for name in head["models"]:
+		var md: Dictionary = head["models"][name]
+		_fig[name] = {"raw": raw, "groups": md["groups"], "pivots": md["pivots"], "mesh": {}}
+
+
+static func has_figure(name: String) -> bool:
+	if not _fig_ready:
+		_load_figures()
+	return _fig.has(name)
+
+
+static func _group_mesh(fig: Dictionary, i: int) -> ArrayMesh:
+	if fig["mesh"].has(i):
+		return fig["mesh"][i]
+	var raw: PackedByteArray = fig["raw"]
+	var o: Array = fig["groups"][i]["o"]
+	var cut := func(k: int) -> PackedByteArray:
+		return raw.slice(int(o[k][0]), int(o[k][0]) + int(o[k][1]))
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = cut.call(0).to_vector3_array()
+	arr[Mesh.ARRAY_NORMAL] = cut.call(1).to_vector3_array()
+	arr[Mesh.ARRAY_TEX_UV] = cut.call(2).to_vector2_array()
+	arr[Mesh.ARRAY_TEX_UV2] = cut.call(3).to_vector2_array()
+	arr[Mesh.ARRAY_INDEX] = cut.call(4).to_int32_array()
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	fig["mesh"][i] = am
+	return am
+
+
+static func figure(name: String, h: float, pal: Dictionary, wear: Array, floor_y: float) -> Node3D:
+	## Фігура з файла: h — висота (в одиницях моделі 1.0), pal — кольори, wear — що вдягнено (борода, хустка…).
+	## Руки й ноги — на шарнірах: ту саму ходу малює гра.
+	if not has_figure(name):
+		return null
+	if _fig_shader == null:
+		_fig_shader = Shader.new()
+		_fig_shader.code = FIGURE_SHADER
+	var cols := PackedColorArray()
+	for k in PAL_KEYS:
+		cols.append(pal.get(k, Color(0.6, 0.6, 0.6)))
+	var mat := ShaderMaterial.new()
+	mat.shader = _fig_shader
+	mat.set_shader_parameter("pal", cols)
+	var fig: Dictionary = _fig[name]
+	var rig := Node3D.new()
+	rig.name = "Rig"
+	rig.set_meta("humanoid", true)
+	var bones := {}
+	var base := Node3D.new()              # усе тіло на рівні землі; ходу (погойдування) гра додає окремо
+	base.name = "Base"
+	base.position.y = floor_y
+	rig.add_child(base)
+	for b in ["torso", "arm_l", "arm_r", "leg_l", "leg_r"]:
+		var n := Node3D.new()
+		n.name = b.capitalize().replace(" ", "")
+		var pv = fig["pivots"].get(b, [0, 0, 0])
+		n.position = Vector3(float(pv[0]), float(pv[1]), float(pv[2])) * h
+		if b == "torso" or b.begins_with("leg"):
+			base.add_child(n)
+		else:
+			bones["torso"].add_child(n)
+		bones[b] = n
+		rig.set_meta(b, n)
+	var groups: Array = fig["groups"]
+	for i in groups.size():
+		var g: Dictionary = groups[i]
+		if str(g["when"]) != "" and not wear.has(str(g["when"])):
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = _group_mesh(fig, i)
+		mi.material_override = mat
+		mi.scale = Vector3.ONE * h
+		mi.visibility_range_end = 95.0        # далі персонажа однаково не видно, а планшету легше
+		bones[str(g["bone"])].add_child(mi)
+	return rig
+
+
+static func _hex(feat: Dictionary, key: String, dflt: Color) -> Color:
+	return Color.from_string(str(feat.get(key, "")), dflt)
+
+
+static func make_kolobok(d: float, color: Color, floor_y: float) -> Node3D:
+	## Колобок: рум'яна хлібна кулька з обличчям. Котиться, коли рухається (див. _animate_rigs → roll).
+	var crust := color if color.a > 0.0 and color.s > 0.25 else Color(0.93, 0.66, 0.27)
+	var n := figure("kolobok", d, {"main": crust, "deep": Color(0.70, 0.36, 0.10), "white": Color(0.99, 0.98, 0.95),
+		"black": Color(0.10, 0.06, 0.05), "iris": Color(0.30, 0.18, 0.08), "blush": Color(0.90, 0.33, 0.24)}, [], floor_y)
+	if n:
+		n.set_meta("roll", d * 0.48)
+	return n
+
+
+static func is_kolobok(o: Dictionary) -> bool:
+	var t := (str(o.get("id", "")) + " " + str(o.get("name", ""))).to_lower()
+	return "kolobok" in t or "колоб" in t or "kolobo" in t
+
+
 static func make_humanoid(h: float, color: Color, skin: Color = _SKIN, hair: Color = Color(0, 0, 0, 0),
 		feat: Dictionary = {}) -> Node3D:
+	## Людина за рисами з опису: стать, вік, борода, хустка, каптур, бриль, коса, корона; кольори — палітрою.
+	var cloth := _outfit(color)
+	var fem := str(feat.get("sex", "")) == "f"
+	var age := str(feat.get("age", ""))
+	var seed_v := int(abs(cloth.h * 53.0 + cloth.v * 31.0 + h * 7.0))
+	if feat.has("hair"):
+		hair = Color.from_string(str(feat["hair"]), hair)
+	if hair.a <= 0.0:
+		hair = _HAIRS[seed_v % _HAIRS.size()]
+	var kind := ("oldwoman" if fem else "oldman") if age == "old" else (("girl" if fem else "boy") if age == "child"
+		else ("woman" if fem else "man"))
+	if not has_figure(kind):
+		return _simple_humanoid(h, color, skin, hair, feat)
+	var wear := []
+	var hat := str(feat.get("hat", ""))
+	if bool(feat.get("kerchief", false)) and hat == "":
+		hat = "kerchief"
+	if hat in ["kerchief", "hood", "crown", "straw_hat", "wreath"]:
+		wear.append(hat)
+	if hat != "kerchief" and hat != "hood":
+		if not fem:
+			wear.append("hair_bald" if age == "old" and hat == "" else "hair")
+		else:
+			wear.append("hair_braid" if bool(feat.get("braid", false)) or age == "child" else "hair_long")
+	elif hat == "hood":
+		wear.append("hair")
+	if bool(feat.get("beard", false)):
+		wear.append("beard")
+	if bool(feat.get("beard", false)) or bool(feat.get("moustache", false)):
+		wear.append("moustache")
+	if fem and hat != "hood":
+		wear.append("apron")
+	# сорочка чоловіка — світле полотно з вишивкою, якщо колір блідий; інакше — колір, який задали
+	var linen := Color(0.96, 0.93, 0.85)
+	var pale := color.a <= 0.0 or (color.s < 0.25 and color.v > 0.7)
+	var accent := Color(0.80, 0.13, 0.14)
+	var pal := {"skin": skin, "hair": hair, "cloth": linen if pale and not fem else cloth,
+		"dark": Color(0.22, 0.29, 0.46) if pale else cloth.darkened(0.45), "accent": accent, "boots": Color(0.32, 0.18, 0.10),
+		"white": linen, "black": Color(0.05, 0.04, 0.05),
+		"iris": [Color(0.24, 0.42, 0.62), Color(0.32, 0.22, 0.12), Color(0.28, 0.45, 0.28)][seed_v % 3],
+		"blush": Color(0.90, 0.42, 0.36), "horn": Color(0.93, 0.76, 0.34), "trim": Color(0.97, 0.93, 0.82)}
+	if fem and pale:
+		pal["cloth"] = Color(0.30, 0.38, 0.58)
+	if absf(pal["cloth"].h - accent.h) < 0.06 and pal["cloth"].s > 0.5:      # червоне на червоному не видно
+		pal["accent"] = Color(0.95, 0.80, 0.40)
+	if hat == "hood":
+		pal["accent"] = _hex(feat, "hat_color", Color(0.80, 0.10, 0.12))
+		if absf(pal["cloth"].h - pal["accent"].h) < 0.08:
+			pal["cloth"] = Color(0.28, 0.36, 0.55)
+	for k in ["skin", "boots", "accent"]:
+		if feat.has(k):
+			pal[k] = _hex(feat, k, pal[k])
+	return figure(kind, h, pal, wear, -h * 0.5)
+
+
+static func _simple_humanoid(h: float, color: Color, skin: Color, hair: Color, feat: Dictionary) -> Node3D:
+	## Запасна проста фігура — якщо файла фігур немає (стара гра без папки kit).
 	# охайний низькополігональний персонаж; риси (стать, вік, борода, хустка) роблять його схожим на свого героя
 	var sc := h / 1.6
 	var cloth := _outfit(color)
@@ -180,6 +373,7 @@ const ANIMALS := {
 	"mouse": {"leg": 0.25, "len": 1.2, "head": 0.36, "ears": "round", "tail": "long", "color": Color(0.6, 0.6, 0.62)},
 	"squirrel": {"leg": 0.35, "len": 1.0, "head": 0.34, "ears": "pointy", "tail": "bushy", "color": Color(0.78, 0.38, 0.15), "gait": "hop"},
 	"hedgehog": {"leg": 0.18, "len": 1.1, "head": 0.3, "ears": "none", "tail": "none", "color": Color(0.42, 0.32, 0.22), "spikes": true},
+	"goat": {"leg": 0.5, "len": 1.3, "head": 0.26, "ears": "horns", "tail": "puff", "color": Color(0.82, 0.76, 0.68), "snout": 0.4},
 	"frog": {"leg": 0.22, "len": 0.9, "head": 0.46, "ears": "eyes_top", "tail": "none", "color": Color(0.3, 0.68, 0.28), "gait": "hop"},
 	"bird": {"bird": true, "color": Color(0.3, 0.5, 0.85), "beak": Color(0.95, 0.7, 0.2)},
 	"duck": {"bird": true, "color": Color(0.95, 0.95, 0.92), "beak": Color(0.98, 0.6, 0.15)},
@@ -192,6 +386,9 @@ const ANIMAL_ALIASES := {
 	"свиня": "pig", "вівця": "sheep", "миша": "mouse", "мишка": "mouse", "rat": "mouse", "білка": "squirrel",
 	"їжак": "hedgehog", "жаба": "frog", "птах": "bird", "пташка": "bird", "горобець": "bird", "качка": "duck",
 	"курка": "chicken", "півень": "chicken", "hen": "chicken", "rooster": "chicken", "goose": "duck", "гуска": "duck",
+	"зайка": "rabbit", "заєчик": "rabbit", "зайчиха": "rabbit", "вовчик": "wolf", "ведмедик": "bear", "ведмежа": "bear", "лисичка": "fox",
+	"лисенятко": "fox", "котик": "cat", "песик": "dog", "жабка": "frog", "їжачок": "hedgehog", "кабан": "pig", "порося": "pig",
+	"коза": "goat", "козеня": "goat", "цап": "goat", "ram": "goat", "boar": "pig",
 }
 
 
@@ -216,6 +413,19 @@ static func make_animal(kind: String, h: float, color: Color, floor_y: float) ->
 	var k := animal_kind(kind)
 	var d: Dictionary = ANIMALS[k]
 	var col: Color = color if color.a > 0.0 else d["color"]
+	if has_figure(k):
+		# природний колір завжди головний: AI часто дає блідий чи яскравий «умовний» колір
+		var base: Color = d["color"]
+		var mainc := base.lerp(color, 0.35) if color.a > 0.0 and color.s > 0.12 else base
+		var fig := figure(k, h, {"main": mainc, "light": mainc.lerp(Color(1.0, 0.95, 0.86), {"bear": 0.38, "cow": 0.6}.get(k, 0.78)),
+			"deep": mainc.darkened(0.62), "nose": Color(0.93, 0.50, 0.52) if k in ["pig", "rabbit", "mouse", "cat"] else Color(0.09, 0.07, 0.08),
+			"horn": d.get("beak", Color(0.86, 0.76, 0.58)), "white": Color(0.99, 0.98, 0.95), "black": Color(0.05, 0.04, 0.05),
+			"iris": {"wolf": Color(0.90, 0.66, 0.16), "fox": Color(0.55, 0.32, 0.08), "cat": Color(0.45, 0.68, 0.25),
+				"frog": Color(0.2, 0.2, 0.1)}.get(k, Color(0.28, 0.17, 0.10)),
+			"blush": Color(0.94, 0.60, 0.58), "accent": Color(0.86, 0.14, 0.12)}, [], floor_y)
+		fig.set_meta("animal", k)
+		fig.set_meta("gait", str(d.get("gait", "walk")))
+		return fig
 	var dark := col.darkened(0.35)
 	var light := col.lightened(0.45)
 	var black := Color(0.06, 0.06, 0.07)
@@ -510,6 +720,9 @@ static func make_prop(shape: String, o: Dictionary) -> Node3D:
 	var col := Color.from_string(str(o.get("color", "")), Color(0, 0, 0, 0))
 	var root := Node3D.new()
 	var bark := Color(0.42, 0.29, 0.18)
+	if shape in ["tree", "pine", "bush"] and FileAccess.file_exists(KIT + "leaf.bin"):
+		root.free()
+		return load("res://haviton/world.gd").make_tree(o)
 	match shape:
 		"tree":
 			var leaf := col if col.a > 0.0 else Color(0.27, 0.55, 0.25)
@@ -575,6 +788,9 @@ static func make_prop(shape: String, o: Dictionary) -> Node3D:
 			chim.size = Vector3(size.x * 0.1, size.y * 0.28, size.z * 0.1)
 			root.add_child(part(chim, Color(0.5, 0.3, 0.25),
 					Vector3(size.x * 0.25, -size.y * 0.5 + wh + size.y * 0.32, size.z * 0.2)))
+		"kolobok":
+			root.free()
+			return make_kolobok(maxf(size.x, size.y), col, -size.y * 0.5)
 		"character":
 			root.free()
 			var feat: Dictionary = o.get("human", {}) if o.get("human") is Dictionary else {}

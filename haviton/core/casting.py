@@ -1,0 +1,558 @@
+"""Рівень за твором: упізнаємо, ЩО це за об'єкт (хата, тин, криниця, стежка, дід, вовк, Колобок), і даємо йому
+власну гарну фігуру гри замість коробки чи випадкової моделі з бібліотеки.
+
+Детерміновано, без ШІ: за назвами (укр, трансліт, англ) і розмірами. Працює і для нових рівнів, і для ігор,
+зроблених раніше, — тому старий рівень гарнішає одразу після оновлення програми. Повторний запуск нічого не змінює.
+Що людина змінила руками (design/manual_appearance.json), не чіпаємо.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+from pathlib import Path
+
+from . import human
+
+VERSION = 1
+
+_LAT = {"kolobok": "колобок", "did": "дід", "didus": "дідусь", "dido": "дід", "baba": "баба", "babusia": "бабуся", "babusya": "бабуся",
+        "maty": "мати", "mama": "мама", "tato": "тато", "batko": "батько", "divchynka": "дівчинка", "divchyna": "дівчина",
+        "khlopchyk": "хлопчик", "hlopchyk": "хлопчик", "myslyvets": "мисливець", "lisorub": "лісоруб", "korol": "король",
+        "tsar": "цар", "koroleva": "королева", "pryntsesa": "принцеса", "vidma": "відьма", "selianyn": "селянин",
+        "pastukh": "пастух", "shapochka": "червона шапочка", "zaiets": "заєць", "zaiats": "заєць", "zaichyk": "зайчик", "zayets": "заєць",
+        "vovk": "вовк", "vovchyk": "вовчик", "vedmid": "ведмідь", "vedmedyk": "ведмедик", "lys": "лис", "lysytsia": "лисиця",
+        "lysychka": "лисичка", "kit": "кіт", "kotyk": "котик", "sobaka": "собака", "pes": "пес", "kin": "кінь", "korova": "корова",
+        "svynia": "свиня", "vivtsia": "вівця", "koza": "коза", "mysha": "миша", "myshka": "мишка", "bilka": "білка", "yizhak": "їжак",
+        "izhak": "їжак", "zhaba": "жаба", "zhabka": "жабка", "ptashka": "пташка", "ptakh": "птах", "horobets": "горобець",
+        "kachka": "качка", "kurka": "курка", "piven": "півень", "huska": "гуска", "olen": "олень", "kaban": "кабан", "porosia": "порося"}
+# (початки слів) → вид тварини
+ANIMALS = [
+    (("заєц", "зайц", "зайч", "заєч", "зайк", "крол", "rabbit", "hare", "bunny"), "rabbit"),
+    (("вовк", "вовч", "wolf"), "wolf"), (("ведм", "ведмеж", "bear"), "bear"), (("лис", "fox"), "fox"),
+    (("кіт", "кот", "кішк", "кошен", "cat", "kitten"), "cat"), (("собак", "пес", "песик", "цуцен", "dog", "puppy"), "dog"),
+    (("олен", "козул", "deer"), "deer"), (("кін", "кон", "лоша", "horse", "pony"), "horse"), (("коров", "телят", "бичок", "cow", "bull"), "cow"),
+    (("свин", "порос", "кабан", "pig", "boar"), "pig"), (("вівц", "овеч", "баран", "ягня", "sheep", "lamb"), "sheep"),
+    (("коз", "цап", "goat"), "goat"), (("миш", "mouse", "rat"), "mouse"), (("білк", "білоч", "squirrel"), "squirrel"),
+    (("їжа", "їжач", "hedgehog"), "hedgehog"), (("жаб", "frog", "toad"), "frog"),
+    (("качк", "каче", "гус", "duck", "goose"), "duck"), (("курк", "півен", "півник", "курч", "chicken", "rooster", "hen"), "chicken"),
+    (("птах", "пташ", "горобц", "горобе", "ворон", "сорок", "bird", "sparrow", "crow"), "bird"),
+]
+# слова, які схожі на тварин, та ними не є («кошик», «конюшня», «лист», «мишень», «свинарник»)
+NOT_ANIMAL = ("кошик", "котел", "казан", "конюш", "конус", "контр", "лист", "лисов", "мішен", "мишен", "свинар", "курник", "курят",
+              "кіоск", "ведмежатник", "нора", "лігво", "барліг", "будк", "гнізд", "cage", "house", "coop", "kennel", "nest")
+PEOPLE = ("дід", "баб", "мати", "мама", "матір", "матус", "тато", "батьк", "дівч", "хлопч", "хлопе", "хлопц", "жінк", "чолов", "мислив", "лісоруб", "дроворуб",
+          "корол", "цар", "принц", "князь", "княз", "відьм", "селян", "пастух", "шапочк", "онук", "онуч", "внук", "внуч", "син", "дочк", "доньк",
+          "сестр", "брат", "дядьк", "тітк", "капітан", "коваль", "мельник", "козак", "богатир", "стражник", "солдат", "вчител", "грандма",
+          "man", "woman", "boy", "girl", "grandm", "grandp", "granny", "king", "queen", "prince", "witch", "hunter", "farmer", "mother", "father")
+HOUSE = ("хат", "будин", "будиноч", "khat", "hata", "hatk", "khyzh", "хиж", "cottage", "house", "izba", "cabin", "hut", "budyn", "дім", "dim")
+SHED = ("курник", "kurnyk", "хлів", "khliv", "hliv", "сара", "sarai", "saraj", "комор", "komor", "стайн", "stain", "barn", "shed", "coop")
+HOUSE_PART = ("dakh", "дах", "strikh", "стріх", "strikha", "roof", "vikn", "вікн", "window", "dver", "двер", "door", "ram", "komyn", "комин",
+              "dymar", "димар", "chimney", "vikon", "лазівк", "lazivk", "stavn", "ставн", "віконн")
+PATH = ("stezh", "стеж", "dorizh", "доріж", "doroh", "дорог", "дорозі", "shliakh", "шлях", "path", "road", "trail", "alley", "алея", "aleia")
+FENCE = ("tyn", "тин", "plit", "pliot", "пліт", "плот", "parkan", "паркан", "ohorozh", "ogorozh", "огорож", "fence", "zahorozh", "загорож", "horozh")
+WELL = ("krynyts", "krynyc", "kryntsia", "kryn", "криниц", "kolodiaz", "kolodyaz", "kolodaz", "колодяз", "well")
+ARROW = ("strilk", "стрілк", "vistria", "вістр", "arrow", "pokazhch", "покажч")
+GATE = ("vorot", "ворот", "vorit", "воріт", "brama", "брам", "gate", "arka", "арк", "hvirtk", "хвіртк", "khvirtk")
+GOAL = ("goal", "tsil", "ціль", "цілі", "fin", "фініш", "vykhid", "вихід", "vyhid", "exit", "kinets", "кінець", "край", "krai", "kraj")
+TREES = [(("верб", "verb", "willow"), "willow"), (("берез", "berez", "birch"), "birch"), (("топол", "topol", "poplar"), "poplar"),
+         (("яблун", "yablun", "apple", "вишн", "vyshn", "cherry", "груш", "hrush", "pear"), "apple"),
+         (("ялин", "yalyn", "ялиц", "yalyts", "сосн", "sosn", "pine", "spruce", "fir"), "pine"),
+         (("дуб", "dub", "oak", "дерев", "derev", "tree", "липа", "lypa", "клен", "klen"), "tree")]
+HATS = [(("червон", "шапочк", "каптур", "riding", "hood"), "hood"), (("корол", "цар", "принц", "княз", "king", "queen", "prince"), "crown"),
+        (("бриль", "капелюх", "пастух", "селян", "farmer", "фермер"), "straw_hat"), (("вінок", "вінк", "wreath"), "wreath")]
+
+
+# «лава біля колодязя» — це лава: усе після прийменника каже, ДЕ, а не ЩО
+_WHERE = {"біля", "bilia", "bilya", "під", "pid", "над", "nad", "на", "na", "за", "za", "коло", "у", "в", "v", "u", "до", "do", "з", "z", "із",
+          "перед", "pered", "near", "at", "on", "in", "by", "behind", "of", "for", "to"}
+
+
+def words(o: dict) -> list[str]:
+    out: list[str] = []
+    for k in ("id", "name"):
+        for i, w in enumerate(x for x in re.split(r"[\s_\-\d.,:;«»\"'()№/]+", str(o.get(k, "")).lower()) if x):
+            if i and w in _WHERE:
+                break
+            out.append(w)
+    return out + [w for x in out for w in _LAT.get(x, "").split()]
+
+
+def has(ws: list[str], keys: tuple[str, ...]) -> bool:
+    return any(w.startswith(k) for w in ws for k in keys)
+
+
+def _nums(v, default):
+    try:
+        out = [float(x) for x in v][:3]
+        return out if len(out) == 3 else list(default)
+    except (TypeError, ValueError):
+        return list(default)
+
+
+def animal_of(o: dict) -> str:
+    ws = words(o)
+    if has(ws, NOT_ANIMAL):
+        return ""
+    for keys, kind in ANIMALS:
+        for w in ws:
+            for k in keys:                       # коротке слово має збігтися повністю, довше — початком
+                if w == k or (len(k) >= 4 and w.startswith(k)) or (len(k) == 3 and w.startswith(k) and len(w) <= 8 and w[0] > "z"):
+                    return kind
+    return ""
+
+
+def is_person(o: dict) -> bool:
+    ws = words(o)
+    return any(w == k or (len(k) >= 3 and w.startswith(k)) for w in ws for k in PEOPLE)
+
+
+def people_features(o: dict, extra: str = "") -> dict:
+    ws = words(o)
+    text = " ".join(ws)
+    feat = human.features(text, extra, str(o.get("role", "")))
+    own = o.get("human")
+    if isinstance(own, dict):
+        feat.update(own)
+    if "hat" not in feat and not feat.get("kerchief"):
+        for keys, hat in HATS:
+            if has(ws, keys):
+                feat["hat"] = hat
+                break
+    if feat.get("hat") == "hood":
+        feat.setdefault("sex", "f")
+        feat.setdefault("age", "child")
+    return feat
+
+
+def _use(o: dict, **new) -> None:
+    """Нова фігура; що було — лишається в «was», щоб нічого не губити."""
+    if "was" not in o:
+        o["was"] = {k: o[k] for k in ("shape", "asset", "fit", "size", "position") if k in o}
+    o.pop("asset", None)
+    o.pop("fit", None)
+    o.update(new)
+
+
+def _support(o: dict, objs: list[dict]) -> float:
+    """Висота того, на чому стоїть персонаж (лава, призьба); 0 — земля."""
+    p, z = _nums(o.get("position"), (0, 0, 0)), _nums(o.get("size"), (1, 1, 1))
+    top = 0.0
+    for q in objs:
+        if q is o or q.get("role") not in ("obstacle", "ground") or q.get("shape") in ("house", "hidden", "fence", "well", "tree", "pine"):
+            continue
+        a, b = _nums(q.get("position"), (0, 0, 0)), _nums(q.get("size"), (1, 1, 1))
+        t = a[1] + b[1] / 2
+        if abs(p[0] - a[0]) <= b[0] / 2 and abs(p[2] - a[2]) <= b[2] / 2 and top < t <= 1.3 and t <= p[1] + z[1] / 2:
+            top = t
+    return top
+
+
+def _on_ground(o: dict) -> None:
+    """Об'єкт, що наполовину «втонув» у землі (центр замість низу), ставимо на землю."""
+    p, z = _nums(o.get("position"), (0, 0, 0)), _nums(o.get("size"), (1, 1, 1))
+    if o.get("role") in ("water", "terrain", "ground", "checkpoint") or z[1] <= 0.12:
+        return
+    if -0.05 <= p[1] < z[1] * 0.5 - 0.12 and p[1] < 0.35:
+        o["position"] = [p[0], round(z[1] * 0.5 + max(p[1], 0) * 0.2, 3), p[2]]
+
+
+def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None = None) -> int:
+    """Переосмислює об'єкти рівня на місці. Повертає, скільком дано власну фігуру."""
+    manual = manual or set()
+    objs = [o for o in level.get("objects", []) if isinstance(o, dict)]
+    room = _room(objs)
+    n = 0
+    hero = next((o for o in objs if o.get("role") == "player"), None)
+    hero_p = _nums((hero or {}).get("position"), (0, 0, 2))
+    houses: list[tuple[dict, list[float]]] = []
+    for o in objs:
+        if str(o.get("id", "")) in manual:
+            continue
+        ws, role = words(o), str(o.get("role", "obstacle"))
+        z, p = _nums(o.get("size"), (1, 1, 1)), _nums(o.get("position"), (0, 0, 0))
+        shape = str(o.get("shape", ""))
+        if role in ("terrain", "water", "pickup", "item", "goal", "hazard", "checkpoint"):
+            if role == "goal" and shape not in ("gate", "house") and not room and z[1] < 4 and (has(ws, GATE) or (not o.get("asset") and has(ws, GOAL))):
+                _use(o, shape="gate", size=[max(z[0], 2.4), 2.6, max(z[2], .8)] if z[0] * 1.3 >= z[2] else [max(z[0], .8), 2.6, max(z[2], 2.4)])
+                o["position"] = [p[0], 1.3, p[2]]
+                n += 1
+            elif role == "item" and shape != "basket" and has(ws, ("кошик", "koshyk", "basket")):
+                _use(o, shape="basket")
+                n += 1
+            if role in ("item", "goal"):
+                _on_ground(o)
+            continue
+        living = role in ("player", "npc", "enemy", "boss", "critter") or (role == "decor" and (o.get("asset") or shape in ("character", "animal")))
+        if living and max(z) <= 6:
+            if has(ws, ("колоб", "kolob")):
+                if shape != "kolobok":
+                    _use(o, shape="kolobok")
+                    n += 1
+                continue
+            kind = animal_of(o)
+            if kind and (not is_person(o) or shape == "animal"):
+                if shape != "animal" or o.get("kind") != kind or o.get("asset"):
+                    _use(o, shape="animal", kind=kind)
+                    _on_ground(o)
+                    n += 1
+                continue
+            if is_person(o) or (shape in ("character", "capsule") and role != "decor"):
+                feat = people_features(o)
+                if shape != "character" or o.get("human") != feat or o.get("asset"):
+                    _use(o, shape="character", human=feat)
+                    if role != "player" and p[1] - z[1] * 0.5 < _support(o, objs) - 0.12:
+                        o["position"] = [p[0], round(_support(o, objs) + z[1] / 2, 3), p[2]]
+                    n += 1
+                continue
+        if role not in ("obstacle", "decor", "ground") or shape == "hidden":
+            continue
+        flat = z[1] <= 0.13 and p[1] < 0.4
+        if flat and has(ws, ARROW) and not room:
+            _use(o, shape="hidden")
+            n += 1
+            continue
+        if flat and max(z[0], z[2]) >= 3 and (has(ws, PATH) or (role == "ground" and max(z[0], z[2]) > 2.2 * min(z[0], z[2]))) and not room:
+            _use(o, shape="path")
+            n += 1
+            continue
+        if shape in ("path", "hidden", "fence", "well"):
+            continue
+        if has(ws, FENCE) and max(z[0], z[2]) >= 1.2 and min(z[0], z[2]) <= 0.9 and not room:
+            _use(o, shape="fence", size=[z[0], max(0.8, min(z[1], 1.5)), z[2]])
+            _on_ground(o)
+            n += 1
+            continue
+        if has(ws, WELL) and not has(ws, ("stovp", "стовп", "dash", "дашо", "korb", "vidro", "відро", "дах", "лав", "bench")) and max(z[0], z[2]) >= 0.7:
+            _use(o, shape="well", size=[max(1.3, z[0]), max(2.4, z[1]), max(1.3, z[2])])
+            o["position"] = [p[0], o["size"][1] / 2, p[2]]
+            for q in objs:                       # стовпчики, дашок і відро з коробок уже є у фігурі криниці
+                if q is not o and str(q.get("role")) in ("decor", "obstacle") and str(q.get("id", "")) not in manual and has(words(q), WELL + ("korets", "корець", "vidro", "відро")) \
+                        and _near(q, p, 1.6) and q.get("shape") != "well" and not has(words(q), ("лав", "bench", "lav")):
+                    _use(q, shape="hidden")
+            n += 1
+            continue
+        is_shed = has(ws, SHED)
+        if (has(ws, HOUSE) or is_shed or shape == "house") and not has(ws, HOUSE_PART + FENCE + ("лав", "bench")) and not room:
+            wide, thin = max(z[0], z[2]), min(z[0], z[2])
+            wall = has(ws, ("stin", "стін", "wall", "fasad", "фасад"))
+            if thin >= 2 and z[1] >= 1.6 and not wall:
+                box = [p[0], p[2], z[0], z[2]]
+                hgt = z[1] if o.get("was") else max(z[1], 2.2 if is_shed else min(wide * .72, 4.6))
+                if shape != "house" or o.get("asset"):
+                    _use(o, shape="house", style="shed" if is_shed else str(o.get("style") or _style(ws)), size=[z[0], round(hgt, 2), z[2]])
+                    n += 1
+                o["position"] = [p[0], round(o["size"][1] / 2, 3), p[2]]
+                houses.append((o, box))
+            elif thin < 0.9 and wide >= 5 and z[1] >= 2 and wall:      # сама лише стіна-декорація → ціла хата за нею
+                deep = min(6.0, wide * 0.6)
+                ax = 2 if z[0] >= z[2] else 0
+                sgn = 1.0 if p[ax] >= hero_p[ax] else -1.0
+                size = [z[0], round(z[1] * 1.6, 2), deep] if ax == 2 else [deep, round(z[1] * 1.6, 2), z[2]]
+                q = list(p)
+                q[ax] = round(p[ax] + sgn * (deep - thin) / 2, 3)
+                q[1] = size[1] / 2
+                _use(o, shape="house", style="khata", size=size, position=q)
+                houses.append((o, [q[0], q[2], size[0] + .8, size[2] + .8]))
+                n += 1
+            continue
+        for keys, kind in TREES:
+            if has(ws, keys) and (shape in ("tree", "pine", "box", "cylinder", "") or o.get("asset")) and z[1] >= 1.5:
+                want = "pine" if kind == "pine" else "tree"
+                if o.get("species") != kind:
+                    _use(o, shape=want, species=kind)
+                    n += 1
+                break
+        if o.get("shape") in ("tree", "pine", "bush", "rock"):
+            _on_ground(o)
+        elif role == "obstacle" and o.get("asset"):
+            _on_ground(o)
+    for h, (cx, cz, w, d) in houses:              # дах, вікна й двері з коробок уже є у фігурі хати
+        for q in objs:
+            if q is h or str(q.get("role")) not in ("decor", "obstacle") or str(q.get("id", "")) in manual or not has(words(q), HOUSE_PART):
+                continue
+            qp = _nums(q.get("position"), (0, 0, 0))
+            if abs(qp[0] - cx) <= w / 2 + 1.0 and abs(qp[2] - cz) <= d / 2 + 1.0 and q.get("shape") != "hidden":
+                _use(q, shape="hidden")
+    if not room:
+        n += _road(level, objs, hero_p, moved or set())
+        n += _open_fences(objs, hero_p)
+        _clear_water(objs)
+    for o in objs:                                # матеріал за назвою: стіна — побілка, лава — дерево, камінь — камінь
+        if str(o.get("shape", "box")) in ("box", "cylinder", "") and not o.get("asset") and o.get("role") in ("obstacle", "decor", "ground") \
+                and str(o.get("id", "")) not in manual:
+            mat = _material(o)
+            if mat:
+                o["mat"] = mat
+    if room:                                      # дія в хаті: підлога — в стінах, а довкола справжній двір
+        level["room"] = _walls(objs, hero_p)
+        n += _furnish(objs, manual)
+    known = {id(q) for q in level.get("objects", [])}
+    level.get("objects", []).extend(q for q in objs if id(q) not in known)
+    level["cast"] = VERSION
+    return n
+
+
+def _wall_objs(objs: list[dict], p: list[float]) -> list[tuple[list[float], list[float]]]:
+    out = []
+    for o in objs:
+        z, q = _nums(o.get("size"), (1, 1, 1)), _nums(o.get("position"), (0, 0, 0))
+        if z[1] >= 2.2 and min(z[0], z[2]) <= 0.8 and max(z[0], z[2]) >= 1 and has(words(o), ("stin", "стін", "wall")) \
+                and abs(q[0] - p[0]) < 16 and abs(q[2] - p[2]) < 20:
+            out.append((q, z))
+    return out
+
+
+def _walls(objs: list[dict], p: list[float]) -> list[float]:
+    w = _wall_objs(objs, p)
+    return [round(v, 2) for v in (min(q[0] - z[0] / 2 for q, z in w), min(q[2] - z[2] / 2 for q, z in w),
+                                  max(q[0] + z[0] / 2 for q, z in w), max(q[2] + z[2] / 2 for q, z in w))]
+
+
+FURNITURE = [(("pich", "pech", "піч", "печ", "stove", "oven"), "stove"), (("stil", "стіл", "table"), "table"),
+             (("lav", "лав", "bench", "oslin", "ослін", "taburet", "табурет", "stilets", "стілец"), "bench"),
+             (("hlech", "глеч", "glech", "horsh", "горщ", "jug", "pot", "makitr", "макітр", "myska", "миск"), "jug"),
+             (("skryn", "скрин", "zasik", "засік", "chest", "sunduk", "сундук"), "chest"),
+             (("vikn", "вікн", "window"), "window"), (("rushn", "рушн", "towel"), "towel"),
+             (("mish", "міш", "torb", "торб", "sack"), "sack"), (("lizh", "ліж", "bed", "pil", "піл"), "bed")]
+
+
+def _furnish(objs: list[dict], manual: set[str]) -> int:
+    """Піч, стіл, лави, глечики, скриня й вікно хати — справжніми фігурами, а не коробками."""
+    n = 0
+    big: list[tuple[dict, str]] = []
+    for o in objs:
+        if o.get("asset") or str(o.get("id", "")) in manual or o.get("role") not in ("obstacle", "decor", "item") \
+                or str(o.get("shape", "box")) not in ("box", "cylinder", "sphere", "capsule"):
+            continue
+        ws, z = words(o), _nums(o.get("size"), (1, 1, 1))
+        for keys, kind in FURNITURE:
+            if ws and any(ws[0].startswith(k) for k in keys):
+                part = len(ws) > 1 and has(ws[1:2], ("viz", "віз", "vika", "вік", "boro", "боро", "ram", "рам", "vohn", "vogn", "вогн", "kryshk", "криш"))
+                small = min(z) < 0.12 and kind not in ("towel", "window")
+                if part or (small and kind != "jug"):
+                    if kind in ("stove", "chest", "window"):
+                        _use(o, shape="hidden")   # візерунок, віко, рама — уже частина фігури
+                    break
+                if kind == "window" and z[1] < 0.5:
+                    _use(o, shape="hidden")
+                    break
+                _use(o, shape=kind)
+                big.append((o, kind))
+                n += 1
+                break
+    return n
+
+
+def road_x(z: float, z1: float) -> float:
+    """Лагідний вигин дороги: прямо біля хати й біля цілі, хвилею посередині."""
+    t = min(max(z / z1, 0.0), 1.0) if z1 else 0.0
+    return round(3.4 * math.sin(z * 0.085) * min(1.0, t * 6, (1 - t) * 6), 2)
+
+
+def _road(level: dict, objs: list[dict], hero: list[float], moved: set[str]) -> int:
+    """Дорога казки: крізь усі сцени по порядку. Персонажі стоять обабіч неї, решта — не заважає пройти.
+
+    Старі версії клали сцени в бік +z, а будували світ у бік −z: персонажі й ціль опинялися за краєм землі,
+    в порожнечі. Такий рівень розвертаємо, щоб сцени й світ були в одному місці.
+    """
+    zones = [z for z in level.get("zones") or [] if isinstance(z, dict) and isinstance(z.get("c"), list) and len(z["c"]) >= 2]
+    if not zones or any(o.get("points") for o in objs if o.get("shape") == "path"):
+        return 0
+    acting = ("npc", "goal", "enemy", "boss")
+    still = [o for o in objs if o.get("role") not in (*acting, "player", "terrain")]
+    behind = sum(1 for o in still if _nums(o.get("position"), (0, 0, 0))[2] < -2)
+    if all(float(z["c"][1]) > 0 for z in zones) and behind * 2 >= len(still):
+        for z in zones:
+            z["c"] = [z["c"][0], -float(z["c"][1])]
+        for o in objs:
+            p = _nums(o.get("position"), (0, 0, 0))
+            if o.get("role") in acting and p[2] > 3 and str(o.get("id", "")) not in moved:
+                o["position"] = [p[0], p[1], -p[2]]
+    goal = next((o for o in objs if o.get("role") == "goal"), None)
+    gp = _nums((goal or {}).get("position"), (0, 0, float(zones[-1]["c"][1]) - 24))
+    way = -1.0 if gp[2] < hero[2] else 1.0
+    end = abs(gp[2])
+    if end < 12:
+        return 0
+    far = max((way * _nums(o.get("position"), (0, 0, 0))[2] for o in still), default=0.0)
+    k = min(max(end / far, 1.0), 4.0) if far > 8 else 1.0       # декорації, що збились біля старту, — уздовж усієї дороги
+    pts = [[hero[0], hero[2]]]
+    z = 6.0
+    while z < end - 3:
+        pts.append([road_x(z, end), round(way * z, 2)])
+        z += 6.0 if end < 80 else end / 13
+    pts += [[gp[0], gp[2]], [gp[0], round(gp[2] + way * 16, 2)]]
+    for o in still:
+        p = _nums(o.get("position"), (0, 0, 0))
+        if str(o.get("id", "")) in moved:
+            continue
+        if o.get("shape") == "path":
+            _use(o, shape="hidden")
+            continue
+        if k > 1.05 and way * p[2] > 9 and o.get("shape") not in ("house", "fence", "well"):
+            p[2] = round(p[2] * k, 2)
+        o["position"] = p
+    side = 1.0
+    for o in objs:
+        role, p, sz = str(o.get("role")), _nums(o.get("position"), (0, 0, 0)), _nums(o.get("size"), (1, 1, 1))
+        if str(o.get("id", "")) in moved or role in ("player", "goal", "terrain", "pickup", "checkpoint", "hazard", "ground") or o.get("shape") in ("path", "hidden"):
+            continue
+        if not -4 < way * p[2] < end + 14:
+            continue
+        cx = road_x(way * p[2], end)
+        half = sz[0] / 2
+        if role == "npc":
+            side = 1.0 if p[0] > cx else -1.0
+            if abs(p[0] - cx) > 3.2 or abs(p[0] - cx) < 1.6:
+                o["position"] = [round(cx + side * 2.3, 2), p[1], p[2]]
+        elif o.get("shape") == "fence" and sz[0] > sz[2]:
+            continue                              # поперечний тин розступиться сам (_open_fences)
+        elif role in ("obstacle", "decor", "water", "item", "critter"):
+            need = half + (1.9 if role != "item" else 0.0)
+            if abs(p[0] - cx) < need:
+                s = 1.0 if p[0] > cx else (-1.0 if p[0] < cx else side)
+                o["position"] = [round(cx + s * (need + (0.6 if role != "item" else 1.2)), 2), p[1], p[2]]
+    if str(zones[0].get("env")) == "home" and not any(o.get("shape") == "house" and abs(_nums(o.get("position"), (0, 0, 0))[2]) < 30 for o in objs):
+        objs.append({"id": "khata_kazky", "name": "Хата", "role": "obstacle", "shape": "house", "style": "khata", "size": [7.0, 4.6, 5.0],
+                     "position": [round(hero[0] - 7.4, 2), 2.3, round(hero[2] + way * 4.0, 2)]})      # казка починається вдома — дім має бути
+    objs.append({"id": "doroha_kazky", "role": "decor", "shape": "path", "points": pts, "size": [2.2, 0.02, 2.2], "position": [hero[0], 0.02, hero[2]]})
+    return 1
+
+
+def _clear_water(objs: list[dict]) -> None:
+    """Дерево посеред ставка — на берег."""
+    ponds = [(_nums(o.get("position"), (0, 0, 0)), _nums(o.get("size"), (1, 1, 1))) for o in objs if o.get("role") == "water"]
+    for o in objs:
+        if o.get("shape") not in ("tree", "pine", "bush", "house", "well", "fence", "rock") or o.get("role") == "water" or o.get("shape") == "rock":
+            continue
+        p = _nums(o.get("position"), (0, 0, 0))
+        for q, z in ponds:
+            dx, dz = p[0] - q[0], p[2] - q[2]
+            if abs(dx) < z[0] / 2 + 0.8 and abs(dz) < z[2] / 2 + 0.8:
+                if z[0] - 2 * abs(dx) < z[2] - 2 * abs(dz):
+                    p[0] = round(q[0] + (1 if dx >= 0 else -1) * (z[0] / 2 + 1.4), 2)
+                else:
+                    p[2] = round(q[2] + (1 if dz >= 0 else -1) * (z[2] / 2 + 1.4), 2)
+                o["position"] = p
+
+
+def _open_fences(objs: list[dict], hero: list[float]) -> int:
+    """Тин, що перегороджує стежку, розступається: лишаємо прохід, щоб дорога вела крізь село, а не в паркан."""
+    roads = []
+    for o in objs:
+        if o.get("shape") == "path":
+            p, z = _nums(o.get("position"), (0, 0, 0)), _nums(o.get("size"), (1, 1, 1))
+            if o.get("points"):
+                for (ax, az), (bx, bz) in zip(o["points"], o["points"][1:], strict=False):
+                    roads.append((min(ax, bx) - 1.1, max(ax, bx) + 1.1, min(az, bz), max(az, bz)))
+                continue
+            roads.append((p[0] - z[0] / 2, p[0] + z[0] / 2, p[2] - z[2] / 2, p[2] + z[2] / 2))
+    n = 0
+    for o in [q for q in objs if q.get("shape") == "fence" and not q.get("requires") and not q.get("gap")]:
+        p, z = _nums(o.get("position"), (0, 0, 0)), _nums(o.get("size"), (1, 1, 1))
+        a = 0 if z[0] >= z[2] else 2                 # вздовж якої осі тягнеться тин
+        b = 2 - a
+        lo, hi = p[a] - z[a] / 2, p[a] + z[a] / 2
+        for x0, x1, z0, z1 in roads:
+            r = {0: (x0, x1), 2: (z0, z1)}
+            if not (r[b][0] <= p[b] <= r[b][1]) or r[a][1] - r[a][0] > 5:
+                continue
+            g0, g1 = (r[a][0] + r[a][1]) / 2 - 1.4, (r[a][0] + r[a][1]) / 2 + 1.4
+            if g1 <= lo or g0 >= hi:
+                continue
+            left, right = max(0.0, g0 - lo), max(0.0, hi - g1)
+            o["gap"] = True
+            o.setdefault("was", {k: o[k] for k in ("shape", "size", "position") if k in o})
+            parts = [(lo, left), (g1, right)]
+            parts.sort(key=lambda q: -q[1])
+            for i, (start, ln) in enumerate(parts):
+                t = o if i == 0 else dict(o, id=f"{o.get('id', 'tyn')}_2")
+                sz, ps = list(z), list(p)
+                sz[a], ps[a] = round(ln, 3), round(start + ln / 2, 3)
+                t["size"], t["position"] = sz, ps
+                if i and ln >= 0.7 and not any(q.get("id") == t["id"] for q in objs):
+                    objs.append(t)
+            n += 1
+            break
+    return n
+
+
+def _material(o: dict) -> str:
+    from .dressing import material_query
+    if has(words(o), ("pryzb", "призьб", "glyn", "глин")):
+        return "clay"
+    q = material_query(o)
+    return {"plaster": "plaster", "thatch": "thatch", "wood floor": "planks", "wood": "wood", "wood planks": "planks", "rock": "stone",
+            "stone wall": "stone", "bricks": "brick"}.get(q, "")
+
+
+def _style(ws: list[str]) -> str:
+    return "wood" if has(ws, ("izba", "cabin", "лісник", "мислив", "зруб", "дерев", "wood", "hunter")) else "khata"
+
+
+def _near(o: dict, p: list[float], r: float) -> bool:
+    q = _nums(o.get("position"), (0, 0, 0))
+    return (q[0] - p[0]) ** 2 + (q[2] - p[2]) ** 2 <= r * r
+
+
+def _room(objs: list[dict]) -> bool:
+    """Дія всередині хати: герой оточений стінами з трьох і більше боків."""
+    hero = next((o for o in objs if o.get("role") == "player"), None)
+    if hero is None:
+        return False
+    p = _nums(hero.get("position"), (0, 0, 0))
+    sides = set()
+    for o in objs:
+        z, q = _nums(o.get("size"), (1, 1, 1)), _nums(o.get("position"), (0, 0, 0))
+        if o.get("was"):
+            z, q = _nums(o["was"].get("size"), z), _nums(o["was"].get("position"), q)
+        if z[1] < 2.2 or min(z[0], z[2]) > 0.8 or max(z[0], z[2]) < 2 or not has(words(o), ("stin", "стін", "wall")):
+            continue
+        ax = 0 if z[0] < z[2] else 2
+        if abs(q[ax] - p[ax]) < 14:
+            sides.add((ax, q[ax] > p[ax]))
+    return len(sides) >= 3
+
+
+def manual_ids(root: Path) -> set[str]:
+    """Об'єкти, вигляд яких людина задала сама (модель чи фігуру), — їх не переосмислюємо."""
+    try:
+        data = json.loads((Path(root) / "design" / "manual_appearance.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {k.split("|", 1)[-1] for k, v in data.items() if isinstance(v, dict) and ({"asset", "shape", "kind"} & set(v))} \
+        if isinstance(data, dict) else set()
+
+
+def moved_ids(root: Path) -> set[str]:
+    """Об'єкти, які людина сама пересунула на «Карті», — їхнє місце не міняємо."""
+    try:
+        data = json.loads((Path(root) / "design" / "manual_edits.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {k.split("|", 1)[-1] for k in data} if isinstance(data, dict) else set()
+
+
+def recast_file(godot_dir: Path) -> int:
+    """Оновлює level.json уже зробленої гри (викликаємо, коли готуємо гру чи сцену до показу)."""
+    path = Path(godot_dir) / "haviton" / "level.json"
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(doc, dict):
+        return 0
+    before = json.dumps(doc, ensure_ascii=False, sort_keys=True)
+    manual = manual_ids(Path(godot_dir).parent)
+    moved = moved_ids(Path(godot_dir).parent)
+    n = sum(recast(lv, manual, moved) for lv in (doc.get("levels") or [doc]) if isinstance(lv, dict) and isinstance(lv.get("objects"), list))
+    if json.dumps(doc, ensure_ascii=False, sort_keys=True) != before:
+        keep = Path(godot_dir).parent / "design" / "level_before_v112.json"     # рівень до переосмислення — про всяк випадок
+        if not keep.exists():
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            keep.write_text(before, encoding="utf-8")
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(path)
+    return n

@@ -1981,9 +1981,9 @@ _objz = [{"id": "p", "role": "player", "position": [1, 1, 1]},
          {"id": "b", "role": "npc", "name": "Вовк", "position": [0, 1, 0]}]
 _zs = _zl(_objz, _sc, {}, 1)
 ok(len(_zs) == 2 and _zs[0]["env"] == "home" and _zs[1]["env"] == "forest", "зони в порядку сцен")
-ok(_zs[0]["c"][1] < _zs[1]["c"][1], "зони йдуть уздовж шляху (зростає Z)")
+ok(_zs[0]["c"][1] > _zs[1]["c"][1], "зони йдуть уздовж шляху (у бік −Z)")
 ok(_objz[0]["position"] == [0.0, 1.0, 0.0], "гравець на старті зони")
-ok(_objz[1]["position"][2] > _zs[1]["c"][1], "ціль за останньою зоною")
+ok(_objz[1]["position"][2] < _zs[1]["c"][1] < _zs[0]["c"][1] < 0, "ціль за останньою зоною, усе — в бік −z, як і світ")
 ok(abs(_objz[2]["position"][2] - _zs[0]["c"][1]) < 0.01, "персонаж стоїть у своїй зоні")
 _objm = [{"id": "a", "role": "npc", "name": "Баба", "position": [77, 1, 77]}]
 _zl(_objm, _sc, {"1|a": [77, 1, 77]}, 1)
@@ -2105,5 +2105,42 @@ ok("def _maybe_design_gate" in _mw and '"bible": self.open_bible, "scenario": se
    "авто-відкриття всіх чотирьох зупинок (Характеристика, Сценарій, Персонажі, Карта)")
 ok('self.act_stop_stages' in _mw and '"stop_at_stages"' in _mw, "перемикач «Зупинятись на етапах»")
 ok("self._maybe_design_gate(run)" in _mw, "зупинка підключена до оновлення панелі агента")
+
+# --- світ за твором: розпізнавання об'єктів, дорога, розворот старих рівнів ---
+from haviton.core import casting as _cs  # noqa: E402
+
+ok(_cs.words({"id": "lava_bilia_kolodiazia"}) == ["lava"], "лава біля колодязя — це лава")
+ok(_cs.animal_of({"id": "zaiets", "name": "Зайчик"}) == "rabbit" and _cs.animal_of({"name": "Лисичка"}) == "fox", "звірі за іменем")
+ok(_cs.animal_of({"id": "koshyk", "name": "Кошик"}) == "" and _cs.animal_of({"id": "kurnyk"}) == "", "кошик — не кішка, курник — не курка")
+_old = {"title": "т", "zones": [{"c": [0, 14], "r": 10, "env": "home"}, {"c": [0, 38], "r": 10, "env": "forest"}], "objects": [
+    {"id": "kolobok", "name": "Колобок", "role": "player", "asset": "res://a/Burger.glb", "size": [.5, .5, .5], "position": [0, 1, 0]},
+    {"id": "khata", "name": "Хата", "role": "obstacle", "shape": "box", "size": [6, 4, 5], "position": [-7, 2, 2]},
+    {"id": "did", "name": "Дід", "role": "npc", "shape": "character", "size": [.6, 1.7, .6], "position": [-6, .85, 14]},
+    {"id": "vovk", "name": "Вовк", "role": "npc", "shape": "animal", "size": [.6, 1, 1.4], "position": [6, .5, 38]},
+    {"id": "derevo", "role": "decor", "shape": "tree", "size": [2, 5, 2], "position": [0.5, 2.5, -20]},
+    {"id": "tyn_1", "role": "obstacle", "shape": "box", "size": [12, 1, .1], "position": [0, .5, -30]},
+    {"id": "tsil", "role": "goal", "shape": "box", "size": [1, 1, 1], "position": [0, .5, 62]}]}
+_cs.recast(_old)
+_by = {o["id"]: o for o in _old["objects"]}
+ok(_by["kolobok"]["shape"] == "kolobok" and "asset" not in _by["kolobok"], "Колобок — Колобок, а не булка від бургера")
+ok(_by["khata"]["shape"] == "house" and _by["vovk"]["kind"] == "wolf" and _by["did"]["human"].get("beard"), "хата, вовк і дід із бородою")
+ok(all(z["c"][1] < 0 for z in _old["zones"]) and _by["tsil"]["position"][2] == -62 and _by["did"]["position"][2] == -14,
+   "старий рівень розвернуто: сцени там, де світ")
+_road = next(o for o in _old["objects"] if o.get("points"))
+ok(_road["points"][0] == [0.0, 0.0] and _road["points"][-2][1] == -62, "дорога — від старту до цілі")
+ok(abs(_by["derevo"]["position"][0] - _cs.road_x(-_by["derevo"]["position"][2], 62)) > 2, "дерево не росте посеред дороги")
+ok(_by["tyn_1"].get("gap") and any(o["id"] == "tyn_1_2" for o in _old["objects"]), "тин розступається перед дорогою")
+_snap = _json.dumps(_old, sort_keys=True)
+_cs.recast(_old)
+ok(_json.dumps(_old, sort_keys=True) == _snap, "повторне переосмислення нічого не міняє")
+_man = {"objects": [{"id": "did", "name": "Дід", "role": "npc", "asset": "res://a/my.glb", "size": [1, 1.7, 1], "position": [0, 1, 0]}]}
+_cs.recast(_man, {"did"})
+ok(_man["objects"][0].get("asset") == "res://a/my.glb", "модель, яку вибрала людина, не чіпаємо")
+from haviton.bridge import level_view as _lvw  # noqa: E402
+
+ok(any(c["cmd"] == "world" for c in _lvw.view_commands(_old, Path("."))), "«Карта» показує той самий світ, що й гра")
+ok((Path("haviton/bridge/kit/figures.bin")).stat().st_size > 1_000_000, "файл виліплених фігур на місці")
+for _wf in ("build-windows.yml",):
+    ok(Path(f".github/workflows/{_wf}").read_text(encoding="utf-8").count("haviton/bridge/kit/*.bin") == 2, "фігури йдуть в обидві збірки: Windows і Mac")
 
 print(f"ЯДРО OK: перевірок {checks}")

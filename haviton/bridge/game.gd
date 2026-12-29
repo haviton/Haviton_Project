@@ -47,6 +47,7 @@ const MOODS := {
 }
 const Props = preload("res://haviton/props.gd")
 const Dress = preload("res://haviton/dress.gd")
+const World = preload("res://haviton/world.gd")
 const CAMERA_ONLY_LAYER := 2      # шар лише для камери: велика декорація, крізь яку можна ходити
 # ------------------------------------------------------------------ англійська мова гри
 const EN := {
@@ -494,6 +495,8 @@ func _build_world() -> void:
 	sun.directional_shadow_max_distance = 140.0
 	sun.light_angular_distance = 1.2
 	add_child(sun)
+	if World.ready():                              # літній ранок: сонце, хмари, серпанок (спільне з вікном «Карта»)
+		World.light(env, sky_mat, sun)
 	# велика підлога (на випадок, якщо рівень її не має)
 	var floor_body := StaticBody3D.new()
 	var col := CollisionShape3D.new()
@@ -574,7 +577,15 @@ func _mesh_for(o: Dictionary) -> Node3D:
 				return n
 		push_warning("Haviton: не вдалося завантажити модель " + path)
 	var prop_shape := str(o.get("shape", "box"))
-	if prop_shape in ["tree", "pine", "rock", "bush", "character", "animal"]:
+	if prop_shape in ["house", "fence", "well", "gate", "basket"]:
+		return World.make_building(prop_shape, o, _face_of(o))
+	if prop_shape in World.FURNITURE:
+		return World.make_furniture(prop_shape, o)
+	if str(o.get("mat", "")) != "" and prop_shape in ["box", "cylinder"] and World.ready():
+		return World.make_solid(o)
+	if prop_shape in ["hidden", "path"]:             # стежка намальована на самій землі
+		return Node3D.new()
+	if prop_shape in ["tree", "pine", "rock", "bush", "character", "animal", "kolobok"]:
 		return _prop(prop_shape, o)
 	var size := _size(o)
 	var mesh: PrimitiveMesh
@@ -709,6 +720,12 @@ func _collision_for(o: Dictionary) -> CollisionShape3D:
 			tr.radius = maxf(size.x * 0.12, 0.1)
 			tr.height = size.y
 			col.shape = tr
+		"hidden", "path":                              # коробки, які вже є частиною хати, землі чи криниці
+			return col
+		"fence":
+			var fb := BoxShape3D.new()
+			fb.size = Vector3(maxf(size.x, 0.25), size.y, maxf(size.z, 0.25))
+			col.shape = fb
 		"rock", "bush":
 			var rb := BoxShape3D.new()
 			rb.size = size * 0.85
@@ -753,7 +770,7 @@ func _build_level() -> bool:
 	_weather_kind = str(lv.get("weather", ""))
 	_apply_sky(str(lv.get("sky", "day")))
 	var farea = lv.get("floor_area", null)
-	if typeof(farea) == TYPE_ARRAY and farea.size() == 4 and str(lv.get("ground", "")) != "":
+	if typeof(farea) == TYPE_ARRAY and farea.size() == 4 and str(lv.get("ground", "")) != "" and not World.ready():
 		_apply_floor(str(lv.get("ground", "")))      # хата без даху: довкола двір, підлога — лише в стінах
 		var pmat := StandardMaterial3D.new()
 		pmat.roughness = 0.9
@@ -782,11 +799,21 @@ func _build_level() -> bool:
 	var paths := []
 	for t in targets:
 		paths.append([start, t])
+	_world = {}
+	if World.ready():                              # світ до обрію: земля, гаї, село (а в хаті — ще й підлога)
+		_world = World.build(lv, objects, mini(int(settings.get("quality", 2)), 1 if _weak_gpu() else 2), null)
+		add_child(_world["node"])
+		if floor_mesh:
+			floor_mesh.visible = false
 	for o in objects:
 		var role := str(o.get("role", "obstacle"))
 		var pos := _pos(o)
+		if not _world.is_empty() and role in ["decor", "obstacle", "critter"] and pos.y - _size(o).y * 0.5 < 0.4:
+			pos.y += World.height(_world["plan"], pos.x, pos.z)         # дерево на пагорбі стоїть на пагорбі
 		var node: Node3D = null
 		match role:
+			"terrain" when not _world.is_empty():
+				pass                                  # рельєф уже є частиною світу
 			"terrain":
 				node = _make_terrain(o, anchors, paths)
 				var tpath := str(o.get("texture", ""))
@@ -852,7 +879,7 @@ func _build_level() -> bool:
 				_register_rig(evis, area, "enemy")
 			"npc":
 				var no: Dictionary = o.duplicate()
-				if not (o.has("asset") or str(o.get("shape", "")) == "animal"):
+				if not (o.has("asset") or str(o.get("shape", "")) in ["animal", "kolobok"]):
 					no["shape"] = "character"
 				no["color"] = str(o.get("color", "#3f7fd9"))
 				var nvis := _character_visual(no, false)
@@ -905,10 +932,11 @@ func _build_level() -> bool:
 				pole.top_radius = 0.05
 				pole.bottom_radius = 0.05
 				pole.height = 1.8
-				cp.add_child(_part(pole, Color(0.85, 0.85, 0.9), Vector3(0, 0.9, 0)))
-				var flag := BoxMesh.new()
-				flag.size = Vector3(0.6, 0.35, 0.04)
-				cp.add_child(_part(flag, ACCENT, Vector3(0.32, 1.55, 0)))
+				cp.add_child(_part(pole, Color(0.45, 0.31, 0.19), Vector3(1.15, 0.9, 0)))
+				for fl in [[0.62, 0.0, Color(0.96, 0.94, 0.88)], [0.045, -0.24, Color(0.80, 0.14, 0.14)], [0.03, -0.17, Color(0.80, 0.14, 0.14)], [0.03, 0.22, Color(0.80, 0.14, 0.14)]]:
+					var flag := BoxMesh.new()              # рушник на жердині: збереження
+					flag.size = Vector3(0.26, float(fl[0]), 0.035 if float(fl[0]) > 0.1 else 0.045)
+					cp.add_child(_part(flag, fl[2], Vector3(1.33, 1.42 + float(fl[1]), 0)))
 				var cps := CollisionShape3D.new()
 				var cpb := BoxShape3D.new()
 				cpb.size = Vector3(2.0, 2.0, 2.0)
@@ -1032,9 +1060,46 @@ func _build_level() -> bool:
 	cam.fov = 60
 	add_child(cam)
 	cam.make_current()
+	if _weak_gpu() and not Engine.has_meta("hv_light"):    # планшет чи ноутбук без окремої відеокарти — одразу легший режим
+		Engine.set_meta("hv_light", 2)
+	if int(Engine.get_meta("hv_light", 0)) > 0:       # наступні рівні — одразу з полегшеною картинкою
+		_lighten.call_deferred(int(Engine.get_meta("hv_light", 0)))
 	if player:
+		_open_view()
 		_update_camera(1.0)
 	return player != null and goal_count > 0
+
+
+func _open_view() -> void:
+	## Герой починає спиною до стіни (на призьбі, біля хати) — повертаємо камеру туди, звідки його видно.
+	if autotest or cam_mode != "third" or not is_inside_tree():
+		return
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if not is_instance_valid(player) or cam_yaw != 0.0:
+		return
+	var space := get_world_3d().direct_space_state
+	var t := player.global_position + Vector3(0, 0.5, 0)
+	for a in [0.0, 0.6, -0.6, 1.1, -1.1, 1.57, -1.57, 2.2, -2.2]:
+		if not _cam_blocked(space, t, t + Basis(Vector3.UP, a) * Vector3(0, 1.6, 5.0)):
+			cam_yaw = a
+			if player_vis:
+				player_vis.rotation.y = 0.0
+			break
+	_update_camera(1.0)
+
+
+var _world := {}                       # світ довкола рівня (world.gd): {"node", "plan"}; порожньо — дія в хаті
+
+
+func _face_of(o: Dictionary) -> Vector3:
+	## Куди дивляться двері хати: до найближчої стежки, а як її нема — до героя.
+	if _world.is_empty():
+		return _pos(o) + Vector3(0, 0, -1)
+	var p := _pos(o)
+	var roads: Array = (_world["plan"]["paths"] as Array).filter(func(q): return float(q[2]) > 0.56)
+	var c := World.closest(Vector2(p.x, p.z), roads)
+	return Vector3(c.x, 0, c.y)
 
 
 func _dress_level(lv: Dictionary, objects: Array, farea) -> void:
@@ -1042,7 +1107,7 @@ func _dress_level(lv: Dictionary, objects: Array, farea) -> void:
 	var kind := str(lv.get("scatter", ""))
 	var zones_raw = lv.get("zones", [])
 	var has_zones := typeof(zones_raw) == TYPE_ARRAY and not (zones_raw as Array).is_empty()
-	if not floor_mesh or not floor_mesh.visible:
+	if not _world.is_empty() or not floor_mesh or not floor_mesh.visible:
 		return
 	var bounds := Rect2()
 	var first := true
@@ -1211,6 +1276,9 @@ func _show_level_banner() -> void:
 func _apply_sky(kind: String) -> void:
 	if env == null:
 		return
+	if World.ready() and kind.begins_with("res://") and not "puresky" in kind.to_lower() and not "pure_sky" in kind.to_lower():
+		var low := kind.to_lower()               # на панорамах міст і парків видно чужі будинки — беремо своє небо
+		kind = "night" if "night" in low or "moon" in low else ("evening" if "sunset" in low or "dusk" in low or "evening" in low else "day")
 	if kind.begins_with("res://"):        # небо з бібліотеки (HDRI-панорама)
 		if FileAccess.file_exists(kind):
 			var img := Image.load_from_file(kind)
@@ -1277,6 +1345,13 @@ func _make_terrain(o: Dictionary, anchors: Array, paths: Array) -> Node3D:
 
 func _character_visual(o: Dictionary, is_player: bool) -> Node3D:
 	var shape := str(o.get("shape", "capsule"))
+	if shape == "kolobok" or (Props.is_kolobok(o) and not o.has("asset")):
+		var kd := clampf(maxf(_size(o).x, _size(o).y), 0.35, 1.6)
+		if is_player:
+			kd = maxf(kd, 0.62)                 # головного героя має бути добре видно
+		var kn := Props.make_kolobok(kd, Color.from_string(str(o.get("color", "")), Color(0, 0, 0, 0)), -0.8 if is_player else -_size(o).y * 0.5)
+		if kn:
+			return kn
 	if is_player and o.has("asset"):        # герой-модель: стоїть на дні капсули героя (0.8 м нижче центру)
 		var po: Dictionary = o.duplicate()
 		po["fit"] = false
@@ -1295,7 +1370,8 @@ func _character_visual(o: Dictionary, is_player: bool) -> Node3D:
 	var fallback := Color(0.94, 0.54, 0.17) if is_player else Color(0.9, 0.28, 0.3)
 	var col := Color.from_string(str(o.get("color", "")), fallback)
 	var h := 1.6 if is_player else clampf(_size(o).y, 0.6, 4.0)
-	return _make_humanoid(h, col)
+	var feat: Dictionary = o.get("human", {}) if o.get("human") is Dictionary else {}
+	return Props.make_humanoid(h, col, Props._SKIN, Color(0, 0, 0, 0), feat)
 
 
 func _register_rig(visual: Node3D, body: Node3D, kind: String) -> void:
@@ -1327,10 +1403,20 @@ func _animate_rigs(delta: float) -> void:
 			air = not (body as CharacterBody3D).is_on_floor() and water_depth == 0
 		if r["kind"] == "enemy" and speed > 0.05:
 			rig.rotation.y = lerp_angle(rig.rotation.y, atan2(-move.x, -move.z), minf(8.0 * delta, 1.0))
+		if r["kind"] in ["npc", "decor"] and player and not _world.is_empty() and rig.has_meta("humanoid"):
+			var tp := player.global_position - rig.global_position        # поруч — дивиться на героя, далеко — на стежку
+			var yaw := atan2(-tp.x, -tp.z) if tp.length() < 9.0 else World.look_yaw(_world["plan"], rig.global_position)
+			if not r.has("faced"):
+				r["faced"] = true
+				rig.global_rotation.y = yaw
+			rig.global_rotation.y = lerp_angle(rig.global_rotation.y, yaw, minf(4.0 * delta, 1.0))
 		if r["anim"] != null:
 			_play_clip(r, speed, air)
 			continue
 		if not rig.has_meta("humanoid"):
+			continue
+		if rig.has_meta("roll"):                 # Колобок котиться туди, куди їде; зупинився — показує обличчя
+			_roll_rig(r, rig, move, speed, air, delta)
 			continue
 		var k := clampf(speed / 3.5, 0.0, 1.0)
 		var ph := float(r["phase"]) + delta * (3.0 + 9.0 * k)
@@ -1364,6 +1450,28 @@ func _animate_rigs(delta: float) -> void:
 			if r["kind"] == "player" and is_instance_valid(r["rig"]) and r["rig"].has_meta("arm_r"):
 				var arm: Node3D = r["rig"].get_meta("arm_r")
 				arm.rotation.x = -2.4 * (_swing / 0.25)
+
+
+func _roll_rig(r: Dictionary, rig: Node3D, move: Vector3, speed: float, air: bool, delta: float) -> void:
+	var rad := float(rig.get_meta("roll"))
+	var ball: Node3D = rig.get_meta("torso")
+	var base := float(r.get("base", ball.position.y))
+	r["base"] = base
+	var a := float(r.get("spin", 0.0))
+	if speed > 0.25:
+		a += move.length() / rad
+	else:                                          # докочується обличчям уперед
+		a = lerpf(a, roundf(a / TAU) * TAU, minf(9.0 * delta, 1.0))
+	r["spin"] = a
+	if r["kind"] == "player" and cam_mode != "first":          # стоїть — обертається обличчям до гравця, щоб його було видно
+		r["still"] = 0.0 if speed > 0.25 else float(r.get("still", 1.0)) + delta
+		var to_cam := cam_yaw + PI - (r["body"] as Node3D).rotation.y
+		rig.rotation.y = lerp_angle(rig.rotation.y, to_cam if float(r["still"]) > 0.5 else 0.0, minf((3.0 if float(r["still"]) > 0.5 else 14.0) * delta, 1.0))
+	var sq := 1.0 + (0.10 if air else sin(_anim_time * 2.4) * 0.012 + absf(sin(a)) * 0.03 * minf(speed, 1.0))
+	var c := Vector3(0, rad, 0)
+	ball.transform = Transform3D(Basis(Vector3.RIGHT, -a), Vector3.ZERO)
+	ball.position = Vector3(0, base, 0) + c - ball.basis * c
+	rig.scale = Vector3(1.0 / sqrt(sq), sq, 1.0 / sqrt(sq))
 
 
 func _animate_animal(rig: Node3D, ph: float, k: float, air: bool, w: float) -> bool:
@@ -1435,7 +1543,7 @@ func _make_water(o: Dictionary) -> Node3D:
 	var area := Area3D.new()
 	area.name = "Water"
 	area.position = _pos(o)
-	var mi := Props.water_mesh(o)
+	var mi := World.water(o) if World.ready() else Props.water_mesh(o)
 	area.add_child(mi)
 	var depth := clampf(size.y, 0.3, 20.0)
 	var col := CollisionShape3D.new()
@@ -1826,7 +1934,8 @@ func _update_menace(delta: float) -> void:
 		if is_instance_valid(n["alert"]):
 			(n["alert"] as Label3D).visible = near
 		if d > 0.15:
-			nd.rotation.y = lerp_angle(nd.rotation.y, atan2(to_p.x, to_p.z), clampf(delta * 4.0, 0.0, 1.0))
+			if _world.is_empty():                  # у новому світі обличчям до героя повертає _animate_rigs
+				nd.rotation.y = lerp_angle(nd.rotation.y, atan2(to_p.x, to_p.z), clampf(delta * 4.0, 0.0, 1.0))
 		var pos := nd.global_position
 		if near and d > 2.2:                       # повільно суне до героя
 			pos += to_p.normalized() * speed * delta
@@ -1994,7 +2103,18 @@ func _hide_world_labels(n: Node, hidden: Array) -> void:
 
 
 func _take_shots(base: String) -> void:
-	for i in 40:                              # тіні, небо й матеріали встигають з'явитися
+	for a in OS.get_cmdline_user_args():      # знімок з іншого місця рівня: --haviton-at=x,z[,поворот камери]
+		if a.begins_with("--haviton-at=") and player:
+			var at := a.get_slice("=", 1).split(",")
+			player.global_position = Vector3(float(at[0]), 1.0, float(at[1]))
+			cam_yaw = float(at[2]) if at.size() > 2 else 0.001
+			for i in 8:
+				await get_tree().process_frame
+			_update_camera(1.0)
+			for i in 20:
+				_update_camera(0.2)
+	var fast := OS.get_cmdline_user_args().has("--haviton-fast")
+	for i in (10 if fast else 40):            # тіні, небо й матеріали встигають з'явитися
 		await get_tree().process_frame
 	var ui_layer: CanvasLayer = hud.get_parent() as CanvasLayer if hud else null
 	if ui_layer:                               # чистий кадр без написів і мапи — заставка головного меню
@@ -2026,7 +2146,7 @@ func _take_shots(base: String) -> void:
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(base + "_hero.png")
-	if cam and player:                        # огляд згори навскіс: видно весь рівень
+	if cam and player and not fast:           # огляд згори навскіс: видно весь рівень
 		var box := AABB(player.global_position, Vector3.ZERO)
 		for g in goals:
 			box = box.expand(g.global_position)
@@ -2043,6 +2163,8 @@ func _take_shots(base: String) -> void:
 		for i in 15:
 			await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(base + "_top.png")
+	print("HAVITON_SCENE трикутників: %d, викликів малювання: %d" % [RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),
+		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)])
 	print("HAVITON_SHOTS_OK")
 	get_tree().quit()
 
@@ -2551,7 +2673,67 @@ func _process(delta: float) -> void:
 	_taps.clear()
 
 
+var _fps_t := 0.0
+var _fps_n := 0
+
+
+func _watch_speed(delta: float) -> void:
+	## Слабкий комп'ютер чи планшет: якщо гра йде повільно, сама полегшує картинку (без налаштувань гравця).
+	if autotest or _hidden or state != "play" or _world.is_empty():
+		return
+	_fps_t += delta
+	_fps_n += 1
+	if _fps_t < 3.0:
+		return
+	var fps := _fps_n / _fps_t
+	_fps_t = 0.0
+	_fps_n = 0
+	var lv := int(Engine.get_meta("hv_light", 0))
+	if fps < 26.0 and lv < 4:
+		Engine.set_meta("hv_light", lv + 1)
+		_lighten(lv + 1)
+
+
+func _weak_gpu() -> bool:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--haviton-weak="):
+			return a.ends_with("1")
+	var name := RenderingServer.get_video_adapter_name().to_lower()
+	return RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU and not "apple" in name
+
+
+func _test_limit() -> float:
+	## Скільки часу бот має на рівень: 20 с, а на довгій дорозі казки — за її довжиною.
+	var far := 0.0
+	for g in goals:
+		if is_instance_valid(g):
+			far = maxf(far, spawn_point.distance_to(g.global_position))
+	return clampf(far / SPEED * 2.0 + 6.0, 20.0, 110.0)
+
+
+func _lighten(lv: int) -> void:
+	var vp := get_viewport()
+	if lv >= 1:
+		vp.msaa_3d = Viewport.MSAA_DISABLED
+		env.ssao_enabled = false
+	if lv >= 2:
+		env.glow_enabled = false
+		sun.directional_shadow_max_distance = 38.0
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		for g in get_tree().get_nodes_in_group("hv_grass"):
+			(g as GeometryInstance3D).visibility_range_end = 32.0
+	if lv >= 3:
+		vp.scaling_3d_scale = 0.75
+		for g in get_tree().get_nodes_in_group("hv_grass"):
+			var mm := (g as MultiMeshInstance3D).multimesh
+			mm.visible_instance_count = mm.instance_count / 2
+	if lv >= 4:
+		vp.scaling_3d_scale = 0.6
+		sun.shadow_enabled = false
+
+
 func _handle_process(delta: float) -> void:
+	_watch_speed(delta)
 	if not autotest:
 		if state == "dialog":
 			_dialog_input()
@@ -2606,8 +2788,9 @@ func _update_camera(delta: float) -> void:
 		cam.global_position = eye
 		cam.look_at(eye + Basis(Vector3.UP, cam_yaw) * Vector3(0, -0.12, -1.0), Vector3.UP)
 		return
-	var target := player.global_position + Vector3(0, 1.2, 0)
-	var offset := Basis(Vector3.UP, cam_yaw) * Vector3(0, 2.6, 5.2)
+	var small := player_vis != null and player_vis.has_meta("roll")       # Колобок маленький — камера нижче й ближче
+	var target := player.global_position + Vector3(0, 0.15 if small else 0.75, 0)
+	var offset := Basis(Vector3.UP, cam_yaw) * (Vector3(0, 1.45, 3.9) if small else Vector3(0, 1.75, 5.0))
 	match cam_mode:
 		"top":
 			offset = Basis(Vector3.UP, cam_yaw) * Vector3(0, 11.0, 2.0)
@@ -3597,7 +3780,7 @@ func _autotest_step(delta: float) -> void:
 	if state == "win":
 		_next_test_level()
 		return
-	if _test_time > 20.0:
+	if _test_time > _test_limit():
 		_test_report.append("рівень %d: бот не дійшов до цілі за 20 с (можливо, шлях складний — перевірте самі)"
 			% (level_index + 1))
 		_next_test_level()

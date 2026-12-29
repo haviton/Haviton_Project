@@ -7,6 +7,7 @@ extends Node3D
 
 const BRIDGE_VERSION := 2
 const Props = preload("res://haviton/props.gd")
+const World = preload("res://haviton/world.gd")
 
 var ws := WebSocketPeer.new()
 var connected := false
@@ -22,6 +23,7 @@ var pitch := -20.0
 var distance := 6.0
 var target := Vector3(0, 0.5, 0)
 var models := {}   # id -> Node3D
+var world := {}    # світ довкола рівня (world.gd) — той самий, що у грі: земля, стежки, трава, гаї, хати
 var ground: MeshInstance3D
 var _awake := 0.0              # секунди, поки сцена малюється постійно (після команд Haviton)
 var _sel := ""                 # об'єкт, який людина пересуває мишею
@@ -103,6 +105,9 @@ func _build_world() -> void:
 	sun.light_energy = 1.0
 	sun.shadow_enabled = true
 	add_child(sun)
+	if World.ready():                       # те саме світло й небо, що у грі
+		World.light(env, sky_mat, sun)
+		sun.directional_shadow_max_distance = 140.0
 
 	ground = MeshInstance3D.new()
 	var plane := PlaneMesh.new()
@@ -191,6 +196,16 @@ func _handle(cmd: Dictionary) -> void:
 			_send({"type": "pong"})
 		"spawn_model":
 			_spawn(cmd)
+		"world":
+			if World.ready():
+				if not world.is_empty():
+					world["node"].free()
+				world = World.build(cmd.get("level", {}), cmd.get("objects", []),
+					0 if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU else 1, null)
+				add_child(world["node"])
+				ground.visible = false
+				pitch = -32.0
+			_send({"type": "world"})
 		"remove":
 			var id := str(cmd.get("id", ""))
 			if models.has(id):
@@ -201,6 +216,9 @@ func _handle(cmd: Dictionary) -> void:
 			for n in models.values():
 				n.free()
 			models.clear()
+			if not world.is_empty():
+				world["node"].free()
+				world = {}
 			if ground:
 				ground.visible = true
 			_send({"type": "cleared"})
@@ -241,6 +259,7 @@ func _handle(cmd: Dictionary) -> void:
 			var sid := str(cmd.get("id", "shape"))
 			if models.has(sid):
 				models[sid].set_meta("role", str(cmd.get("role", "")))
+				models[sid].set_meta("lift", float(cmd.get("lift", 0.0)))
 		"pick":
 			_pick(float(cmd.get("u", 0.5)), float(cmd.get("v", 0.5)), str(cmd.get("id", "")))
 		"drag":
@@ -248,7 +267,7 @@ func _handle(cmd: Dictionary) -> void:
 		"drop":
 			if _sel != "" and models.has(_sel):
 				var p: Vector3 = models[_sel].position
-				_send({"type": "moved", "id": _sel, "position": [snappedf(p.x, 0.01), snappedf(p.y, 0.01), snappedf(p.z, 0.01)]})
+				_send({"type": "moved", "id": _sel, "position": [snappedf(p.x, 0.01), snappedf(p.y - float(models[_sel].get_meta("lift", 0.0)), 0.01), snappedf(p.z, 0.01)]})
 			_sel = ""
 			if _sel_mark:
 				_sel_mark.visible = false
@@ -334,6 +353,9 @@ func _spawn(cmd: Dictionary) -> void:
 		return
 	if bool(cmd.get("smooth", false)) and node is Node3D:    # персонажів показуємо згладженими
 		_smooth_tree(node)
+	if bool(cmd.get("fit", false)) and node is Node3D:       # той самий розмір і місце на землі, що й у грі
+		var fs: Vector3 = Props.size_of(cmd)
+		node = Props.fit_model(node, fs, -fs.y * 0.5)
 	if models.has(id):
 		models[id].queue_free()
 	var p = cmd.get("position", [0, 0, 0])
@@ -351,6 +373,32 @@ func _spawn(cmd: Dictionary) -> void:
 func _spawn_special(cmd: Dictionary) -> Node3D:
 	# пагорби, вода, дерева, каміння, кущі й персонажі — тими самими фігурами, що й у грі
 	var shape := str(cmd.get("shape", "box"))
+	if shape in ["hidden", "path"]:              # стежка — на самій землі; деталь — у фігурі хати чи криниці
+		return Node3D.new()
+	if not world.is_empty() and str(cmd.get("role", "")) in ["decor", "obstacle", "critter"]:
+		var gp: Vector3 = Props.pos_of(cmd)
+		if gp.y - Props.size_of(cmd).y * 0.5 < 0.4:
+			cmd["lift"] = World.height(world["plan"], gp.x, gp.z)
+			cmd["position"] = [gp.x, gp.y + float(cmd["lift"]), gp.z]
+	if shape in ["house", "fence", "well", "gate", "basket"]:
+		var face: Vector3 = Props.pos_of(cmd) + Vector3(0, 0, 1)
+		if not world.is_empty():
+			var roads: Array = (world["plan"]["paths"] as Array).filter(func(q): return float(q[2]) > 0.56)
+			var c: Vector2 = World.closest(Vector2(face.x, face.z - 1.0), roads)
+			face = Vector3(c.x, 0, c.y)
+		var bld: Node3D = World.make_building(shape, cmd, face)
+		bld.position = Props.pos_of(cmd)
+		return bld
+	if shape in World.FURNITURE and World.ready():
+		var fur: Node3D = World.make_furniture(shape, cmd)
+		fur.position = Props.pos_of(cmd)
+		return fur
+	if str(cmd.get("mat", "")) != "" and shape in ["box", "cylinder"] and World.ready():
+		var sol: Node3D = World.make_solid(cmd)
+		sol.position = Props.pos_of(cmd)
+		return sol
+	if not world.is_empty() and str(cmd.get("role", "")) == "terrain":
+		return Node3D.new()
 	match str(cmd.get("role", "")):
 		"terrain":
 			var a2 := []
@@ -365,7 +413,7 @@ func _spawn_special(cmd: Dictionary) -> Node3D:
 			return t
 		"water":
 			var wn := Node3D.new()
-			wn.add_child(Props.water_mesh(cmd))
+			wn.add_child(World.water(cmd) if World.ready() else Props.water_mesh(cmd))
 			wn.position = Props.pos_of(cmd)
 			return wn
 	if shape == "animal" and str(cmd.get("role", "")) in ["player", "npc", "enemy", "boss"]:
@@ -373,7 +421,7 @@ func _spawn_special(cmd: Dictionary) -> Node3D:
 			Color.from_string(str(cmd.get("color", "")), Color(0, 0, 0, 0)), -Props.size_of(cmd).y * 0.5)
 		beast.position = Props.pos_of(cmd)
 		return beast
-	if shape in ["tree", "pine", "rock", "bush", "character", "animal"]:
+	if shape in ["tree", "pine", "rock", "bush", "character", "animal", "kolobok"]:
 		var n := Props.make_prop(shape, cmd)
 		n.position = Props.pos_of(cmd)
 		return n
@@ -387,6 +435,10 @@ func _spawn_special(cmd: Dictionary) -> Node3D:
 func _spawn_shape(cmd: Dictionary) -> void:
 	var id := str(cmd.get("id", "shape"))
 	var special := _spawn_special(cmd)
+	if special != null and not world.is_empty() and str(cmd.get("shape", "")) in ["character", "animal", "kolobok"]:
+		special.rotation.y = World.look_yaw(world["plan"], Props.pos_of(cmd)) if str(cmd.get("role", "")) != "player" else PI
+	if special != null and world.is_empty() and str(cmd.get("shape", "")) in ["character", "animal", "kolobok"]:
+		special.rotation.y = PI + deg_to_rad(yaw)          # окремий персонаж — обличчям до глядача
 	if special != null:
 		special.name = id
 		if models.has(id):
@@ -556,5 +608,5 @@ func _frame_all() -> void:
 	if first:
 		return
 	target = box.get_center()
-	distance = max(box.size.length() * 1.3, 1.2)
+	distance = max(box.size.length() * (1.3 if world.is_empty() else 0.82), 1.2)
 	_update_camera()
