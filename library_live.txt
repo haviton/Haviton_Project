@@ -1,0 +1,30 @@
+
+== Poly Haven · textures · «wood»
+   знайдено: 40 · перший: Plywood · CC0 · https://cdn.polyhaven.com/asset_img/thumbs/plywood.png?width=256&height=256&form
+   завантажено: [('plywood_1k.gltf', 3505), ('plywood.bin', 2368852), ('plywood_diff_1k.jpg', 882059), ('plywood_nor_gl_1k.jpg', 648222), ('plywood_rough_1k.jpg', 729997)]
+
+== ambientCG · textures · «wood»
+   відповідь https://ambientcg.com/api/v3/assets?type=material&limit=40&include=title%2Cdownloads%2Cthumbnails%2Ctags&q=woo → {"totalResults": 298, "nextPageHttp": "https://ambientcg.com/api/v3/assets?type=material&q=wood&sort=popular&limit=40&offset=40&include=title%2Cdownloads%2Cthumbnails%2Ctags", "currentPageHttp": "https://ambientcg.com/api/v3/assets?type=material&q=wood&sort=popular&limit=40&include=title%2Cdownloads%2Cthumbnails%2Ctags", "previousPageHttp": null, "assets": [{"id": "Wood099", "title": "Wood 099", "downloads": [{"attributes": "1K-JPG", "extension": "zip", "url": "https://ambientcg.com/get?file=Wood099_1K-JPG.zip", "size": 2906408}, {"attributes": "2K-JPG", "extension": "zip", "url": "https://amb
+   знайдено: 40 · перший: Wood 099 · CC0 · https://acg-media.struffelproductions.com/file/ambientCG-Web/media/thumbnail/256
+   відповідь https://ambientcg.com/api/v3/assets?id=Wood099&include=downloads → {"totalResults": 1, "nextPageHttp": null, "currentPageHttp": "https://ambientcg.com/api/v3/assets?id=wood099&sort=popular&limit=100&include=downloads", "previousPageHttp": null, "assets": [{"id": "Wood099", "downloads": [{"attributes": "1K-JPG", "extension": "zip", "url": "https://ambientcg.com/get?file=Wood099_1K-JPG.zip", "size": 2906408}, {"attributes": "2K-JPG", "extension": "zip", "url": "https://ambientcg.com/get?file=Wood099_2K-JPG.zip", "size": 7562357}, {"attributes": "4K-JPG", "extension": "zip", "url": "https://ambientcg.com/get?file=Wood099_4K-JPG.zip", "size": 36302146}, {"attribu
+   завантажено: [('Wood099_1K-JPG_Color.jpg', 424563), ('Wood099_1K-JPG_NormalGL.jpg', 215632), ('Wood099_1K-JPG_Roughness.jpg', 231050)]
+
+== ambientCG · hdris · «sky»
+   відповідь https://ambientcg.com/api/v3/assets?type=hdri&limit=40&include=title%2Cdownloads%2Cthumbnails%2Ctags&q=sky → {"totalResults": 286, "nextPageHttp": "https://ambientcg.com/api/v3/assets?type=hdri&q=sky&sort=popular&limit=40&offset=40&include=title%2Cdownloads%2Cthumbnails%2Ctags", "currentPageHttp": "https://ambientcg.com/api/v3/assets?type=hdri&q=sky&sort=popular&limit=40&include=title%2Cdownloads%2Cthumbnails%2Ctags", "previousPageHttp": null, "assets": [{"id": "EveningSkyHDRI049B", "title": "Evening Sky HDRI 049 B", "downloads": [{"attributes": "1K", "extension": "zip", "url": "https://ambientcg.com/get?file=EveningSkyHDRI049B_1K.zip", "size": 2558998}, {"attributes": "2K", "extension": "zip", "url"
+   знайдено: 40 · перший: Evening Sky HDRI 049 B · CC0 · https://acg-media.struffelproductions.com/file/ambientCG-Web/media/thumbnail/256
+   відповідь https://ambientcg.com/api/v3/assets?id=EveningSkyHDRI049B&include=downloads → {"totalResults": 1, "nextPageHttp": null, "currentPageHttp": "https://ambientcg.com/api/v3/assets?id=eveningskyhdri049b&sort=popular&limit=100&include=downloads", "previousPageHttp": null, "assets": [{"id": "EveningSkyHDRI049B", "downloads": [{"attributes": "1K", "extension": "zip", "url": "https://ambientcg.com/get?file=EveningSkyHDRI049B_1K.zip", "size": 2558998}, {"attributes": "2K", "extension": "zip", "url": "https://ambientcg.com/get?file=EveningSkyHDRI049B_2K.zip", "size": 5297271}, {"attributes": "4K", "extension": "zip", "url": "https://ambientcg.com/get?file=EveningSkyHDRI049B_4K.zip
+   завантажено: [('EveningSkyHDRI049B_1K_HDR.exr', 937234)]
+
+== Openverse · textures · «brick wall»
+   відповідь https://api.openverse.org/v1/images/?q=brick+wall&page_size=20&license_type=commercial%2Cmodification → {"result_count": 240, "page_count": 12, "page_size": 20, "page": 1, "results": [{"id": "c92374f9-12f4-4a87-8117-8a6906be6375", "title": "brick, wall, textura", "indexed_on": "2020-04-18T00:57:31.268638Z", "foreign_landing_url": "https://www.flickr.com/photos/68782296@N04/6343986537", "url": "https://live.staticflickr.com/6092/6343986537_9c325a7426_b.jpg", "creator": "bartoszjanusz", "creator_url": "https://www.flickr.com/photos/68782296@N04", "license": "cc0", "license_version": "1.0", "license_url": "https://creativecommons.org/publicdomain/zero/1.0/", "provider": "flickr", "source": "flickr"
+   знайдено: 20 · перший: brick, wall, textura · CC0 · https://api.openverse.org/v1/images/c92374f9-12f4-4a87-8117-8a6906be6375/thumb/
+   завантажено: [('brick_wall_textura_c92374f9.jpg', 307464)]
+
+== Openverse · sounds · «footsteps»
+   відповідь https://api.openverse.org/v1/audio/?q=footsteps&page_size=20&license_type=commercial%2Cmodification → {"result_count": 240, "page_count": 12, "page_size": 20, "page": 1, "results": [{"id": "a8783d20-f1af-4c4b-b9ec-a8c212f67fee", "title": "Footsteps, Stones, A.wav", "indexed_on": "2024-05-21T15:00:07.873258Z", "foreign_landing_url": "https://freesound.org/people/InspectorJ/sounds/345560", "url": "https://cdn.freesound.org/previews/345/345560_5121236-hq.mp3", "creator": "InspectorJ", "creator_url": "https://freesound.org/people/InspectorJ", "license": "by", "license_version": "4.0", "license_url": "https://creativecommons.org/licenses/by/4.0/", "provider": "freesound", "source": "freesound", "ca
+   знайдено: 20 · перший: Footsteps, Stones, A.wav · CC BY 4.0 · 
+   завантажено: [('Footsteps_Stones_A.wav_a8783d20.mp3', 496874)]
+
+текстури для агента: ['assets/textures/brick_wall_textura_c92374f9/brick_wall_textura_c92374f9.jpg', 'assets/textures/plywood/textures/plywood_diff_1k.jpg', 'assets/textures/Wood099/Wood099_1K-JPG_Color.jpg']
+
+LIBRARY LIVE: успішно 5 з 5
