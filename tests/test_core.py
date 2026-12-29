@@ -227,6 +227,7 @@ with _tf.TemporaryDirectory() as _d:
                               "text": _fm.answer(system, msgs[0]["content"])})()
     _agent_mod.ask = _fake
     ag = _agent_mod.Agent.__new__(_agent_mod.Agent)
+    _cfg0 = config.load(); _cfg0["stop_at_stages"] = False; config.save(_cfg0)   # ці тести перевіряють саме складання, без зупинок
     base = {"stage": "build", "attempt": 1, "lap": 1, "version_code": "v1", "version_title": "П", "version_goal": "",
             "title": "Т", "passport_md": "", "sources_md": "", "design_text": _fm.answer("[[stage:design]]", ""),
             "assets": [], "provider": "", "model": "", "api_key": "", "sounds": [], "textures": [], "root": str(root),
@@ -1634,6 +1635,7 @@ _broot2.mkdir(exist_ok=True)
 _old_ask2 = _agent_mod.ask
 _agent_mod.ask = lambda p, m, k, system, msgs, **kw: type("R", (), {"ok": True, "truncated": False,
     "input_tokens": 5, "output_tokens": 7, "text": _draft_json})()
+_cfgc = config.load(); _cfgc["stop_characteristics"] = True; config.save(_cfgc)   # увімкнена зупинка на характеристиці
 _s2 = {"stage": "idea", "attempt": 1, "lap": 1, "version_code": "v1", "version_title": "П", "version_goal": "",
        "title": "Колобок", "passport_md": "# Паспорт", "sources_md": "", "rules_md": "", "provider": "Claude (моя підписка)",
        "model": "", "api_key": "", "root": str(_broot2), "passport_approved": True, "chapter": 1,
@@ -1644,6 +1646,13 @@ ok(_r.then == "wait" and _b2["status"] == _bb.DRAFT and _b2["source"] == "passpo
    "після паспорта — чернетка характеристики на затвердження (масштаб «1 рівень» → 1 розділ)")
 ok(_ag2._idea(_s2).then == "wait", "доки не затверджено — агент чекає")
 _bb.approve(_broot2)
+# типово (зупинка на характеристиці вимкнена) — чернетка складається, але агент НЕ спиняється на ній
+_cfgc["stop_characteristics"] = False; config.save(_cfgc)
+_broot2b = TMP / "bible_game2b"; _broot2b.mkdir(exist_ok=True)
+_r2 = _ag2._idea(dict(_s2, root=str(_broot2b)))
+_b2b = _bb.load(_broot2b)
+ok(_r2.then != "wait" and _b2b and _b2b["status"] == _bb.APPROVED,
+   "без зупинки на характеристиці — чернетка складається й одразу затверджується, процес іде далі")
 _s2["chapters"] = [{"title": "Хатинка"}]
 ok(_ag2._idea(_s2).then == "next", "затверджено — до дизайну")
 _agent_mod.ask = _old_ask2
@@ -1661,6 +1670,75 @@ _lg: list = []
 _sx = {"root": str(_broot), "assets": []}
 ok(_ag2._from_characteristics(_sx, "grey wolf", "ворог", _lg) == "assets/models/grey_wolf/grey_wolf.glb"
    and "assets/models/grey_wolf/grey_wolf.glb" in _sx["assets"], "затверджена модель за ескізом — у гру")
+
+# --- дві зупинки наприкінці будівництва: Персонажі → Карта → далі ---
+from haviton.core import stage_gate as _sgt
+_cfgg = config.load()
+_cfgg.update({"stop_at_stages": True, "stop_characters": True, "stop_map": True, "stop_characteristics": False})
+config.save(_cfgg)
+
+def _fakeg(p, m, k, system, msgs, **kw):
+    return type("R", (), {"ok": True, "truncated": False, "input_tokens": 1, "output_tokens": 1,
+                          "text": _fm.answer(system, msgs[0]["content"])})()
+_agent_mod.ask = _fakeg
+with _tf.TemporaryDirectory() as _gd:
+    groot = _P(_gd)
+    gag = _agent_mod.Agent.__new__(_agent_mod.Agent)
+    gbase = {"stage": "build", "attempt": 1, "lap": 1, "version_code": "v1", "version_title": "П", "version_goal": "",
+             "title": "Т", "passport_md": "", "sources_md": "", "design_text": _fm.answer("[[stage:design]]", ""),
+             "assets": [], "provider": "", "model": "", "api_key": "", "sounds": [], "textures": [], "root": str(groot),
+             "feedback": "", "errors": [], "godot_connected": False, "game_info": {}}
+    g1 = gag._build(dict(gbase))
+    ok(g1.then == "wait" and _sgt.pending_kind(groot) == "characters", "стоп 1: будівництво спиняється на Персонажах")
+    _nlv = len((__import__("haviton.bridge.level_view", fromlist=["x"]).load_levels(groot / "godot")))
+    ok(_nlv >= 1, "до зупинки рівні вже збудовані (є що показати)")
+    _sgt.approve(groot, "characters")
+    g2 = gag._build(dict(gbase))
+    ok(g2.then == "wait" and _sgt.pending_kind(groot) == "map", "стоп 2: після Персонажів — Карта")
+    # ручна правка карти переживає відновлення (агент не перебудовує, доки зупинки відкриті)
+    _lvp = groot / "godot" / "haviton" / "level.json"
+    _doc = _json.loads(_lvp.read_text(encoding="utf-8"))
+    _doc["levels"][0]["objects"][0]["position"] = [9.0, 0.5, 9.0]
+    _lvp.write_text(_json.dumps(_doc, ensure_ascii=False), encoding="utf-8")
+    g2b = gag._build(dict(gbase))
+    _doc2 = _json.loads(_lvp.read_text(encoding="utf-8"))
+    ok(g2b.then == "wait" and _doc2["levels"][0]["objects"][0]["position"] == [9.0, 0.5, 9.0],
+       "правка карти не затирається при відновленні зупинки")
+    _sgt.approve(groot, "map")
+    g3 = gag._build(dict(gbase))
+    ok(g3.then == "next" and not _sgt.state(groot).get("open"), "після двох підтверджень — далі до «Перевірки»")
+    _doc3 = _json.loads(_lvp.read_text(encoding="utf-8"))
+    ok(_doc3["levels"][0]["objects"][0]["position"] == [9.0, 0.5, 9.0], "правка карти збережена й після завершення зупинок")
+    # перемикач вимкнено — зупинок немає
+    _cfgg["stop_at_stages"] = False; config.save(_cfgg)
+    with _tf.TemporaryDirectory() as _gd2:
+        g0 = gag._build(dict(gbase, root=str(_P(_gd2))))
+        ok(g0.then == "next", "перемикач «Зупинятись на етапах» вимкнено — будівництво не спиняється")
+_cfgg["stop_at_stages"] = False; _cfgg["stop_characters"] = False; _cfgg["stop_map"] = False; config.save(_cfgg)
+
+# --- правки персонажа в розмові з агентом (char_edit) ---
+from haviton.core import char_edit as _ce
+with _tf.TemporaryDirectory() as _cd:
+    croot = _P(_cd)
+    (croot / "godot" / "haviton").mkdir(parents=True)
+    _lvl = {"levels": [{"chapter": 1, "objects": [
+        {"id": "vovk", "role": "enemy", "shape": "character", "color": "#333333", "size": [1, 1.6, 1], "name": "Вовк"},
+        {"id": "kolobok", "role": "player", "shape": "sphere", "color": "#e8b04b", "size": [0.5, 0.5, 0.5]},
+        {"id": "pich", "role": "obstacle", "shape": "box"}]}]}
+    (croot / "godot" / "haviton" / "level.json").write_text(_json.dumps(_lvl), encoding="utf-8")
+    chs = _ce.characters(croot)
+    ok([c["id"] for c in chs] == ["vovk", "kolobok"], f"персонажі гри (без obstacle): {[c['id'] for c in chs]}")
+    ok(_ce.parse_edit('{"color":"#808080","size":[1.5,2.4,1.5],"kind":"Wolf!","note":"більший сірий вовк"}')
+       == {"color": "#808080", "size": [1.5, 2.4, 1.5], "kind": "wolf", "note": "більший сірий вовк"},
+       "розбір правки: колір, розмір, вид очищені")
+    ok(_ce.parse_edit("нема json") == {} and _ce.parse_edit('{"color":"сірий"}') == {}, "сміття у правці відкидається")
+    msg = _ce.apply_edit(croot, "vovk", {"color": "#808080", "size": [1.5, 2.4, 1.5], "note": "сірий великий"})
+    _lvl2 = _json.loads((croot / "godot" / "haviton" / "level.json").read_text(encoding="utf-8"))
+    _v = _lvl2["levels"][0]["objects"][0]
+    ok(_v["color"] == "#808080" and _v["size"] == [1.5, 2.4, 1.5] and "сірий" in msg, "правку накладено на модель у level.json")
+    ok(_ce.load_appearance(croot).get("1|vovk", {}).get("color") == "#808080", "правка вигляду збережена для наступних кіл")
+    ok("вигляд персонажа" in _ce.edit_prompt(chs[0], "зроби більшим і сірішим").lower()
+       or "персонаж" in _ce.edit_prompt(chs[0], "x").lower(), "є підказка для агента")
 
 # Майстерня отримує ескіз: у завданні ШІ — SVG, у перевірці оком — спершу ескіз
 _seen_task: dict = {}
@@ -1935,7 +2013,8 @@ ok("def _show_scenario" in _bd and "def _set_scenes" in _bd and "scen_btn.clicke
 
 # --- зупинка «Характеристика»: вікно спливає само на етапі дизайну ---
 _mw = Path("haviton/ui/main_window.py").read_text(encoding="utf-8")
-ok("def _maybe_design_gate" in _mw and "QTimer.singleShot(0, self.open_bible)" in _mw, "авто-відкриття вікна характеристики на зупинці")
+ok("def _maybe_design_gate" in _mw and "self.open_characters if kind == \"characters\" else self.open_map" in _mw,
+   "авто-відкриття вікна Персонажів/Карти на зупинці")
 ok('self.act_stop_stages' in _mw and '"stop_at_stages"' in _mw, "перемикач «Зупинятись на етапах»")
 ok("self._maybe_design_gate(run)" in _mw, "зупинка підключена до оновлення панелі агента")
 

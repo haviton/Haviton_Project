@@ -314,6 +314,10 @@ class DecisionCard(QFrame):
     build_game = Signal()             # гру завершено: «📦 Зібрати гру»
     approve_bible = Signal()
     keep_paused = Signal()
+    open_characters = Signal()        # зупинка 1: вікно перегляду/правок персонажів
+    approve_characters = Signal()     # «✓ Персонажі готові»
+    open_map = Signal()               # зупинка 2: вікно карти (розміщення об'єктів)
+    approve_map = Signal()            # «✓ Карта готова»
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -387,8 +391,12 @@ class DecisionCard(QFrame):
         elif run.status == WAITING and stage and stage.id == "build":
             mode = "resources"
             try:
+                from ..core import stage_gate as _sg
                 from ..core import world_preview as wp
-                if getattr(run, "root", None) and wp.load_state(run.root).get("status") == "pending":
+                gk = _sg.pending_kind(run.root) if getattr(run, "root", None) else ""
+                if gk:                                   # зупинки наприкінці будівництва: Персонажі / Карта
+                    mode = gk
+                elif getattr(run, "root", None) and wp.load_state(run.root).get("status") == "pending":
                     mode = "preview"
             except Exception:  # noqa: BLE001
                 pass
@@ -436,6 +444,23 @@ class DecisionCard(QFrame):
             self.from_idea.hide()
             self.b1.setText("📋 Відкрити характеристику")
             self.b2.setText("✓ Затвердити як є")
+        elif mode == "characters":
+            self.title.setText("👤  Зупинка 1: персонажі")
+            self.text.setText("Розділ збудовано. Перегляньте персонажів у живому вікні: виберіть зі списку, "
+                              "подивіться модель, у розмові з агентом поправте вигляд і збережіть. Коли готові — "
+                              "агент піде до карти.")
+            self.feedback.hide()
+            self.from_idea.hide()
+            self.b1.setText("👤 Відкрити персонажів")
+            self.b2.setText("✓ Персонажі готові")
+        elif mode == "map":
+            self.title.setText("🗺  Зупинка 2: карта")
+            self.text.setText("Перегляньте розміщення об'єктів у живому вікні: перетягуйте, додавайте й прибирайте. "
+                              "Видно, що берете й куди ставите. Коли готові — агент піде до «Перевірки».")
+            self.feedback.hide()
+            self.from_idea.hide()
+            self.b1.setText("🗺 Відкрити карту")
+            self.b2.setText("✓ Карта готова")
         elif mode == "resources":
             self.title.setText("🎨  Виберіть ресурси для гри")
             self.text.setText("Перед будівництвом агент знайшов варіанти текстур, моделей, музики, звуків і неба "
@@ -559,6 +584,10 @@ class DecisionCard(QFrame):
             self.open_preview.emit()
         elif self.mode == "bible":
             self.open_bible.emit()
+        elif self.mode == "characters":
+            self.open_characters.emit()
+        elif self.mode == "map":
+            self.open_map.emit()
         elif self.mode == "done":
             if txt:
                 self.send_back.emit(txt, self.from_idea.isChecked())
@@ -586,6 +615,10 @@ class DecisionCard(QFrame):
             self.approve_preview.emit()
         elif self.mode == "bible":
             self.approve_bible.emit()
+        elif self.mode == "characters":
+            self.approve_characters.emit()
+        elif self.mode == "map":
+            self.approve_map.emit()
         else:
             self.open_passport.emit()
 

@@ -481,8 +481,22 @@ if godot_exe:
 
     # Зупинка «Характеристика»: перемикач є, метод не падає.
     assert hasattr(win, "act_stop_stages") and win.act_stop_stages.isCheckable(), "перемикач «Зупинятись на етапах» у меню"
-    win._design_gate_shown = True
+    win._stage_gate_shown = "characters"
     win._maybe_design_gate(win.orc.corridor)  # з прапорцем — тихо, без модального вікна
+    # Дві зупинки: методи вікон, сигнали картки й самі вікна конструюються.
+    assert all(callable(getattr(win, m, None)) for m in
+               ("open_characters", "approve_characters", "open_map", "approve_map")), "методи зупинок Персонажі/Карта"
+    _dc = win.overview.decision
+    assert all(hasattr(_dc, s) for s in ("open_characters", "approve_characters", "open_map", "approve_map")), \
+        "сигнали картки для зупинок"
+    from haviton.ui.map_dialog import MapDialog as _MapDlg
+    from haviton.ui.characters_dialog import CharactersDialog as _ChDlg
+    _md = _MapDlg(win.orc)
+    assert _md.btn_del and _md.btn_move and _md.btn_add and _md.btn_confirm.text().startswith("✓"), "вікно Карти: кнопки"
+    _md.close()
+    _chd = _ChDlg(win.orc, win.agent)
+    assert _chd.btn_send and _chd.msg is not None and _chd.btn_confirm.text().startswith("✓"), "вікно Персонажів: розмова з агентом"
+    _chd.close()
     _s0 = _bd["scenes"][0]["id"]
     bdlg._move_scene(_s0, 1)
     assert bdlg.b["scenes"][0]["place"] == "Стежка", "сценарій: зміна порядку сцен"

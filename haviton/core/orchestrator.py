@@ -341,6 +341,45 @@ class Orchestrator:
         self.corridor.log("human", f"✋ Ви пересунули «{oid}» у рівні {level_index + 1} → {new} — агент це збереже")
         return f"✋ «{oid}» пересунуто → {new}"
 
+    def delete_object(self, level_index: int, oid: str) -> str:
+        """Людина прибрала об'єкт у «Карті»: прибираємо з рівня й позначаємо в design/manual_removed.json,
+        щоб агент не повертав його в наступних колах."""
+        import json as _json
+        from . import safe_io
+        if not self.project or not oid:
+            return ""
+        path = self.project.root / "godot" / "haviton" / "level.json"
+        try:
+            doc = _json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return "Рівня ще немає"
+        levels = doc.get("levels") or [{"objects": doc.get("objects", []), "chapter": 1}]
+        if not 0 <= level_index < len(levels):
+            return ""
+        lv = levels[level_index]
+        objs = lv.get("objects", [])
+        keep = [o for o in objs if str(o.get("id")) != oid]
+        if len(keep) == len(objs):
+            return f"Об'єкт {oid} не знайдено в рівні"
+        lv["objects"] = keep
+        if doc.get("levels"):
+            doc["objects"] = doc["levels"][0].get("objects", [])
+        safe_io.write_text(path, _json.dumps(doc, ensure_ascii=False, indent=2))
+        rm_path = self.project.root / "design" / "manual_removed.json"
+        try:
+            removed = _json.loads(rm_path.read_text(encoding="utf-8"))
+            if not isinstance(removed, list):
+                removed = []
+        except (OSError, ValueError):
+            removed = []
+        tag = f"{int(lv.get('chapter', 1))}|{oid}"
+        if tag not in removed:
+            removed.append(tag)
+        rm_path.parent.mkdir(parents=True, exist_ok=True)
+        rm_path.write_text(_json.dumps(removed, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.corridor.log("human", f"➖ Ви прибрали «{oid}» з рівня {level_index + 1} — агент більше його не ставитиме")
+        return f"➖ «{oid}» прибрано"
+
     def compare_version(self, commit: str) -> str:
         problem = self._git_ready()
         return problem or self.connector("git").compare(self.project.root, commit)

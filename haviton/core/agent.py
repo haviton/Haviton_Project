@@ -858,8 +858,11 @@ class Agent:
         if b and b["status"] in (bible.APPROVED, bible.SKIPPED):
             return None
         if b and b["status"] == bible.DRAFT:
-            return StepResult("wait", [("human", "📋 Характеристика гри чекає на вас — «Відкрити характеристику» "
-                                                 "на «Огляді»: перевірте розділи, персонажів, об'єкти й ескізи")])
+            if self._stop_char():
+                return StepResult("wait", [("human", "📋 Характеристика гри чекає на вас — «Відкрити характеристику» "
+                                                     "на «Огляді»: перевірте розділи, персонажів, об'єкти й ескізи")])
+            bible.approve(root)          # зупинку на характеристиці вимкнено — перегляд буде на зупинці «Персонажі»
+            return None
         if str(s.get("provider", "")).startswith("Тест"):
             bible.skip(root, "test")              # тестовий режим без ШІ — характеристику не складаємо
             return None
@@ -887,11 +890,26 @@ class Agent:
         draft["source"] = "book" if s.get("story_md", "").strip() else "passport"
         draft["style"] = str(pv.get("visual_style") or "")
         bible.save(root, draft)
-        return StepResult("wait", [("ai", "📋 Агент склав характеристику гри: " + bible.summary(draft)
-                                          + (" — з книги" if draft["source"] == "book" else " — за паспортом")),
-                                   ("human", "Відкрийте «Характеристику гри»: поправте описи, подивіться ескізи "
-                                             "персонажів і об'єктів (↻ новий ескіз, ✓ прийняти) і натисніть "
-                                             "«Затвердити характеристику».")], tokens=tokens)
+        src = " — з книги" if draft["source"] == "book" else " — за паспортом"
+        if self._stop_char():
+            return StepResult("wait", [("ai", "📋 Агент склав характеристику гри: " + bible.summary(draft) + src),
+                                       ("human", "Відкрийте «Характеристику гри»: поправте описи, подивіться ескізи "
+                                                 "персонажів і об'єктів (↻ новий ескіз, ✓ прийняти) і натисніть "
+                                                 "«Затвердити характеристику».")], tokens=tokens)
+        bible.approve(root)              # зупинок рівно дві (Персонажі, Карта) — характеристику не спиняємо
+        self._say("📋 Характеристику гри складено — перегляд і правки будуть на зупинці «Персонажі»")
+        if not s.get("chapters"):
+            res = self._plan_chapters(s)
+            res.tokens = (res.tokens[0] + tokens[0], res.tokens[1] + tokens[1])
+            return res
+        return StepResult("next", [("ai", "📋 Характеристику гри складено: " + bible.summary(draft) + src),
+                                   ("ok", "Паспорт гри затверджено — переходжу до дизайну")], tokens=tokens)
+
+    @staticmethod
+    def _stop_char() -> bool:
+        """Чи спинятись на «Характеристиці» (типово ні — зупинок рівно дві: Персонажі та Карта)."""
+        from . import config
+        return bool(config.load().get("stop_characteristics", False))
 
     def _plan_chapters(self, s: dict) -> StepResult:
         """Гра без джерел задуму: агент сам ділить її на розділи за паспортом і записує в design/story.md."""
@@ -2054,14 +2072,44 @@ class Agent:
             path.write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
         return log
 
+    def _gate_stamp(self, s: dict) -> str:
+        """Мітка зупинок: та сама, доки будуємо цей розділ на цьому колі (переживає перерви й відновлення)."""
+        return f"{s.get('design_file', '')}|розділ {s.get('chapter', 1)}|коло {s.get('lap', 1)}"
+
+    def _stage_msg(self, kind: str) -> tuple[str, str]:
+        if kind == "characters":
+            return ("human", "👤 Персонажі: перегляньте й поправте моделі — «Відкрити персонажів» на «Огляді»")
+        return ("human", "🗺 Карта: перевірте й поправте розміщення об'єктів — «Відкрити карту» на «Огляді»")
+
+    def _stage_scene(self, s: dict) -> tuple[list[dict], list[str]]:
+        """Збережена сцена для вікна зупинки: команди показу першого рівня + наявні скрипти."""
+        from ..bridge.level_view import load_levels, view_commands
+        godot_dir = Path(s["root"]) / "godot"
+        levels = load_levels(godot_dir)
+        cmds = view_commands(levels[0], godot_dir) if levels else [{"cmd": "clear"}]
+        scripts = sorted(p.relative_to(godot_dir).as_posix() for p in (godot_dir / "scripts").glob("*.gd")) \
+            if (godot_dir / "scripts").exists() else []
+        return cmds, scripts
+
     def _build(self, s: dict) -> StepResult:
+        from . import stage_gate
+        root = Path(s["root"])
+        gstamp = self._gate_stamp(s)
+        gst = stage_gate.state(root)
+        if gst.get("open") and gst.get("stamp") == gstamp:   # зупинки відкрито — не перебудовуємо, лише чекаємо/завершуємо
+            kind = stage_gate.pending_kind(root, gstamp)
+            cmds, scripts = self._stage_scene(s)
+            if kind:
+                return StepResult("wait", [self._stage_msg(kind)], godot=cmds, scripts=scripts)
+            stage_gate.close(root)
+            return StepResult("next", [("ok", "Перегляд персонажів і карти завершено — переходжу до «Перевірки»")],
+                              godot=cmds, scripts=scripts)
         waiting = self._resources_wait(s)        # людина хоче вибрати ресурси сама — спершу вітрина
         if waiting is not None:
             return waiting
         waiting = self._preview_wait(s)          # потім — пробний кадр світу з цих самих файлів, на затвердження
         if waiting is not None:
             return waiting
-        root = Path(s["root"])
         godot_dir = root / "godot"
         from ..bridge.godot_files import ensure_viewer
         from ..bridge.level_view import load_levels, view_commands
@@ -2095,6 +2143,15 @@ class Agent:
             manual = json.loads((Path(s["root"]) / "design" / "manual_edits.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             manual = {}
+        try:
+            removed = set(json.loads((Path(s["root"]) / "design" / "manual_removed.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            removed = set()
+        try:
+            appearance = json.loads((Path(s["root"]) / "design" / "manual_appearance.json").read_text(encoding="utf-8"))
+            appearance = appearance if isinstance(appearance, dict) else {}
+        except (OSError, ValueError):
+            appearance = {}
         mine_edits = {k.split("|", 1)[1]: v for k, v in manual.items() if k.split("|", 1)[0] == str(chapter)}
         base = self._build_prompt(s)
         if s["feedback"]:
@@ -2164,12 +2221,17 @@ class Agent:
                                   errors=[f"рівень {offset + li}: {x}" for x in blocked[:8]], tokens=(tin, tout))
             scripts += [x for x in new_scripts if x not in scripts]
             objects, roles, _view = self._objects(s, data, godot_dir, sorted(set(existing) | set(scripts)))
+            if removed:                            # об'єкти, які людина прибрала в «Карті», — не повертаємо
+                objects = [o for o in objects if f"{chapter}|{o.get('id')}" not in removed]
             for k, v in roles.items():
                 roles_total[k] = roles_total.get(k, 0) + v
             for o in objects:                      # позиції, які людина виставила руками в «Сцені», — святе
                 key = f"{chapter}|{o.get('id')}"
-                if key in manual and isinstance(o.get("position"), list):
+                if key in manual and isinstance(manual.get(key), list) and isinstance(o.get("position"), list):
                     o["position"] = list(manual[key])
+                if key in appearance and isinstance(appearance.get(key), dict):   # вигляд, який людина поправила на зупинці «Персонажі»
+                    o.update({k: v for k, v in appearance[key].items()
+                              if k in ("color", "kind", "shape", "name", "size")})
             lvl = {"title": str(data.get("title") or (old or {}).get("title") or level_name(desc, li))[:60],
                    "chapter": chapter, "chapter_title": s.get("version_title", ""), "stamp": stamp, "objects": objects}
             sky_raw = str(data.get("sky", "") or (old or {}).get("sky", ""))
@@ -2288,6 +2350,15 @@ class Agent:
             log.append(("scope", big))
         if not s["godot_connected"]:
             log.append(("info", "Godot не на зв'язку — сцену покажу, щойно він запуститься"))
+        from . import config as _cfg
+        c = _cfg.load()
+        kinds = tuple(k for k in stage_gate.KINDS if c.get(f"stop_{k}", True))
+        if c.get("stop_at_stages", True) and kinds:      # зупинки для перегляду наприкінці будівництва
+            stage_gate.open_gate(root, gstamp, kinds)
+            kind = stage_gate.pending_kind(root, gstamp)
+            if kind:
+                return StepResult("wait", log + [self._stage_msg(kind)], godot=cmds, tokens=(tin, tout),
+                                  scripts=scripts or existing)
         return StepResult("next", log, godot=cmds, tokens=(tin, tout), scripts=scripts or existing)
 
     @staticmethod
