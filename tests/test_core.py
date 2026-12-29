@@ -1740,6 +1740,30 @@ with _tf.TemporaryDirectory() as _cd:
     ok("вигляд персонажа" in _ce.edit_prompt(chs[0], "зроби більшим і сірішим").lower()
        or "персонаж" in _ce.edit_prompt(chs[0], "x").lower(), "є підказка для агента")
 
+# --- вигляд за описом (appearance): запас на першу збірку ---
+from haviton.core import appearance as _ap
+ok(_ap.color_for({"name": "Сірий вовк"}) == "#8a8d93", "колір зі слова «сірий»")
+ok(_ap.color_for({"name": "руда лисиця"}) == "#c8702f", "колір зі слова «рудий»")
+ok(_ap.color_for({"name": "Вовк", "kind": "wolf"}) == "#7d7f86", "колір за видом тварини, коли слова нема")
+ok(_ap.color_for({"name": "ящик"}) == "", "нема підказки — нема кольору")
+ok(_ap.color_for({"name": "сірий", "color": "#123456"}) == "#8a8d93" and _ap.has_color({"color": "#123456"}),
+   "власний колір ШІ має пріоритет (застосовується лише коли свого нема)")
+ok(_ap.size_mul({"name": "великий ведмідь"}) == 1.4 and _ap.size_mul({"name": "маленька мишка"}) == 0.6
+   and _ap.size_mul({"name": "вовк"}) == 1.0, "множник розміру: великий 1.4, малий 0.6, звичайний 1.0")
+ok(not _ap.has_size({}) and _ap.has_size({"size": [1, 2, 1]}), "has_size бачить заданий розмір")
+# інтеграція: описаний об'єкт без кольору/розміру отримує їх; із власними — лишаються
+with _tf.TemporaryDirectory() as _apd:
+    _apr = _P(_apd); (_apr / "godot").mkdir(parents=True)
+    _apag = _agent_mod.Agent.__new__(_agent_mod.Agent)
+    _aps = {"root": str(_apr), "chapter": 1}
+    _lv, _roles, _view = _apag._objects(_aps, {"objects": [
+        {"id": "vovk", "role": "enemy", "shape": "box", "name": "Великий сірий вовк"},
+        {"id": "box1", "role": "obstacle", "shape": "box", "color": "#112233", "size": [2, 2, 2]}]}, _apr / "godot", [])
+    _wolf = next(o for o in _lv if o["id"] == "vovk")
+    _box = next(o for o in _lv if o["id"] == "box1")
+    ok(_wolf.get("color") == "#8a8d93" and _wolf["size"][1] == 1.4, f"описаний вовк: сірий і більший ({_wolf.get('color')}, {_wolf['size']})")
+    ok(_box.get("color") == "#112233" and _box["size"] == [2, 2, 2], "об'єкт із власним кольором/розміром не змінено")
+
 # Майстерня отримує ескіз: у завданні ШІ — SVG, у перевірці оком — спершу ескіз
 _seen_task: dict = {}
 _ws_b = __import__("haviton.core.workshop", fromlist=["x"])

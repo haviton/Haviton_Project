@@ -2530,6 +2530,9 @@ class Agent:
             role = str(o.get("role", "obstacle")).lower()
             role = role if role in ROLES else "obstacle"
             extra = {"role": role}
+            from . import appearance            # вигляд за описом — лише коли ШІ не задав
+            app_color = "" if appearance.has_color(o) else appearance.color_for(o)
+            app_mul = 1.0 if appearance.has_size(o) else appearance.size_mul(o)
             if o.get("patrol"):
                 extra["patrol"] = [float(v) for v in list(o["patrol"])[:3]]
             if o.get("speed"):
@@ -2590,7 +2593,7 @@ class Agent:
                     view.append({"cmd": "spawn_model", "id": oid, "path": str(inner), "position": pos})
                     asz = [max(0.05, float(v)) for v in (o.get("size") or [])[:3]]
                     if len(asz) < 3:
-                        hh = ROLE_HEIGHT.get(role, 1.0)
+                        hh = ROLE_HEIGHT.get(role, 1.0) * app_mul    # «великий»/«маленький» — коли ШІ розміру не дав
                         asz = [hh * 0.6, hh, hh * 0.6]
                     lim = HEIGHT_LIMITS.get(role)
                     if lim and not lim[0] <= asz[1] <= lim[1]:     # дід вищий за хату — не буває
@@ -2614,10 +2617,15 @@ class Agent:
                 shape = "animal"
                 extra["kind"] = animal_kind(str(o.get("name", ""))) or "rabbit"
             shape = shape if shape in SHAPES else "box"
-            size = [max(0.02, float(v)) for v in (o.get("size") or [1, 1, 1])[:3]]
+            if o.get("size"):
+                size = [max(0.02, float(v)) for v in list(o["size"])[:3]]
+            else:
+                size = [round(1.0 * app_mul, 3)] * 3    # «великий вовк» більший, «мишка» менша, коли розміру не задано
             while len(size) < 3:
-                size.append(1.0)
+                size.append(size[-1] if size else 1.0)
             color = str(o.get("color") or "")
+            if not color:
+                color = app_color                       # «сірий», «рудий» зі слів, інакше колір за видом тварини
             if not color and shape not in PROPS and role not in ("terrain", "water"):
                 color = "#9aa0aa"
             if role == "terrain":
