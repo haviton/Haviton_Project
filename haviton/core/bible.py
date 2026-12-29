@@ -64,6 +64,21 @@ def is_pending(root) -> bool:
     return status(root) == DRAFT
 
 
+def scenario_pending(root) -> bool:
+    """Характеристику затверджено, сцени є, але кольоровий сценарій ще не підтверджено."""
+    b = load(root)
+    if not b or b.get("status") != APPROVED:
+        return False
+    return bool(b.get("scenes")) and not b.get("scenario_confirmed")
+
+
+def confirm_scenario(root) -> None:
+    b = load(root)
+    if b:
+        b["scenario_confirmed"] = True
+        save(root, b)
+
+
 # ---------------------------------------------------------------- дані
 def _s(v, n: int = 600) -> str:
     return re.sub(r"\s+", " ", str(v or "")).strip()[:n]
@@ -130,7 +145,8 @@ def new_entry(section: str, name: str = "", desc: str = "") -> dict:
 
 def normalize(b: dict) -> dict:
     out = {"status": b.get("status", DRAFT) if b.get("status") in (DRAFT, APPROVED, SKIPPED) else DRAFT,
-           "source": _s(b.get("source", ""), 20), "style": _s(b.get("style", ""), 200)}
+           "source": _s(b.get("source", ""), 20), "style": _s(b.get("style", ""), 200),
+           "scenario_confirmed": bool(b.get("scenario_confirmed"))}   # підтвердження кольорового сценарію має жити між збереженнями
     for sec, _t in SECTIONS:
         rows = []
         for raw in (b.get(sec) or [])[:LIMITS[sec]]:

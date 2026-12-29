@@ -824,9 +824,12 @@ class Agent:
             return StepResult("next", [("ok", f"Розділ {s['chapter']} «{s['version_title']}»: загальне (паспорт, меню, "
                                               f"налаштування, власник) уже є — беру сюжет розділу: {s['version_goal']}")])
         if s["passport_approved"]:
-            ch = self._characteristics(s)        # «Характеристика гри»: розробник бачить і править усе до будівництва
+            ch = self._characteristics(s)        # зупинка 1 «Характеристика»: розробник бачить і править усе до будівництва
             if ch is not None:
                 return ch
+            sc = self._scenario_gate(s)          # зупинка 2 «Сценарій» (кольоровий) — одразу після характеристики
+            if sc is not None:
+                return sc
             if not s.get("chapters"):            # сюжету з розділами немає (без джерел) — ділимо гру самі
                 return self._plan_chapters(s)
             return StepResult("next", [("ok", "Паспорт гри затверджено — переходжу до дизайну")])
@@ -907,9 +910,20 @@ class Agent:
 
     @staticmethod
     def _stop_char() -> bool:
-        """Чи спинятись на «Характеристиці» (типово ні — зупинок рівно дві: Персонажі та Карта)."""
+        """Чи спинятись на «Характеристиці». Усі зупинки під одним перемикачем «Зупинятись на етапах»."""
         from . import config
-        return bool(config.load().get("stop_characteristics", False))
+        return bool(config.load().get("stop_at_stages", True))
+
+    def _scenario_gate(self, s: dict) -> StepResult | None:
+        """Зупинка «Сценарій»: після характеристики показуємо кольоровий сценарій на підтвердження."""
+        from . import bible, config
+        if not config.load().get("stop_at_stages", True):
+            return None
+        root = Path(s["root"])
+        if not bible.scenario_pending(root):
+            return None
+        return StepResult("wait", [("human", "📜 Сценарій (кольоровий) чекає — «Відкрити сценарій» на «Огляді»: "
+                                             "🔵 опис · 🟢 подія · 🔴 діалог. Перегляньте, за потреби виправте й підтвердіть.")])
 
     def _plan_chapters(self, s: dict) -> StepResult:
         """Гра без джерел задуму: агент сам ділить її на розділи за паспортом і записує в design/story.md."""

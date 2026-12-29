@@ -489,6 +489,12 @@ if godot_exe:
     _dc = win.overview.decision
     assert all(hasattr(_dc, s) for s in ("open_characters", "approve_characters", "open_map", "approve_map")), \
         "сигнали картки для зупинок"
+    assert all(callable(getattr(win, m, None)) for m in ("open_scenario", "approve_scenario")), "методи зупинки Сценарій"
+    assert all(hasattr(_dc, s) for s in ("open_scenario", "approve_scenario")), "сигнали картки для сценарію"
+    from haviton.ui.scenario_dialog import ScenarioDialog as _ScDlg
+    _scd = _ScDlg(win.orc)
+    assert _scd.b_confirm.text().startswith("✓") and _scd.view is not None, "вікно Сценарію: кольоровий перегляд і підтвердження"
+    _scd.close()
     from haviton.ui.map_dialog import MapDialog as _MapDlg
     from haviton.ui.characters_dialog import CharactersDialog as _ChDlg
     _md = _MapDlg(win.orc)

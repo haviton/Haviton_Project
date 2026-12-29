@@ -245,6 +245,8 @@ class MainWindow(QMainWindow):
         d.play_game.connect(lambda: self.tabs.setCurrentWidget(self.game_tab))
         d.build_game.connect(self.build_game)
         d.approve_bible.connect(self.approve_bible)
+        d.open_scenario.connect(self.open_scenario)
+        d.approve_scenario.connect(self.approve_scenario)
         d.open_characters.connect(self.open_characters)
         d.approve_characters.connect(self.approve_characters)
         d.open_map.connect(self.open_map)
@@ -1378,19 +1380,27 @@ class MainWindow(QMainWindow):
         self._maybe_design_gate(run)
 
     def _maybe_design_gate(self, run):
-        """Зупинки «Персонажі» та «Карта»: наприкінці будівництва вікно огляду спливає само (якщо увімкнено)."""
-        from ..core import stage_gate
+        """Чотири зупинки спливають самі (якщо увімкнено): Характеристика → Сценарій → Персонажі → Карта."""
+        from ..core import bible, stage_gate
         root = getattr(run, "root", None)
-        kind = stage_gate.pending_kind(root) if root else ""
-        if not kind or self.agent.busy or not self._auto_on("stop_at_stages"):
-            if not kind:
-                self._stage_gate_shown = ""       # зупинок нема — дозволити наступне авто-відкриття
+        kind = ""
+        if root and not self.agent.busy and self._auto_on("stop_at_stages"):
+            if bible.is_pending(root):
+                kind = "bible"
+            elif bible.scenario_pending(root):
+                kind = "scenario"
+            else:
+                kind = stage_gate.pending_kind(root)      # "characters" | "map" | ""
+        if not kind:
+            self._stage_gate_shown = ""                   # зупинок нема — дозволити наступне авто-відкриття
             return
         if getattr(self, "_stage_gate_shown", "") == kind:
             return
-        self._stage_gate_shown = kind             # спливаємо лише раз на цю зупинку
+        self._stage_gate_shown = kind                     # спливаємо лише раз на цю зупинку
+        opener = {"bible": self.open_bible, "scenario": self.open_scenario,
+                  "characters": self.open_characters, "map": self.open_map}[kind]
         from PySide6.QtCore import QTimer
-        QTimer.singleShot(0, self.open_characters if kind == "characters" else self.open_map)
+        QTimer.singleShot(0, opener)
 
     def approve_passport_and_continue(self):
         p = self.orc.passport
@@ -1784,6 +1794,32 @@ class MainWindow(QMainWindow):
         self.agent_log.appendPlainText(text)
         if run.status == WAITING and run.current() and run.current().id == "idea":
             run.log("human", text.lstrip("👤 "))
+            run.set_status(PAUSED)
+            self.agent.start()
+        self.refresh_all()
+
+    # ------------------------------------------------- зупинка: Сценарій (кольоровий)
+    def open_scenario(self):
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу відкрийте гру.")
+            return
+        from .scenario_dialog import ScenarioDialog
+        dlg = ScenarioDialog(self.orc, self, log=self._append_log)
+        done = dlg.exec()
+        if done and getattr(dlg, "confirmed", False):
+            self.approve_scenario()
+        else:
+            self.refresh_all()
+
+    def approve_scenario(self):
+        if not self.orc.project:
+            return
+        from ..core import bible
+        from ..core.corridor import PAUSED, WAITING
+        bible.confirm_scenario(self.orc.project.root)
+        run = self.orc.corridor
+        self.agent_log.appendPlainText("👤 Сценарій підтверджено — агент продовжує")
+        if run.status == WAITING and run.current() and run.current().id == "idea":
             run.set_status(PAUSED)
             self.agent.start()
         self.refresh_all()

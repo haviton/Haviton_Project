@@ -314,6 +314,8 @@ class DecisionCard(QFrame):
     build_game = Signal()             # гру завершено: «📦 Зібрати гру»
     approve_bible = Signal()
     keep_paused = Signal()
+    open_scenario = Signal()          # зупинка «Сценарій»: кольорове вікно
+    approve_scenario = Signal()       # «✓ Сценарій готовий»
     open_characters = Signal()        # зупинка 1: вікно перегляду/правок персонажів
     approve_characters = Signal()     # «✓ Персонажі готові»
     open_map = Signal()               # зупинка 2: вікно карти (розміщення об'єктів)
@@ -384,6 +386,8 @@ class DecisionCard(QFrame):
                 from ..core import bible
                 if getattr(run, "root", None) and bible.is_pending(run.root):
                     mode = "bible"
+                elif getattr(run, "root", None) and bible.scenario_pending(run.root):
+                    mode = "scenario"
             except Exception:  # noqa: BLE001
                 pass
         elif run.status == WAITING and stage and stage.id == "review":
@@ -444,6 +448,15 @@ class DecisionCard(QFrame):
             self.from_idea.hide()
             self.b1.setText("📋 Відкрити характеристику")
             self.b2.setText("✓ Затвердити як є")
+        elif mode == "scenario":
+            self.title.setText("📜  Зупинка: сценарій")
+            self.text.setText("Характеристику затверджено. Перегляньте сценарій по розділах: 🔵 опис сцени, "
+                              "🟢 подія, 🔴 діалог. За потреби виправте (агент перевірить) і підтвердіть — "
+                              "далі агент перейде до будівництва.")
+            self.feedback.hide()
+            self.from_idea.hide()
+            self.b1.setText("📜 Відкрити сценарій")
+            self.b2.setText("✓ Сценарій готовий")
         elif mode == "characters":
             self.title.setText("👤  Зупинка 1: персонажі")
             self.text.setText("Розділ збудовано. Перегляньте персонажів у живому вікні: виберіть зі списку, "
@@ -584,6 +597,8 @@ class DecisionCard(QFrame):
             self.open_preview.emit()
         elif self.mode == "bible":
             self.open_bible.emit()
+        elif self.mode == "scenario":
+            self.open_scenario.emit()
         elif self.mode == "characters":
             self.open_characters.emit()
         elif self.mode == "map":
@@ -615,6 +630,8 @@ class DecisionCard(QFrame):
             self.approve_preview.emit()
         elif self.mode == "bible":
             self.approve_bible.emit()
+        elif self.mode == "scenario":
+            self.approve_scenario.emit()
         elif self.mode == "characters":
             self.approve_characters.emit()
         elif self.mode == "map":

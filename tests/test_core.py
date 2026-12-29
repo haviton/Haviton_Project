@@ -1635,7 +1635,7 @@ _broot2.mkdir(exist_ok=True)
 _old_ask2 = _agent_mod.ask
 _agent_mod.ask = lambda p, m, k, system, msgs, **kw: type("R", (), {"ok": True, "truncated": False,
     "input_tokens": 5, "output_tokens": 7, "text": _draft_json})()
-_cfgc = config.load(); _cfgc["stop_characteristics"] = True; config.save(_cfgc)   # увімкнена зупинка на характеристиці
+_cfgc = config.load(); _cfgc["stop_at_stages"] = True; config.save(_cfgc)   # зупинки увімкнено (вкл. характеристику)
 _s2 = {"stage": "idea", "attempt": 1, "lap": 1, "version_code": "v1", "version_title": "П", "version_goal": "",
        "title": "Колобок", "passport_md": "# Паспорт", "sources_md": "", "rules_md": "", "provider": "Claude (моя підписка)",
        "model": "", "api_key": "", "root": str(_broot2), "passport_approved": True, "chapter": 1,
@@ -1646,8 +1646,8 @@ ok(_r.then == "wait" and _b2["status"] == _bb.DRAFT and _b2["source"] == "passpo
    "після паспорта — чернетка характеристики на затвердження (масштаб «1 рівень» → 1 розділ)")
 ok(_ag2._idea(_s2).then == "wait", "доки не затверджено — агент чекає")
 _bb.approve(_broot2)
-# типово (зупинка на характеристиці вимкнена) — чернетка складається, але агент НЕ спиняється на ній
-_cfgc["stop_characteristics"] = False; config.save(_cfgc)
+# зупинки вимкнено — чернетка складається, але агент НЕ спиняється на характеристиці
+_cfgc["stop_at_stages"] = False; config.save(_cfgc)
 _broot2b = TMP / "bible_game2b"; _broot2b.mkdir(exist_ok=True)
 _r2 = _ag2._idea(dict(_s2, root=str(_broot2b)))
 _b2b = _bb.load(_broot2b)
@@ -1763,6 +1763,27 @@ with _tf.TemporaryDirectory() as _apd:
     _box = next(o for o in _lv if o["id"] == "box1")
     ok(_wolf.get("color") == "#8a8d93" and _wolf["size"][1] == 1.4, f"описаний вовк: сірий і більший ({_wolf.get('color')}, {_wolf['size']})")
     ok(_box.get("color") == "#112233" and _box["size"] == [2, 2, 2], "об'єкт із власним кольором/розміром не змінено")
+
+# --- зупинка «Сценарій» (кольоровий): ворота після характеристики ---
+from haviton.core import bible as _bbl
+_cfgs = config.load(); _cfgs["stop_at_stages"] = True; config.save(_cfgs)
+with _tf.TemporaryDirectory() as _scd:
+    _scr = _P(_scd)
+    _agsc = _agent_mod.Agent.__new__(_agent_mod.Agent)
+    _sst = {"root": str(_scr)}
+    ok(_agsc._scenario_gate(_sst) is None, "нема характеристики — зупинки сценарію нема")
+    _bbl.save(_scr, {"status": _bbl.APPROVED, "chapters": [{"n": 1, "title": "Р"}], "characters": [], "objects": [],
+                     "scenes": [{"chapter": 1, "place": "ліс", "action": "котиться", "who": "Колобок", "lines": []}]})
+    ok(_bbl.scenario_pending(_scr), "сцени є й не підтверджено → зупинка сценарію чекає")
+    _g = _agsc._scenario_gate(_sst)
+    ok(_g is not None and _g.then == "wait", "агент спиняється на сценарії")
+    _bbl.confirm_scenario(_scr)
+    ok(not _bbl.scenario_pending(_scr) and _agsc._scenario_gate(_sst) is None, "після підтвердження сценарію — агент іде далі")
+    _cfgs["stop_at_stages"] = False; config.save(_cfgs)
+    _bbl.save(_scr, {"status": _bbl.APPROVED, "chapters": [{"n": 1}], "characters": [], "objects": [],
+                     "scenes": [{"chapter": 1, "place": "ліс", "action": "к", "who": "К", "lines": []}]})
+    ok(_bbl.scenario_pending(_scr) and _agsc._scenario_gate(_sst) is None, "перемикач вимкнено — зупинки сценарію нема")
+_cfgs["stop_at_stages"] = False; config.save(_cfgs)
 
 # Майстерня отримує ескіз: у завданні ШІ — SVG, у перевірці оком — спершу ескіз
 _seen_task: dict = {}
@@ -2037,8 +2058,9 @@ ok("def _show_scenario" in _bd and "def _set_scenes" in _bd and "scen_btn.clicke
 
 # --- зупинка «Характеристика»: вікно спливає само на етапі дизайну ---
 _mw = Path("haviton/ui/main_window.py").read_text(encoding="utf-8")
-ok("def _maybe_design_gate" in _mw and "self.open_characters if kind == \"characters\" else self.open_map" in _mw,
-   "авто-відкриття вікна Персонажів/Карти на зупинці")
+ok("def _maybe_design_gate" in _mw and '"bible": self.open_bible, "scenario": self.open_scenario' in _mw
+   and '"characters": self.open_characters, "map": self.open_map' in _mw,
+   "авто-відкриття всіх чотирьох зупинок (Характеристика, Сценарій, Персонажі, Карта)")
 ok('self.act_stop_stages' in _mw and '"stop_at_stages"' in _mw, "перемикач «Зупинятись на етапах»")
 ok("self._maybe_design_gate(run)" in _mw, "зупинка підключена до оновлення панелі агента")
 
