@@ -2639,6 +2639,12 @@ class Agent:
                 shape = "animal"
                 extra["kind"] = animal_kind(str(o.get("name", ""))) or "rabbit"
             shape = shape if shape in SHAPES else "box"
+            if shape == "character":            # щоб фігура відповідала героєві (дід, баба, хлопчик…)
+                from . import human
+                feat = human.features(str(o.get("name") or extra.get("name") or oid),
+                                      str(o.get("desc") or o.get("look") or ""), role)
+                if feat:
+                    extra["human"] = feat
             if o.get("size"):
                 size = [max(0.02, float(v)) for v in list(o["size"])[:3]]
             else:

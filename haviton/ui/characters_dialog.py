@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton,
+    QLabel, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton,
 )
 
 from ..core import char_edit
@@ -31,18 +31,19 @@ class CharactersDialog(SceneGateDialog):
         self.who = QLabel("")
         self.who.setWordWrap(True)
         self.side.addWidget(self.who)
-        self.side.addWidget(QLabel("Розмова з агентом про цього персонажа:"))
-        self.talk = QPlainTextEdit()
-        self.talk.setReadOnly(True)
-        self.talk.setFixedHeight(120)
-        self.side.addWidget(self.talk)
-        self.msg = QLineEdit()
-        self.msg.setPlaceholderText("Напр.: зроби більшим і сірішим")
-        self.msg.returnPressed.connect(self._ask_agent)
+        self.side.addWidget(QLabel("✍ Напишіть, що змінити в персонажі:"))
+        self.msg = QPlainTextEdit()               # сюди набирають — велике поле для введення
+        self.msg.setPlaceholderText("Напр.: зроби більшим і сірішим; додай бороду; одягни в сорочку")
+        self.msg.setFixedHeight(80)
         self.side.addWidget(self.msg)
         self.btn_send = QPushButton("✦ Попросити агента")
         self.btn_send.clicked.connect(self._ask_agent)
         self.side.addWidget(self.btn_send)
+        self.side.addWidget(QLabel("Відповіді агента:"))
+        self.talk = QPlainTextEdit()              # тільки для читання — що відповів агент
+        self.talk.setReadOnly(True)
+        self.talk.setFixedHeight(90)
+        self.side.addWidget(self.talk)
         self._fill_chars()
 
     def _fill_chars(self):
@@ -89,7 +90,7 @@ class CharactersDialog(SceneGateDialog):
 
     def _ask_agent(self):
         ch = self._current()
-        text = self.msg.text().strip()
+        text = self.msg.toPlainText().strip()
         if not ch or not text:
             return
         from ..core.ai_client import ask

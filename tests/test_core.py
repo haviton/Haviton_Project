@@ -1785,6 +1785,25 @@ with _tf.TemporaryDirectory() as _scd:
     ok(_bbl.scenario_pending(_scr) and _agsc._scenario_gate(_sst) is None, "перемикач вимкнено — зупинки сценарію нема")
 _cfgs["stop_at_stages"] = False; config.save(_cfgs)
 
+# --- риси людини-персонажа (дід/баба/дитина) з опису ---
+from haviton.core import human as _hu
+_did = _hu.features("Дід")
+ok(_did.get("sex") == "m" and _did.get("age") == "old" and _did.get("beard") is True and _did.get("hair") == "#d9d9d9",
+   f"Дід → старий чоловік із сивою бородою ({_did})")
+_bab = _hu.features("Баба")
+ok(_bab.get("sex") == "f" and _bab.get("age") == "old" and _bab.get("kerchief") is True,
+   f"Баба → стара жінка в хустці ({_bab})")
+ok(_hu.features("Хлопчик").get("age") == "child" and _hu.features("Хлопчик").get("sex") == "m", "хлопчик → дитина, чоловік")
+ok(_hu.features("Вовчик-братик") == {} or "sex" in _hu.features("Вовчик-братик"), "без людських підказок — порожньо чи нейтрально")
+# інтеграція: об'єкт-людина у level отримує риси
+with _tf.TemporaryDirectory() as _hd:
+    _hr = _P(_hd); (_hr / "godot").mkdir(parents=True)
+    _hag = _agent_mod.Agent.__new__(_agent_mod.Agent)
+    _hlv, _hr2, _hv = _hag._objects({"root": str(_hr), "chapter": 1}, {"objects": [
+        {"id": "did", "role": "npc", "shape": "character", "name": "Дід"}]}, _hr / "godot", [])
+    _o = _hlv[0]
+    ok(_o.get("human", {}).get("beard") is True and _o["human"].get("age") == "old", f"фігура Діда несе риси ({_o.get('human')})")
+
 # --- згладження: органічні моделі позначаються smooth, тверді — ні ---
 from haviton.bridge import level_view as _lv
 _cmds = _lv.view_commands({"objects": [
