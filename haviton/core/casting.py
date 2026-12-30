@@ -102,6 +102,30 @@ def animal_of(o: dict) -> str:
     return ""
 
 
+# зріст (висота спини) тварин у метрах — коли ШІ дав розміри людини чи коробки
+TALL = {"rabbit": .5, "wolf": .95, "bear": 1.25, "fox": .65, "cat": .42, "dog": .65, "deer": 1.15, "horse": 1.45, "cow": 1.25, "pig": .7, "sheep": .8, "goat": .8,
+        "mouse": .3, "squirrel": .4, "hedgehog": .35, "frog": .3, "duck": .45, "chicken": .5, "bird": .35}
+
+
+def animal_leads(o: dict) -> bool:
+    """«Вовчик-братик», «Лисичка-сестричка» — звір (перше слово головне); «Мисливець на вовків» — людина."""
+    for key in ("name", "id"):
+        for w in words({key: o.get(key, "")}):
+            if animal_of({"id": w}):
+                return True
+            if is_person({"id": w}):
+                return False
+    return False
+
+
+def _animal_size(o: dict, kind: str) -> None:
+    z, want = _nums(o.get("size"), (1, 1, 1)), TALL.get(kind, .8)
+    if not 0.55 * want <= z[1] <= 1.6 * want and o.get("role") != "boss":
+        p = _nums(o.get("position"), (0, 0, 0))
+        o["size"] = [round(want * .6, 2), want, round(want * 1.4, 2)]
+        o["position"] = [p[0], round(max(p[1] - z[1] / 2, 0) + want / 2, 3), p[2]]
+
+
 def is_person(o: dict) -> bool:
     ws = words(o)
     return any(w == k or (len(k) >= 3 and w.startswith(k)) for w in ws for k in PEOPLE)
@@ -233,13 +257,15 @@ def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None =
                     n += 1
                 continue
             kind = animal_of(o)
-            if kind and (not is_person(o) or shape == "animal"):
+            if kind and (not is_person(o) or shape == "animal" or animal_leads(o)):
                 if shape != "animal" or o.get("kind") != kind or o.get("asset"):
                     _use(o, shape="animal", kind=kind)
+                    o.pop("human", None)
+                    _animal_size(o, kind)
                     _on_ground(o)
                     n += 1
                 continue
-            if is_person(o) or (shape in ("character", "capsule") and role != "decor"):
+            if (is_person(o) and not (kind and animal_leads(o))) or (shape in ("character", "capsule") and role != "decor"):
                 feat = people_features(o, "", world, culture)
                 if shape != "character" or o.get("human") != feat or o.get("asset"):
                     _use(o, shape="character", human=feat)
@@ -631,7 +657,7 @@ class _Carver:
                 return self._put(o, key, self.own[key], z, living)
         if living and has(ws, ("русал", "rusal", "mermaid")):
             return self._put(o, "mermaid", recipes.mermaid(), z, True)
-        if living and (has(ws, ("колоб", "kolob")) or is_person(o)):
+        if living and (has(ws, ("колоб", "kolob")) or animal_leads(o) or (is_person(o) and not recipes.find(ws[:1], True))):
             return False
         if has(ws, ("ніжках", "nizhkakh", "курячих", "kuriachykh")):
             return self._put(o, "chicken_hut", recipes.chicken_hut(), z, False)

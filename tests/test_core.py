@@ -2175,4 +2175,10 @@ _pb = _agent_mod._sculpt_prompt({"title": "Т"}, "рівень", [{"key": "те�
 _ans = _json.loads(_fm.answer("", _pb))
 ok(_sc2.clean(_ans["recipes"]["телескоп"]) is not None, "річ, якої немає в бібліотеці, описує ШІ, а ліпить програма")
 
+_vb = {"title": "Колобок", "objects": [{"id": "vovchyk", "name": "Вовчик-братик", "role": "npc", "shape": "character", "human": {"sex": "m"}, "size": [.6, 1.7, .6], "position": [3, .85, -9]},
+                                    {"id": "mys", "name": "Мисливець на вовків", "role": "npc", "shape": "character", "size": [.6, 1.7, .6], "position": [3, .85, -20]}]}
+_cs.recast(_vb)
+ok(_vb["objects"][0]["shape"] == "animal" and _vb["objects"][0]["kind"] == "wolf" and _vb["objects"][0]["size"][1] < 1.2, "Вовчик-братик — вовк, а не чоловічок")
+ok(_vb["objects"][1]["shape"] == "character", "мисливець на вовків — людина")
+
 print(f"ЯДРО OK: перевірок {checks}")

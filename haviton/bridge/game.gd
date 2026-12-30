@@ -1090,6 +1090,12 @@ func _build_level() -> bool:
 	cam.make_current()
 	if _weak_gpu() and not Engine.has_meta("hv_light"):    # планшет чи ноутбук без окремої відеокарти — одразу легший режим
 		Engine.set_meta("hv_light", 2)
+	if get_node_or_null("Late") == null:
+		var late := Late.new()
+		late.name = "Late"
+		late.game = self
+		late.process_priority = 1000
+		add_child(late)
 	if int(Engine.get_meta("hv_light", 0)) > 0:       # наступні рівні — одразу з полегшеною картинкою
 		_lighten.call_deferred(int(Engine.get_meta("hv_light", 0)))
 	if player:
@@ -1431,18 +1437,15 @@ func _animate_rigs(delta: float) -> void:
 		r["prev"] = now
 		move.y = 0.0
 		var speed := move.length() / maxf(delta, 0.0001)
+		if r["kind"] != "player":                # згладжена швидкість: рух скриптом не збігається з кроком фізики, і лапи сіпались
+			var vel: Vector3 = (r.get("vel", Vector3.ZERO) as Vector3).lerp(move / maxf(delta, 0.0001), minf(7.0 * delta, 1.0))
+			r["vel"] = vel
+			speed = vel.length()
+			if rig.has_meta("humanoid") or r["kind"] == "enemy":
+				_face_rig(r, rig, vel, speed, delta)
 		var air := false
 		if body is CharacterBody3D:
 			air = not (body as CharacterBody3D).is_on_floor() and water_depth == 0
-		if r["kind"] == "enemy" and speed > 0.05:
-			rig.rotation.y = lerp_angle(rig.rotation.y, atan2(-move.x, -move.z), minf(8.0 * delta, 1.0))
-		if r["kind"] in ["npc", "decor"] and player and not _world.is_empty() and rig.has_meta("humanoid"):
-			var tp := player.global_position - rig.global_position        # поруч — дивиться на героя, далеко — на стежку
-			var yaw := atan2(-tp.x, -tp.z) if tp.length() < 9.0 else World.look_yaw(_world["plan"], rig.global_position)
-			if not r.has("faced"):
-				r["faced"] = true
-				rig.global_rotation.y = yaw
-			rig.global_rotation.y = lerp_angle(rig.global_rotation.y, yaw, minf(4.0 * delta, 1.0))
 		if r["anim"] != null:
 			_play_clip(r, speed, air)
 			continue
@@ -1487,6 +1490,61 @@ func _animate_rigs(delta: float) -> void:
 			if r["kind"] == "player" and is_instance_valid(r["rig"]) and r["rig"].has_meta("arm_r"):
 				var arm: Node3D = r["rig"].get_meta("arm_r")
 				arm.rotation.x = -2.4 * (_swing / 0.25)
+
+
+class Late extends Node:
+	## Останній у кадрі: після скриптів ШІ ставить персонажів на землю й повертає обличчям, тож вони не миготять.
+	var game: Node
+
+	func _process(delta: float) -> void:
+		game._ground_rigs(delta)
+
+
+func _ground_rigs(delta: float) -> void:
+	## Хто йде пагорбом — іде по його поверхні: і патруль, і той, кого водить скрипт (він пам'ятає лише свою початкову висоту).
+	if _world.is_empty():
+		return
+	for r in rigs:
+		if r["kind"] == "player" or not is_instance_valid(r["body"]) or not is_instance_valid(r["rig"]):
+			continue
+		var body: Node3D = r["body"]
+		var rig: Node3D = r["rig"]
+		if not rig.has_meta("humanoid") and r["kind"] == "decor":
+			continue
+		var p := body.global_position
+		var h := World.height(_world["plan"], p.x, p.z)
+		if not r.has("add"):
+			r["add"] = h if r["kind"] in ["decor", "critter"] and p.y > h else 0.0     # цих на пагорб уже поставлено
+			r["base_y"] = p.y - float(r["add"])
+		var kept := p.y - float(r["add"])            # висоту ніхто не чіпав…
+		var base := kept if absf(kept - float(r["base_y"])) <= absf(p.y - float(r["base_y"])) else p.y      # …або скрипт записав свою
+		r["base_y"] = base
+		r["add"] = h
+		body.global_position.y = base + h
+		if r.has("yaw"):
+			rig.global_rotation.y = float(r["yaw"])
+		if rig.has_meta("animal"):                   # чотирилапі нахиляються за схилом
+			var f := -Vector3(sin(rig.global_rotation.y), 0, cos(rig.global_rotation.y)) * 0.6
+			var tilt := atan2(World.height(_world["plan"], p.x + f.x, p.z + f.z) - World.height(_world["plan"], p.x - f.x, p.z - f.z), 1.2)
+			rig.rotation.x = lerp_angle(rig.rotation.x, clampf(tilt, -0.6, 0.6), minf(6.0 * delta, 1.0))
+
+
+func _face_rig(r: Dictionary, rig: Node3D, vel: Vector3, speed: float, delta: float) -> void:
+	## Хто йде — дивиться туди, куди йде (а не їде боком); хто стоїть — на героя поруч або на стежку.
+	if rig.has_meta("still") and r["kind"] == "decor":
+		return                                    # корабель чи намет нікуди не дивиться
+	var yaw := float(r.get("yaw", rig.global_rotation.y))
+	var want := yaw
+	if speed > 0.22:
+		want = atan2(-vel.x, -vel.z)
+	elif r["kind"] in ["npc", "decor"] and player and not _world.is_empty():
+		var tp := player.global_position - rig.global_position
+		want = atan2(-tp.x, -tp.z) if tp.length() < 9.0 else World.look_yaw(_world["plan"], rig.global_position)
+		if not r.has("yaw"):
+			yaw = want
+	yaw = lerp_angle(yaw, want, minf(5.0 * delta, 1.0))
+	r["yaw"] = yaw
+	rig.global_rotation.y = yaw
 
 
 func k_of(speed: float) -> float:
@@ -2626,6 +2684,25 @@ func _restart() -> void:
 	get_tree().reload_current_scene()
 
 
+func _patrol(e: Dictionary, n: Node3D, delta: float) -> void:
+	## Як жива істота: спокійно йде до точки, зупиняється, озирається й іде назад — а не гойдається маятником.
+	e["wait"] = float(e.get("wait", e["t"] * 1.5)) - delta
+	if float(e["wait"]) > 0.0:
+		return
+	var goal: Vector3 = e["b"] if bool(e.get("out", true)) else e["a"]
+	var to := goal - n.position
+	to.y = 0.0                                    # висоту дає земля (_ground_rigs)
+	var ln := (e["a"] as Vector3).distance_to(e["b"])
+	var v := clampf(ln * float(e["speed"]) * 1.6, 0.7, 1.9)
+	if to.length() <= v * delta:
+		n.position = Vector3(goal.x, n.position.y, goal.z)
+		e["out"] = not bool(e.get("out", true))
+		e["wait"] = randf_range(0.9, 2.2)
+	else:
+		var ease_in := clampf(minf(to.length(), n.position.distance_to(e["a"] if bool(e.get("out", true)) else e["b"]) + 0.15) / 0.6, 0.3, 1.0)
+		n.position += to.normalized() * v * ease_in * delta
+
+
 func _physics_process(delta: float) -> void:
 	_animate_rigs(delta)
 	if state != "play" and player != null:
@@ -2657,7 +2734,7 @@ func _physics_process(delta: float) -> void:
 			if to.length() > 0.1:
 				n.position += to.normalized() * 2.6 * delta
 		elif e["mode"] == "return":
-			var home: Vector3 = e["a"].lerp(e["b"], (sin(float(e["t"]) * TAU) + 1.0) * 0.5)
+			var home: Vector3 = e["a"]
 			var back: Vector3 = home - n.position
 			back.y = 0.0
 			if back.length() < 0.2:
@@ -2665,9 +2742,7 @@ func _physics_process(delta: float) -> void:
 			else:
 				n.position += back.normalized() * 1.8 * delta
 		else:
-			e["t"] += delta * e["speed"]
-			var k := (sin(e["t"] * TAU) + 1.0) * 0.5
-			n.position = e["a"].lerp(e["b"], k)
+			_patrol(e, n, delta)
 		e["alert"].visible = e["mode"] == "chase"
 	if player == null:
 		return
