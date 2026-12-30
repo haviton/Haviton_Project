@@ -219,6 +219,10 @@ def _look_up(root: Path, title: str, m: dict, f: dict, web, online: bool, say, g
         # пошук завжди щось повертає: беремо лише статті, де справді є слово з назви чи запиту
         keys = {_stem(max(ws, key=len)) for ws in (re.findall(r"[^\W\d_]{3,}", q) for q in [m["name"], *(f.get("search") or [])]) if ws}
         pages = [p for p in pages if any(k in (p["title"] + " " + p["text"]).lower() for k in keys)][:MAX_PAGES + 1]
+        # є стаття саме з такою назвою — решта (ралі «Трембіта», актор Бартка) лише збиває з пантелику
+        asked = {q.lower().strip() for q in [m["name"], *(f.get("search") or [])]}
+        exact = [p for p in pages if p["title"].lower().strip() in asked]
+        pages = exact or pages
         shots = [p["image"] for p in pages if p["image"]]
         if not shots and (pages or f.get("know")) and f.get("search"):
             shots = [p["image"] for p in photos(f["search"][-1], get)]
@@ -309,6 +313,7 @@ if __name__ == "__main__":       # жива перевірка: python -m havito
     import sys
     for word in sys.argv[1:]:
         for shot in photos(word):
+            shot["завантажено"] = bool(picture(shot["image"], Path("agent_check") / "x"))
             print(json.dumps({"слово": word, "фото": shot}, ensure_ascii=False))
         for page in wiki(word) or [{"site": "—", "title": "нічого не знайдено", "text": "", "url": "", "image": ""}]:
             print(json.dumps({"слово": word, **page, "text": page["text"][:160]}, ensure_ascii=False))

@@ -646,6 +646,9 @@ class _Carver:
         if o.get("role") != "player":
             o["position"] = [p[0], round(base + size[1] / 2, 3), p[2]]
         o.pop("turn", None)
+        o.pop("lib", None)
+        if name in SIMPLE:
+            o["lib"] = name
         if name in WALK:
             o["walk"] = True
         elif not living:                           # обличчям до гравця, що йде дорогою, а не спиною
@@ -747,6 +750,23 @@ def missing(level: dict) -> list[dict]:
             continue
         seen.add(key)
         out.append({"key": key, "name": name, "role": role, "size": z})
+    return out
+
+
+# готові фігури, зроблені нашвидку (3–7 частин): агент ліпить кращі, а ці — лише про запас, якщо не вийде
+SIMPLE = ("anchor", "statue", "lamp", "desk", "planet", "snake", "tent", "barrel", "crystal", "gravestone", "sword", "key", "book")
+
+
+def simple(level: dict) -> list[dict]:
+    """Речі рівня, для яких є тільки простенька готова фігура."""
+    out, seen = [], set()
+    for o in level.get("objects", []):
+        if not isinstance(o, dict) or o.get("shape") != "sculpt" or o.get("lib") not in SIMPLE:
+            continue
+        key = str(o.get("name", "") or o.get("id", "")).lower().strip()
+        if key and key not in seen:
+            seen.add(key)
+            out.append({"key": key, "name": str(o.get("name") or o.get("item") or o.get("id", "")).replace("_", " "), "role": str(o.get("role", "decor")), "size": _nums(o.get("size"), (1, 1, 1))})
     return out
 
 

@@ -2200,7 +2200,7 @@ class Agent:
         own = casting.own_recipes(root)
         probe = copy.deepcopy(lvl)                    # пробне розпізнавання: що лишиться коробкою?
         casting.recast(probe, casting.manual_ids(root), None, root / "godot", s.get("title", "") + "\n" + desc, own)
-        need = [m for m in casting.missing(probe) + casting.strangers(probe) if not own.get(m["key"])]
+        need = [m for m in casting.missing(probe) + casting.simple(probe) + casting.strangers(probe) if not own.get(m["key"])]
         facts = sculptor.load(root, lore.FACTS)
         need = [m for m in need if not (m.get("maybe") and facts.get(m["key"], {}).get("human"))]
         if not need:

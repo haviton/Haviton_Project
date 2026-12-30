@@ -2243,6 +2243,7 @@ with _tf.TemporaryDirectory() as _d:
         if "uk.wikipedia" in url and "%D1%82%D1%80%D0%B5%D0%BC%D0%B1%D1%96%D1%82%D0%B0" in url:
             return {"query": {"pages": [{"index": 1, "title": "Трембіта", "extract": "Трембіта — дерев'яна труба завдовжки до чотирьох метрів, обмотана берестою.",
                                         "fullurl": "https://uk.wikipedia.org/wiki/Т", "thumbnail": {"source": "https://upload.wikimedia.org/x.png"}},
+                                       {"index": 3, "title": "Трембіта (ралі)", "extract": "Ралі «Трембіта» — традиційне змагання з автомобільного ралі на Івано-Франківщині."},
                                        {"index": 2, "title": "Футбол", "extract": "Футбол — командна гра з м'ячем, де беруть участь дві команди гравців."}]}}
         return {"query": {"pages": [{"index": 1, "title": "Інше", "extract": "Зовсім інша стаття про щось геть не пов'язане із запитом людини."}]}}
     _book = "Іван узяв стару трембіту, довгу, берестою обмотану, й засурмив. Потім прийшов Марко. Гелгудзик блимнув зеленим оком."
@@ -2253,7 +2254,7 @@ with _tf.TemporaryDirectory() as _d:
     _asks = []
     _st = _lo.study(_r, "Т", [dict(m) for m in _nd], lambda t: (_asks.append(t), (True, _know))[1], _book, get=_get1)
     _by = {m["key"]: m for m in _st}
-    ok("берестою" in _by["трембіта"]["facts"] and "Футбол" not in _by["трембіта"]["facts"] and len(_by["трембіта"]["pics"]) == 1 and "берестою" in _by["трембіта"]["quote"],
+    ok("берестою" in _by["трембіта"]["facts"] and "Футбол" not in _by["трембіта"]["facts"] and len(_by["трембіта"]["pics"]) == 1 and "Ралі" not in _by["трембіта"]["facts"] and "берестою" in _by["трембіта"]["quote"],
        "річ: уривок твору + стаття + світлина, чуже відсіяно")
     ok(_by["гелгудзик"]["invent"] and "зеленим оком" in _by["гелгудзик"]["quote"] and "ВИГАДАЙ" in _sr.prompt("Т", "", [_by["гелгудзик"]]), "ніде немає — вигадує, але з тим, що каже твір")
     ok("марко" not in _by and "чугайстер" in _by and not _by["чугайстер"]["invent"], "Марко — людина, Чугайстер — ні")
@@ -2268,6 +2269,13 @@ with _tf.TemporaryDirectory() as _d:
     _wq = []
     _pl = _lo.world(_r, "Т", "Карпати", lambda t: (_wq.append(t), (True, '{"search": ["трембіта"]}' if "world_know" in t else "зелені полонини #3a7a2c"))[1], None, _book, get=_get1)
     ok("полонини" in _pl and len(_wq) == 2 and _lo.world(_r, "Т", "Карпати", None, get=_get1) == _pl, "місце дії: довідка один раз на розділ")
+    _sv = {"title": "Т", "objects": [{"id": "mech", "name": "Меч", "role": "item", "item": "Меч", "shape": "box", "size": [.2, 1, .2], "position": [1, .5, -4]},
+                                      {"id": "drakon", "name": "Дракон", "role": "npc", "shape": "box", "size": [3, 3, 3], "position": [3, 1.5, -9]}]}
+    _cs.recast(_sv, None, None, _r / "godot", "")
+    ok([m["name"] for m in _cs.simple(_sv)] == ["Меч"] and not _cs.missing(_sv), "простенький меч агент зліпить кращим, а запасний уже стоїть")
+    _sv["objects"][0].update(shape="box")
+    _cs.recast(_sv, None, None, _r / "godot", "", {"меч": _sr.sculpt.clean(_rc.telescope())})
+    ok(not _cs.simple(_sv), "після власного рецепта — вже не простенький")
     ok(_agent_mod.own_design(_r, "# Д\n\n## Моделі\n- hare | заєць\n\n## Звуки\n- x\n") == "# Д\n\n## Звуки\n- x\n", "бібліотечні моделі без вибору людини не замовляємо")
 
 print(f"ЯДРО OK: перевірок {checks}")
