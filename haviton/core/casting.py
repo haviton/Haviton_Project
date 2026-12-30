@@ -238,6 +238,8 @@ def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None =
         if role not in ("terrain", "water") and carve.take(o, ws, role, z, room):
             n += 1
             continue
+        if shape == "sculpt" and o.get("file"):      # уже виліплено — лишаємо
+            continue
         if role in ("terrain", "water", "pickup", "item", "goal", "hazard", "checkpoint"):
             if role == "goal" and shape not in ("gate", "house") and not room and z[1] < 4 and (has(ws, GATE) or (not o.get("asset") and has(ws, GOAL))):
                 _use(o, shape="gate", size=[max(z[0], 2.4), 2.6, max(z[2], .8)] if z[0] * 1.3 >= z[2] else [max(z[0], .8), 2.6, max(z[2], 2.4)])
@@ -354,6 +356,8 @@ def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None =
         if str(o.get("shape", "box")) in ("box", "cylinder", "") and not o.get("asset") and o.get("role") in ("obstacle", "decor", "ground") \
                 and str(o.get("id", "")) not in manual:
             mat = _material(o)
+            if not mat and not o.get("texture") and structural(words(o)) and max(_nums(o.get("size"), (1, 1, 1))) <= 16:
+                mat = "stone" if world in ("castle", "city", "space", "cave", "desert", "mountain", "underwater") else "planks"
             if mat:
                 o["mat"] = mat
     if room:                                      # дія в хаті: підлога — в стінах, а довкола справжній двір
@@ -641,26 +645,36 @@ class _Carver:
         _use(o, shape="sculpt", file=path, size=size)
         if o.get("role") != "player":
             o["position"] = [p[0], round(base + size[1] / 2, 3), p[2]]
+        o.pop("turn", None)
         if name in WALK:
             o["walk"] = True
+        elif not living:                           # обличчям до гравця, що йде дорогою, а не спиною
+            o["turn"] = 2 if max(size) > 4 or abs(p[0]) < 1 else (1.7 if p[0] > 0 else 2.3)
         return True
 
     def take(self, o: dict, ws: list[str], role: str, z: list[float], room: bool) -> bool:
         if o.get("shape") in ("sculpt", "hidden", "path") or self.dir is None or not ws:
             return False
         flat = z[1] <= 0.13 and max(z) > 1.5
+        if flat and role == "ground":
+            return False
+        for key in (str(o.get("name", "")).lower().strip(), str(o.get("id", "")).lower().strip()):
+            if key and self.own.get(key):            # рецепт, написаний саме для цієї гри, — найточніший
+                return self._put(o, key, self.own[key], z, role in ("player", "npc", "enemy", "boss", "critter"))
         if flat or has(ws, NOT_THING) or (role == "ground" and not has(ws, ("міст", "mist", "bridge", "причал", "dock", "палуб", "корабл", "korabl", "ship"))):
             return False
         living = role in ("player", "npc", "enemy", "boss", "critter")
-        for key in (str(o.get("name", "")).lower().strip(), str(o.get("id", "")).lower().strip()):
-            if key and self.own.get(key):            # рецепт, написаний саме для цієї гри, — найточніший
-                return self._put(o, key, self.own[key], z, living)
         if living and has(ws, ("русал", "rusal", "mermaid")):
             return self._put(o, "mermaid", recipes.mermaid(), z, True)
         if living and (has(ws, ("колоб", "kolob")) or animal_leads(o) or (is_person(o) and not recipes.find(ws[:1], True))):
             return False
         if has(ws, ("ніжках", "nizhkakh", "курячих", "kuriachykh")):
             return self._put(o, "chicken_hut", recipes.chicken_hut(), z, False)
+        if has(ws, ("машин", "mashyn", "machine")):
+            if has(ws, ("часу", "chasu", "time")):
+                return self._put(o, "time_machine", recipes.time_machine(), z, False)
+            if has(ws, ("швейн", "прал", "друк", "парова", "дивн", "чарівн", "sewing", "washing")):
+                return False                           # це не авто — хай зліпить скульптор
         first = ws if living else ws[:1] + [w for w in ws if w in ws[1:2]]
         got = recipes.find(first, living)
         if got is None and not living and role == "decor":
@@ -705,23 +719,35 @@ class _Carver:
         view["around"] = out
 
 
+# з чого складено саму місцину: це справді прямокутне, йому досить матеріалу
+STRUCT = ("stin", "стін", "wall", "mur!", "мур", "pidloh", "підлог", "floor", "platf", "платф", "stelia", "стеля", "ceil", "skhod", "сход", "stup", "ступ", "step",
+          "stair", "porih", "поріг", "pryzb", "призьб", "terasa", "терас", "pomist", "поміст", "ustup", "уступ", "blok", "блок", "block", "balk", "балк",
+          "doshk", "дошк", "plyt", "плит", "nastyl", "настил", "kylym", "килим", "carpet", "rug", "stovp", "стовп", "stulk", "стулк", "odvir", "одвір", "pidvik", "підвік",
+          "peretynk", "перетинк", "pidkazk", "підказк", "hint")
+
+
+def structural(ws: list[str]) -> bool:
+    return has(ws, STRUCT)
+
+
 def missing(level: dict) -> list[dict]:
-    """Іменовані об'єкти, для яких гарної фігури досі немає (коробка чи куля «Телескоп») — їх опише ШІ."""
+    """Іменовані об'єкти, для яких гарної фігури досі немає (коробка чи куля «Телескоп») — їх ліпить агент-скульптор."""
     out, seen = [], set()
     for o in level.get("objects", []):
         role = str(o.get("role", ""))
-        if not isinstance(o, dict) or role in ("terrain", "water", "ground", "hazard", "checkpoint") or o.get("asset") or o.get("mat") \
+        if not isinstance(o, dict) or role in ("terrain", "water", "ground", "checkpoint") or o.get("asset") \
                 or str(o.get("shape", "box")) not in ("box", "sphere", "cylinder", "capsule", "plane", ""):
             continue
         z = _nums(o.get("size"), (1, 1, 1))
         ws = words(o)
         name = str(o.get("name") or o.get("item") or "").strip() or str(o.get("id", "")).replace("_", " ").strip()
         key = str(o.get("name", "") or o.get("id", "")).lower().strip()
-        if not ws or min(z) < 0.03 or (role == "pickup" and has(ws, ("coin", "monet", "монет"))) or key in seen or has(ws, HOUSE_PART + PATH + ARROW + ("stin", "стін", "wall")):
+        flat = z[1] <= 0.13 and max(z) > 1.5
+        if not ws or flat or structural(ws) or min(z) < 0.03 or (role == "pickup" and has(ws, ("coin", "monet", "монет"))) or key in seen or has(ws, HOUSE_PART + PATH + ARROW + ("stin", "стін", "wall")):
             continue
         seen.add(key)
         out.append({"key": key, "name": name, "role": role, "size": z})
-    return out[:14]
+    return out
 
 
 def own_recipes(root: Path) -> dict:

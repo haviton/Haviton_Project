@@ -429,6 +429,11 @@ class MainWindow(QMainWindow):
                                    lambda on: self._set_auto("stop_at_stages", on))
         self.act_stop_stages.setCheckable(True)
         self.act_stop_stages.setChecked(self._auto_on("stop_at_stages"))
+        self.act_model_libs = act(station, "🧊 Брати моделі з бібліотек (Poly Pizza, Sketchfab…)",
+                                  lambda on: self._set_auto("use_model_libs", on))
+        self.act_model_libs.setCheckable(True)
+        self.act_model_libs.setChecked(self._auto_on("use_model_libs", False))
+        self.act_model_libs.setToolTip("Вимкнено — агент ліпить фігури сам. Текстури, небо й звуки з бібліотек працюють завжди.")
         act(station, "Відкрити папку сховища", self._open_storage_folder)
         station.addSeparator()
         act(station, "Вихід", self.close, "Ctrl+Q")
@@ -1066,9 +1071,9 @@ class MainWindow(QMainWindow):
 
     # ================================================================ автоматичні оновлення
     @staticmethod
-    def _auto_on(key: str) -> bool:
+    def _auto_on(key: str, default: bool = True) -> bool:
         from ..core import config
-        return bool(config.load().get(key, True))
+        return bool(config.load().get(key, default))
 
     @staticmethod
     def _set_auto(key: str, on: bool) -> None:

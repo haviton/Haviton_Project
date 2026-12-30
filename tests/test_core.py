@@ -2181,4 +2181,52 @@ _cs.recast(_vb)
 ok(_vb["objects"][0]["shape"] == "animal" and _vb["objects"][0]["kind"] == "wolf" and _vb["objects"][0]["size"][1] < 1.2, "Вовчик-братик — вовк, а не чоловічок")
 ok(_vb["objects"][1]["shape"] == "character", "мисливець на вовків — людина")
 
+# --- скульптор-агент: замовлення, перевірка числами, друга спроба, зір, «Переліпити» ---
+from haviton.core import sculptor as _sr  # noqa: E402
+
+ok(all(not _sr.problem(_f()) for _f in (_rc.telescope, _rc.giraffe, _rc.time_machine, _rc.hedgehog, _rc.dragon)), "добрі рецепти перевірку проходять")
+ok("проста фігура" in _sr.problem({"colors": {"a": "#aa5533"}, "parts": [{"s": "box", "color": "a"}]}), "коробка — не фігура")
+_fl = _json.loads(_json.dumps(_rc.telescope()))
+_fl["parts"].append({"s": "ball", "at": [6, 6, 6], "size": [.2, .2, .2], "color": "b"})
+ok("не торкаються" in _sr.problem(_fl), "частина в повітрі — видно")
+with _tf.TemporaryDirectory() as _d:
+    _r = _P(_d)
+    (_r / "godot" / "haviton").mkdir(parents=True)
+    _objs = [{"id": "h", "role": "player", "shape": "character", "size": [.6, 1.7, .6], "position": [0, .85, 2]},
+             {"id": "arfa", "name": "Арфа", "role": "decor", "shape": "box", "size": [1, 2, 1], "position": [4, 1, -6]},
+             {"id": "platforma", "role": "obstacle", "shape": "box", "size": [3, .4, 3], "position": [0, .2, -8]},
+             {"id": "pr", "name": "Пральна машина", "role": "decor", "shape": "box", "size": [1, 1, 1], "position": [5, .5, -9]},
+             {"id": "g", "role": "goal", "shape": "box", "size": [1, 1, 1], "position": [0, .5, -20], "name": "Ворота"}]
+    _lvf = _r / "godot" / "haviton" / "level.json"
+    _lvf.write_text(_json.dumps({"levels": [{"title": "Р", "objects": _objs}], "objects": _objs}, ensure_ascii=False), encoding="utf-8")
+    _cs.recast_file(_r / "godot")
+    _un = _sr.unresolved(_r)
+    ok(sorted(x["id"] for x in _un) == ["arfa", "pr"], f"«Карта» бачить, що ще не зліплено: {_un}")
+    ok(next(o for o in _json.loads(_lvf.read_text("utf-8"))["levels"][0]["objects"] if o["id"] == "platforma").get("mat"), "платформа — з матеріалом, а не гола")
+    _seen = []
+
+    def _ask1(t):
+        _seen.append(t)
+        _bad = {"colors": {"a": "#aa5533"}, "parts": [{"s": "box", "color": "a"}]}
+        return True, _json.dumps({"recipes": {"Арфа": _bad if len(_seen) == 1 else _rc.telescope()}}, ensure_ascii=False)
+    _okr, _msg = _sr.redo(_r, "arfa", 1, "Т", "золота", _ask1)
+    ok(_okr and len(_seen) == 2 and "золота" in _seen[0] and "проста фігура" in _seen[1] and "ЗРАЗКИ" in _seen[0], f"погане — просимо ще раз із причиною: {_msg}")
+    _ar = next(o for o in _json.loads(_lvf.read_text("utf-8"))["levels"][0]["objects"] if o["id"] == "arfa")
+    ok(_ar["shape"] == "sculpt" and abs(_ar["position"][1] - _ar["size"][1] / 2) < .01 and _ar["position"][0] == 4, "переліплене стоїть на тому самому місці, на землі")
+    ok([x["id"] for x in _sr.unresolved(_r)] == ["pr"], "зліплене зникає зі списку")
+    _okr, _msg = _sr.redo(_r, "pr", 1, "Т", "", lambda t: (False, "немає"))
+    ok(not _okr and _sr.unresolved(_r)[0]["why"], "без ШІ — чесна відмова з причиною")
+    _own, _g, _b = _sr.make(_r, "Т", "", [{"key": "робот", "name": "Робот", "role": "npc", "size": [1, 2, 1]}] * 6, lambda t: (False, ""))
+    ok(not _g and len(_b) == 6, "ШІ недоступний — перелік того, що не вийшло")
+    _snap, _sr.snapshot = _sr.snapshot, lambda root, figs: _P("x.png")
+    _n = []
+
+    def _look1(t, shot):
+        _n.append(t)
+        return True, _json.dumps({"figures": [{"n": 1, "ok": len(_n) > 1, "why": "немає струн"}], "recipes": {} if len(_n) > 1 else {"арфа": _rc.giraffe()}}, ensure_ascii=False)
+    _okr, _msg = _sr.redo(_r, "arfa", 1, "Т", "", lambda t: (True, _json.dumps({"recipes": {"арфа": _rc.telescope()}})), _look1)
+    _sr.snapshot = _snap
+    ok(_okr and len(_n) == 2 and "h" in _json.loads((_r / _sr.RECIPES).read_text("utf-8"))["арфа"]["colors"], "агент подивився, виправив і глянув ще раз")
+    ok(_agent_mod.own_design(_r, "# Д\n\n## Моделі\n- hare | заєць\n\n## Звуки\n- x\n") == "# Д\n\n## Звуки\n- x\n", "бібліотечні моделі без вибору людини не замовляємо")
+
 print(f"ЯДРО OK: перевірок {checks}")

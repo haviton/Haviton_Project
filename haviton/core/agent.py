@@ -305,30 +305,35 @@ def _zone_layout(objects: list, scen: list[dict], manual: dict, chapter: int) ->
 
 
 def _sculpt_prompt(s: dict, desc: str, need: list[dict]) -> str:
-    """Запит до ШІ: описати фігури рецептами скульптора (sculpt.py)."""
-    listing = "\n".join(f'- "{m["key"]}" — {m["name"]} (роль {m["role"]}, приблизний розмір {m["size"]} м)' for m in need)
-    return (
-        "[[stage:sculpt]] Ти — скульптор ігрових фігур. Опиши кожну річ чи героя рецептом із простих об'ємів. Відповідай ЛИШЕ JSON:\n"
-        '{"recipes": {"ключ зі списку": {"colors": {"a": "#8a5a33", "b": "#e6c23a"}, "parts": [ ... ]}}}\n'
-        "Координати в метрах: y = 0 — земля, x — вправо, перед фігури дивиться в бік −z. Частини (поле s):\n"
-        '- {"s":"box","at":[x,y,z центр],"size":[ш,в,г],"rot":[градуси x,y,z],"bevel":0.03,"color":"a"}; так само cylinder, cone, pyramid, prism (двосхилий '
-        "дах, гребінь уздовж x), ball (еліпсоїд);\n"
-        '- {"s":"tube","path":[[x,y,z],...],"r":0.1,"r2":0.05,"color":"a"} — гнучка трубка: шия, хвіст, рука, гілка, мотузка;\n'
-        '- {"s":"torus","at":[...],"r":0.5,"r2":0.05} — кільце, лежить горизонтально; {"s":"plate","points":[[x,y],...],"at":[...],"thick":0.04} — пласка '
-        "деталь за контуром у площині XY: крило, вітрило, плавник.\n"
-        'Додатково: "join":"b" — м\'які частини (ball, tube) з однаковим join зливаються в одне гладке тіло (для живих істот — обов\'язково); '
-        '"mirror":true — дзеркальна копія по x (пиши лише праву сторону, x > 0); "repeat":{"n":8,"ring":true} — по колу навколо осі y, або '
-        '{"n":5,"step":[dx,dy,dz]}; "glow":true — світиться; "bone":"leg_r" / "arm_r" — рухома нога чи рука (з mirror ліва з\'явиться сама; у '
-        "чотирилапих передні лапи — arm_r, задні — leg_r).\n"
-        "ЯКІСТЬ: 12–45 частин на фігуру, 3–6 кольорів, упізнаваний силует, правильні пропорції, дрібні деталі, з яких видно, що це саме та річ за "
-        "твором. Живим — очі (білок, зіниця, блиск), ніс, рот. Частини мають торкатися одна одної, нічого не висить у повітрі. Стиль — м'яка "
-        "казкова іграшка, не реалізм.\n"
-        'Приклад (пташка): {"colors":{"a":"#d8322c","b":"#f0b83a","w":"#ffffff","k":"#14110f"},"parts":[{"s":"ball","at":[0,0.42,0],"size":[0.3,0.48,0.32],'
-        '"color":"a","join":"b"},{"s":"ball","at":[0,0.72,-0.03],"size":[0.26,0.26,0.28],"color":"a","join":"b"},{"s":"cone","at":[0,0.69,-0.2],"size":'
-        '[0.1,0.16,0.1],"rot":[-100,0,0],"color":"b"},{"s":"ball","at":[0.09,0.76,-0.12],"size":[0.07,0.08,0.06],"color":"k","mirror":true},{"s":"tube",'
-        '"path":[[0.07,0.2,0],[0.07,0.02,-0.03]],"r":0.025,"color":"b","bone":"leg_r","mirror":true}]}\n\n'
-        f"Твір: {s.get('title', '')}\nРівень: {desc[:800]}\n\nЩо зліпити:\n{listing}"
-    )
+    """Запит до ШІ: описати фігури рецептами скульптора (sculptor.py)."""
+    from . import sculptor
+    return sculptor.prompt(str(s.get("title", "")), desc, need)
+
+
+def own_design(root: Path, text: str) -> str:
+    """Режим «агент ліпить сам»: з «## Моделі» лишаються тільки моделі, які вибрала чи затвердила сама людина."""
+    from . import bible
+    m = re.search(r"^#{2,3}\s*Моделі[^\n]*\n(.*?)(?=^#{1,3}\s|\Z)", text or "", re.M | re.S)
+    if not m:
+        return text
+    try:
+        choices = resources.load(root)["choices"] if resources.mode(root) != "agent" else {}
+        book = bible.load(root)
+    except Exception:  # noqa: BLE001
+        choices, book = {}, None
+    keep = []
+    for q, why in wanted_models(text):
+        hit = bible.find_entry(book, q) if book else None
+        if isinstance(choices.get(f"model:{q}"), dict) or (hit and hit[1].get("model")):
+            keep.append(f"- {q} | {why}")
+    return text[:m.start()] + ("## Моделі\n" + "\n".join(keep) + "\n\n" if keep else "") + text[m.end():]
+
+
+def own_assets(root: Path, assets: list[str], design_text: str) -> list[str]:
+    """Без моделей, які агент колись сам узяв із бібліотек; покладене чи вибране людиною лишається."""
+    notes = model_notes(root)
+    keep = {q for q, _w in wanted_models(design_text)}
+    return [a for a in assets if (notes.get(Path(a).parent.name) or {}).get("query", None) in (None, *keep)]
 
 
 def _levels_rule(s: dict, n: int) -> str:
@@ -682,6 +687,11 @@ class Agent:
         sounds = sorted(str(p.relative_to(root)).replace("\\", "/") for p in (root / "assets").rglob("*")
                         if p.suffix.lower() in SOUND_EXT) if (root / "assets").exists() else []
         pin, pout = ai.prices() if hasattr(ai, "prices") else (0.0, 0.0)
+        from . import config as _config
+        own_only = not _config.load().get("use_model_libs", False)       # агент ліпить фігури сам, без чужих моделей
+        if own_only:
+            design_text = own_design(root, design_text)
+            assets = own_assets(root, assets, design_text)
         return {
             "budget_left": orc.budget_left(),
             "rules_md": rules.text(root),
@@ -703,8 +713,8 @@ class Agent:
             "passport_approved": bool(orc.passport and orc.passport.approved),
             "sources_md": orc.sources.to_markdown() if orc.sources else "",
             "design_text": design_text, "assets": assets, "sounds": sounds,
-            "model_libs": self._model_libs(),
-            "model_makers": self._model_libs(MODEL_MAKERS, "generate"),
+            "model_libs": self._model_libs() if not own_only or wanted_models(design_text) else [],
+            "model_makers": self._model_libs(MODEL_MAKERS, "generate") if not own_only else [], "own_only": own_only,
             "blender": next(iter(self._model_libs(("blender",), "process")), None),
             "vision": sees_images(str(ai.value("provider"))),
             "textures": texture_files(root),
@@ -765,7 +775,7 @@ class Agent:
         except Exception as exc:  # noqa: BLE001 — будь-яка помилка етапу йде в малий цикл
             return StepResult("retry", [("fail", f"Помилка етапу: {exc}")], errors=[str(exc)])
 
-    def _ask(self, s: dict, prompt: str) -> tuple[bool, str, tuple[int, int]]:
+    def _ask(self, s: dict, prompt: str, limit: int = MAX_TOKENS) -> tuple[bool, str, tuple[int, int]]:
         system = (
             "Ти — агент станції Haviton: крок за кроком будуєш 3D-гру на Godot 4 разом з людиною, яка не знає коду. "
             "Пиши українською. Суворо дотримуйся формату відповіді, який просять.\n"
@@ -782,7 +792,6 @@ class Agent:
         if s.get("rules_md"):
             system += "\n\nПРАВИЛА ПРОЄКТУ (від людини — дотримуйся їх завжди):\n" + s["rules_md"]
         tin = tout = 0
-        limit = MAX_TOKENS
         live = getattr(self, "live", None)
         while True:
             self._budget_guard(s)
@@ -1135,8 +1144,9 @@ class Agent:
             "Траву, квіти, камінці, гаї, пагорби й село на обрії гра розсипає сама — не став їх сотнями.\n"
             "БУДЬ-ЯКИЙ ТВІР: світ рівня бери з твору, а не з українського села. Гра сама будує землю, рослини, небо й обрій за look.world (вулиця з "
             "будинками, острів і море, печера, поверхня планети…). Кожну важливу річ і героя твору постав ОКРЕМИМ об'єктом зі зрозумілою назвою "
-            "в name українською (Корабель, Дракон, Телескоп, Машина часу) і правдивим size — програма сама виліпить фігуру за назвою; не складай "
-            "річ із коробок. Нелюдських персонажів (робот, дракон, привид, лев) називай своїм словом у name.\n"
+            "в name українською (Корабель, Дракон, Телескоп, Машина часу) і правдивим size — скульптор сам виліпить фігуру за назвою. "
+            "КОРОБКИ Й КУЛІ ЗАБОРОНЕНО для речей, меблів і героїв: не складай річ із простих фігур і не дроби її на деталі — один об'єкт, одна назва. "
+            "shape box — лише стіна, підлога, платформа, сходи (id: stina, pidloha, platforma, skhody). Нелюдських персонажів (робот, дракон, привид, лев) називай своїм словом у name.\n"
             "ГОТОВІ ФІГУРИ СЕЛА — лише для сільських творів (гра малює їх гарно й детально — НЕ складай їх із коробок і не добирай моделей): house — ціла хата зі "
             "стріхою, вікнами й дверима (size напр. [7, 4.6, 5]; style: khata|wood|shed — біла хата, зруб, хлів чи курник), fence — "
             "плетений тин (size [довжина, 1.1, 0.2] або [0.2, 1.1, довжина]), well — криниця з дашком [1.4, 2.4, 1.4], gate — ворота "
@@ -1165,9 +1175,11 @@ class Agent:
             "ТВАРИНИ: shape \"animal\" + \"kind\": \"" + "|".join(sorted(ANIMALS)) + "\" — гра сама малює живу "
             "тварину, що бігає чи стрибає (герой-заєць: role player, shape animal, kind rabbit; лисиця-ворог: role enemy, "
             "shape animal, kind fox). size — габарити тварини в метрах. Людей ЗАВЖДИ малюй shape character (вбудований охайний персонаж Haviton з волоссям, одягом і анімацією ходьби), а «color» — під колір їхнього одягу; окремих моделей для людей не замовляй.\n"
-            "МОДЕЛІ з бібліотеки гри (поле \"asset\": назва теки моделі) — бери їх замість фігур для героя, ворогів і "
-            "предметів, якщо назва підходить; size — бажані габарити в метрах, гра підгонить модель під них:\n"
-            f"{assets_txt}\n\n"
+            + ("МОДЕЛІ, які вибрала людина (поле \"asset\": назва теки моделі) — постав їх; size — бажані габарити в метрах:\n"
+               if s.get("own_only") else
+               "МОДЕЛІ з бібліотеки гри (поле \"asset\": назва теки моделі) — бери їх замість фігур для героя, ворогів і "
+               "предметів, якщо назва підходить; size — бажані габарити в метрах, гра підгонить модель під них:\n")
+            + f"{assets_txt}\n\n"
             f"Дизайн-документ:\n{s['design_text'][:8000]}"
         )
 
@@ -1454,6 +1466,8 @@ class Agent:
         s["assets"] = sorted(str(p.relative_to(root)).replace("\\", "/") for p in a.rglob("*")
                              if p.suffix.lower() in (".gltf", ".glb")
                              and not p.with_name(p.stem + "_opt.glb").exists()) if a.exists() else []
+        if s.get("own_only"):
+            s["assets"] = own_assets(root, s["assets"], s.get("design_text", ""))
         s["sounds"] = sorted(str(p.relative_to(root)).replace("\\", "/") for p in a.rglob("*")
                              if p.suffix.lower() in SOUND_EXT) if a.exists() else []
         s["textures"] = texture_files(root)
@@ -2141,33 +2155,42 @@ class Agent:
         return log
 
     def _sculpt_missing(self, s: dict, lvl: dict, desc: str) -> tuple[dict, tuple[int, int]]:
-        """Скульптор: для названих речей і героїв, яких немає в бібліотеці фігур, ШІ описує форму з простих об'ємів,
-        а програма ліпить її сама. Один запит на рівень; готові рецепти лишаються в design/sculpt.json."""
+        """Скульптор: усе назване, чого немає серед готових фігур, агент ліпить сам (sculptor.py): партіями, з повторною
+        спробою, і сам дивиться на знімок. Готові рецепти лишаються в design/sculpt.json."""
         import copy
 
-        from . import casting, sculpt
+        from . import casting, sculptor
         root = Path(s["root"])
         own = casting.own_recipes(root)
         probe = copy.deepcopy(lvl)                    # пробне розпізнавання: що лишиться коробкою?
         casting.recast(probe, casting.manual_ids(root), None, root / "godot", s.get("title", "") + "\n" + desc, own)
-        need = [m for m in casting.missing(probe) if m["key"] not in own]
+        need = [m for m in casting.missing(probe) if not own.get(m["key"])]
         if not need:
             return own, (0, 0)
-        self._say("Будівництво · скульптор ліпить: " + ", ".join(m["name"] for m in need[:6]) + ("…" if len(need) > 6 else ""))
-        ok, text, used = self._ask(s, _sculpt_prompt(s, desc, need))
-        if not ok:
-            return own, used                          # без ШІ гра однаково збереться — річ лишиться простою фігурою
-        data = _json_from(text)
-        got = data.get("recipes") if isinstance(data, dict) else None
-        for k, v in (got or {}).items() if isinstance(got, dict) else []:
-            key = str(k).lower().strip()
-            if key in {m["key"] for m in need} and sculpt.clean(v):
-                own[key] = sculpt.clean(v)
-        for m in need:                                # чого ШІ не описав — удруге не питаємо
-            own.setdefault(m["key"], {})
-        (root / "design").mkdir(parents=True, exist_ok=True)
-        safe_io.write_text(root / "design" / "sculpt.json", json.dumps(own, ensure_ascii=False))
-        return own, used
+        used = [0, 0]
+
+        def order(text: str) -> tuple[bool, str]:
+            ok, reply, (a, b) = self._ask(s, text, sculptor.LIMIT)
+            used[0], used[1] = used[0] + a, used[1] + b
+            return ok, reply
+
+        def look(text: str, shot: Path) -> tuple[bool, str]:
+            from .ai_client import ask_images
+            self._budget_guard(s)
+            with self._busy("ai_model"):
+                r = ask_images(s["provider"], s["model"], s["api_key"], "Ти — вимогливий скульптор ігрових фігур. Пиши українською.",
+                               text, [shot], max_tokens=sculptor.LIMIT)
+            used[0], used[1] = used[0] + r.input_tokens, used[1] + r.output_tokens
+            return r.ok, r.text
+
+        sculptor.godot_exe = str(s.get("godot_exe") or "")
+        _own, good, bad = sculptor.make(root, str(s.get("title", "")), desc, need, order, look if s.get("vision") else None,
+                                        lambda t: self._say("Будівництво · " + t))
+        if good:
+            s.setdefault("_sculpted", []).extend(good)
+        if bad:
+            s.setdefault("_unsculpted", []).extend(bad)
+        return casting.own_recipes(root), (used[0], used[1])
 
     def _gate_stamp(self, s: dict) -> str:
         """Мітка зупинок: та сама, доки будуємо цей розділ на цьому колі (переживає перерви й відновлення)."""
@@ -2448,8 +2471,13 @@ class Agent:
                f"{len(sounds) + sum(1 for x in levels if str(x.get('music', '')).startswith('res://'))}.{how}"
                f" {' '.join(notes)}").strip()
         log = [("ok", msg[:1500])] + fetch_log
+        if s.get("_sculpted"):
+            log.append(("ok", "Скульптор зліпив сам: " + ", ".join(dict.fromkeys(s["_sculpted"]))))
+        if s.get("_unsculpted"):
+            log.append(("warn", "Скульпторові не вдалося: " + ", ".join(dict.fromkeys(s["_unsculpted"]))
+                        + " — поки що проста фігура. На зупинці «Карта» виберіть річ і натисніть «🔁 Переліпити», або приберіть її"))
         rep = models_report(root, s.get("design_text", ""), before + levels + after)
-        if rep["wanted"] or rep["downloaded"]:
+        if (rep["wanted"] or rep["downloaded"]) and not (s.get("own_only") and not rep["wanted"]):
             log.append(("ok" if not rep["unused"] and not rep["missing"] else "info", rep["text"]))
         big = scope.on_build(count, len(set(existing) | set(scripts)), len(levels))
         if big:

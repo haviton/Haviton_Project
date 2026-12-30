@@ -48,6 +48,7 @@ def answer(system: str, prompt: str) -> str:
         keys = re.findall(r'^- "([^"]+)" —', prompt.split("Що зліпити:")[-1], re.M)
         one = {"colors": {"a": "#8a6a45", "b": "#e0b23c"}, "parts": [
             {"s": "cylinder", "at": [0, 0.1, 0], "size": [0.8, 0.2, 0.8], "color": "a"},
+            {"s": "ball", "at": [0.3, 0.7, 0], "size": [0.3, 0.3, 0.3], "color": "a", "repeat": {"n": 8, "ring": True}},
             {"s": "ball", "at": [0, 0.6, 0], "size": [0.7, 0.8, 0.7], "color": "b"}]}
         return json.dumps({"recipes": {k: one for k in keys}}, ensure_ascii=False)
     if "[[images:" in text:                  # агент дивиться на знімки гри

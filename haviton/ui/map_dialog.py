@@ -5,8 +5,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtWidgets import QComboBox, QLabel, QListWidget, QListWidgetItem, QPushButton
+from PySide6.QtWidgets import QComboBox, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton
 
+from .bg import run_bg
 from .scene_gate import SceneGateDialog
 
 MODEL_EXT = (".gltf", ".glb")
@@ -15,7 +16,7 @@ MODEL_EXT = (".gltf", ".glb")
 class MapDialog(SceneGateDialog):
     def __init__(self, orc, parent=None, log=None):
         super().__init__(orc, "Карта розділу", "🗺 Карта: перетягуйте об'єкти (увімкніть «✋ Пересувати»), "
-                         "додавайте й прибирайте. Видно, що берете й куди ставите. Коли готово — «✓ Карта готова».",
+                         "додавайте й прибирайте. Не подобається річ — «🔁 Переліпити». Видно, що берете й куди ставите. Коли готово — «✓ Карта готова».",
                          parent, log)
 
     def _confirm_text(self):
@@ -29,6 +30,13 @@ class MapDialog(SceneGateDialog):
         self.hint2 = QLabel("Вибраний об'єкт обведено помаранчевим. «➖ Прибрати» — забрати його з рівня.")
         self.hint2.setWordWrap(True)
         self.side.addWidget(self.hint2)
+        self.wish = QLineEdit()
+        self.wish.setPlaceholderText("Побажання (необов'язково): довша труба, мідний колір…")
+        self.side.addWidget(self.wish)
+        self.btn_redo = QPushButton("🔁 Переліпити вибране")
+        self.btn_redo.setToolTip("Агент зліпить цю річ заново, подивиться на неї й поставить на те саме місце. Витрачає запити до ШІ.")
+        self.btn_redo.clicked.connect(self._redo)
+        self.side.addWidget(self.btn_redo)
         self._fill_objects()
 
     def _build_controls(self, row):
@@ -61,9 +69,20 @@ class MapDialog(SceneGateDialog):
 
     def _fill_objects(self):
         self.objects.clear()
+        from ..core import sculptor
+        self._levels = {}
+        rough = sculptor.unresolved(self.orc.project.root) if self.orc.project else []
+        first = {r["id"] for r in rough if r["level"] == 1}
+        for r in rough:                              # спершу те, що агентові не вдалося: рішення за людиною
+            it = QListWidgetItem(("👁 " if r["made"] else "⚠ ") + r["name"] + (f" · рівень {r['level']}" if r["level"] > 1 else "")
+                                 + (" — гляньте, чи схоже" if r["made"] else " — проста фігура"))
+            it.setData(256, r["id"])
+            it.setData(257, r["level"])
+            it.setToolTip(r["why"] or "Для цього ще немає фігури. Переліпіть або приберіть.")
+            self.objects.addItem(it)
         for o in self._level_objects():
             oid = str(o.get("id", ""))
-            if not oid:
+            if not oid or oid in first:
                 continue
             label = f"{oid}" + (f" · {o.get('role')}" if o.get("role") else "")
             it = QListWidgetItem(label)
@@ -82,7 +101,11 @@ class MapDialog(SceneGateDialog):
 
     def _list_pick(self, item):
         oid = item.data(256)
-        if oid:
+        self._level = int(item.data(257) or 1)
+        if oid and self._level > 1:
+            self._selected = oid                     # сцена показує перший рівень — річ з іншого рівня лише вибираємо
+            self.status.setText(f"Вибрано «{item.text()}» — її можна переліпити або прибрати")
+        elif oid:
             self._send({"cmd": "pick", "u": 0.5, "v": 0.5, "id": oid})
             self._selected = oid
 
@@ -99,13 +122,53 @@ class MapDialog(SceneGateDialog):
         if not oid:
             self.status.setText("Спершу виберіть об'єкт — клацніть по ньому у сцені або у списку зліва.")
             return
-        report = self.orc.delete_object(0, oid)
+        report = self.orc.delete_object(getattr(self, "_level", 1) - 1, oid)
         self._send({"cmd": "remove", "id": oid})
         self._selected = ""
         self._fill_objects()
         self.status.setText(report or f"Прибрано «{oid}»")
 
+    def _redo(self):
+        oid, root = self._selected, self.orc.project.root if self.orc.project else None
+        if not oid or root is None:
+            self.status.setText("Спершу виберіть, що переліпити, — у сцені або у списку.")
+            return
+        from ..core import sculptor
+        from ..core.ai_client import ask, ask_images, sees_images
+        ai = self.orc.connector("ai_model")
+        prov, model, key = ai.value("provider"), ai.value("model"), ai.value("api_key")
+        level, wish, title = getattr(self, "_level", 1), self.wish.text(), self.orc.project.name
+        sculptor.godot_exe = str(self.orc.connector("godot").value("godot_path") or "")
+        who = "Ти — вимогливий скульптор ігрових фігур. Пиши українською. Відповідай лише JSON."
+
+        def order(text):
+            r = ask(prov, model, key, who, [{"role": "user", "content": text}], max_tokens=sculptor.LIMIT, timeout=300)
+            return r.ok and not r.truncated, r.text
+
+        def look(text, shot):
+            r = ask_images(prov, model, key, who, text, [shot], max_tokens=sculptor.LIMIT)
+            return r.ok, r.text
+
+        def done(res, err):
+            if not self._alive:
+                return
+            self.btn_redo.setEnabled(True)
+            self.btn_redo.setText("🔁 Переліпити вибране")
+            ok, text = res if res else (False, f"Не вдалося: {err}")
+            self.status.setText(("✓ " if ok else "⚠ ") + text)
+            self._log(("🔁 " if ok else "⚠ ") + text)
+            if ok:
+                self.wish.clear()
+                self._show_level()
+            self._fill_objects()
+
+        self.btn_redo.setEnabled(False)
+        self.btn_redo.setText("⏳ агент ліпить…")
+        self.status.setText("Агент ліпить і дивиться на результат. Це може тривати кілька хвилин.")
+        run_bg(lambda: sculptor.redo(root, oid, level, title, wish, order, look if sees_images(prov) else None), done)
+
     def _picked(self, oid):
+        self._level = 1
         self.status.setText(f"Вибрано: {oid}" if oid else "Нічого не вибрано")
 
     def _moved(self, oid, pos):

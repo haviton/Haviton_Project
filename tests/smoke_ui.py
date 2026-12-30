@@ -505,6 +505,11 @@ if godot_exe:
     from haviton.ui.characters_dialog import CharactersDialog as _ChDlg
     _md = _MapDlg(win.orc)
     assert _md.btn_del and _md.btn_move and _md.btn_add and _md.btn_confirm.text().startswith("✓"), "вікно Карти: кнопки"
+    assert _md.btn_redo.isEnabled() and _md.wish is not None, "вікно Карти: «Переліпити»"
+    _md._selected = ""
+    _md._redo()
+    assert "виберіть" in _md.status.text(), "«Переліпити» без вибору — підказка"
+    assert not win.act_model_libs.isChecked(), "бібліотеки моделей типово вимкнено — агент ліпить сам"
     _md.close()
     _chd = _ChDlg(win.orc, win.agent)
     assert _chd.btn_send and _chd.msg is not None and _chd.btn_confirm.text().startswith("✓"), "вікно Персонажів: розмова з агентом"
