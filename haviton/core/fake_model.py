@@ -44,6 +44,9 @@ def answer(system: str, prompt: str) -> str:
     title = _tag(text, "title", "Гра")
     chapter = int(_tag(text, "chapter", "1") or 1)
 
+    if "[[stage:sculpt_know]]" in prompt:   # довідник: усе знаю, незнайомих імен не чіпаю
+        keys = re.findall(r'^- "([^"]+)" —.*?(людина)?\]?$', prompt, re.M)
+        return json.dumps({"things": {k: {"know": True, "human": bool(h), "look": "", "search": []} for k, h in keys}}, ensure_ascii=False)
     if "[[stage:sculpt]]" in prompt:        # скульптор: проста фігура на кожну назву зі списку
         keys = re.findall(r'^- "([^"]+)" —', prompt.split("Що зліпити:")[-1], re.M)
         one = {"colors": {"a": "#8a6a45", "b": "#e0b23c"}, "parts": [

@@ -111,6 +111,17 @@ def prompt(title: str, desc: str, need: list[dict]) -> str:
     rows = []
     for m in need:
         row = f'- "{m["key"]}" — {m["name"]} (роль {m["role"]}, приблизний розмір {m["size"]} м)'
+        if m.get("quote"):
+            row += "\n  У творі: " + m["quote"].replace("\n", " ")[:800]
+        if m.get("look"):
+            row += "\n  Вигляд: " + str(m["look"])[:500]
+        if m.get("facts"):
+            row += "\n  Довідка з інтернету (лише опис вигляду; якщо це не про ту річ — не зважай): " + str(m["facts"]).replace("\n", " ")[:1500]
+        if m.get("shots"):
+            row += "\n  Світлини цієї речі: №" + ", №".join(map(str, m["shots"])) + " — візьми з них форму, пропорції й кольори, але в казковому стилі гри"
+        if m.get("invent"):
+            row += ("\n  Ніде не описано — ВИГАДАЙ сам: за звучанням назви, роллю й духом твору. Визнач одну головну ознаку й зроби істоту чи річ "
+                    "такою, щоб її запам'ятали.")
         if m.get("wish"):
             row += f"\n  Побажання людини — виконай обов'язково: {str(m['wish'])[:400]}"
         if m.get("why"):
@@ -120,6 +131,7 @@ def prompt(title: str, desc: str, need: list[dict]) -> str:
         rows.append(row)
     return ("[[stage:sculpt]] Ти — скульптор ігрових фігур. Опиши кожну річ чи героя рецептом із частин. Відповідай ЛИШЕ JSON:\n"
             + FORMAT + CRAFT + "\nЗРАЗКИ готових фігур гри (тримай цей рівень або кращий; форму не копіюй, якщо річ інша):\n" + samples(need)
+            + "\n\nПобажання людини — обов'язкове; твір, інтернет і світлини — підказки: збережи зміст і впізнаваність, решта — твоя уява."
             + f"\n\nТвір: {title}\nРівень: {desc[:800]}\n\nЩо зліпити:\n" + "\n".join(rows))
 
 
@@ -241,7 +253,17 @@ def make(root: Path, title: str, desc: str, need: list[dict], ask, look=None, sa
         for t in range(TRIES):
             if say:
                 say(("Скульптор ліпить: " if not t else "Скульптор переробляє: ") + ", ".join(m["name"] for m in todo))
-            ok, text = ask(prompt(title, desc, todo))
+            shots = []
+            for m in todo:                                # світлини-довідки — щоб агент бачив справжню річ
+                m["shots"] = []
+                for p in m.get("pics") or []:
+                    if look and (root / p).is_file():
+                        shots.append(root / p)
+                        m["shots"].append(len(shots))
+            text = prompt(title, desc, todo)
+            ok, text = look(text, shots) if shots else ask(text)
+            if not ok and shots:                          # світлини не пройшли — замовляємо словами
+                ok, text = ask(prompt(title, desc, [dict(m, shots=[]) for m in todo]))
             if not ok:
                 dead = True
                 for m in todo:
@@ -291,10 +313,11 @@ def _review(root: Path, title: str, ready: dict, names: dict, look, say) -> dict
         rows = "\n".join(f'№{i} "{k}" — {names[k]}: ' + json.dumps(_round(ready[k]), ensure_ascii=False, separators=(",", ":")) for i, k in enumerate(keys, 1))
         ok, text = look("[[stage:sculpt_review]] На знімку фігури, які ти зліпив для гри за твором «" + title + "»: зліва направо №1…, верхній ряд — "
                         "спереду, нижній — збоку й ззаду. Подивись чесно, як вимоглива людина: чи впізнає дитина цю річ без підпису? Чи немає дірок, "
-                        "частин у повітрі, перекошеного чи схованого обличчя, частин не на своєму місці, голих коробок і куль, злиття в одну пляму?\n"
+                        "частин у повітрі, перекошеного чи схованого обличчя, частин не на своєму місці, голих коробок і куль, злиття в одну пляму? "
+                        "Інша уява, ніж у творі чи на світлині, — НЕ помилка: ok = false став лише за справжній брак.\n"
                         + CRAFT + "\nРЕЦЕПТИ:\n" + rows + "\n\nВідповідай ЛИШЕ JSON: "
                         '{"figures": [{"n": 1, "ok": true, "why": "що саме не так, коротко"}], "recipes": {"ключ": ПОВНИЙ виправлений рецепт}} — '
-                        "recipes лише для тих, де ok = false. Формат рецепта:\n" + FORMAT, shot)
+                        "recipes лише для тих, де ok = false. Формат рецепта:\n" + FORMAT, [shot])
         if not ok:
             return doubts
         data = _json(text)
@@ -457,10 +480,12 @@ def unresolved(root: Path) -> list[dict]:
     return out
 
 
-def redo(root: Path, oid: str, level: int, title: str, wish: str, ask, look=None) -> tuple[bool, str]:
+def redo(root: Path, oid: str, level: int, title: str, wish: str, ask, look=None, book: str = "", web=None, online: bool = True,
+         say=None) -> tuple[bool, str]:
     """Переліпити одну річ з рівня (і всі такі самі в грі). Повертає (чи вийшло, що сказати людині)."""
-    from . import casting
+    from . import casting, lore
     root = Path(root)
+    urls, wish = lore.links(wish)                           # посилання в побажанні — теж джерело
     doc = _doc(root)
     levels = doc.get("levels") or [doc]
     objs = levels[level - 1].get("objects", []) if 0 < level <= len(levels) else []
@@ -477,6 +502,13 @@ def redo(root: Path, oid: str, level: int, title: str, wish: str, ask, look=None
         item["before"] = own[key]
         if not wish.strip():
             item["why"] = load(root, NOTES).get(key, {}).get("why") or "людині не сподобалося — зроби виразніше й детальніше"
+    lore.study(root, title, [item], ask, book, web, online, say)
+    if urls and online:
+        page = "\n".join(t for t in map(lore.from_link, urls) if t)
+        if page:
+            item.update(facts=page + "\n" + item.get("facts", ""), invent=False)
+        else:
+            return False, "Посилання не відкрилося — перевірте адресу або опишіть річ словами"
     _own, good, _bad = make(root, title, str(levels[level - 1].get("title", "")), [item], ask, look)
     note = load(root, NOTES).get(key, {})
     if not good:

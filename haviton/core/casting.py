@@ -750,6 +750,20 @@ def missing(level: dict) -> list[dict]:
     return out
 
 
+def strangers(level: dict) -> list[dict]:
+    """Герої, які стоять людьми лише тому, що ШІ так написав («Чугайстер», «Марко»): люди це чи ні — скаже довідник."""
+    out, seen = [], set()
+    for o in level.get("objects", []):
+        if not isinstance(o, dict) or o.get("role") not in ("player", "npc", "enemy", "boss") or o.get("shape") != "character" or o.get("asset"):
+            continue
+        key = str(o.get("name", "") or o.get("id", "")).lower().strip()
+        if not key or key in seen or is_person(o) or animal_of(o):
+            continue
+        seen.add(key)
+        out.append({"key": key, "name": str(o.get("name") or o.get("id")), "role": str(o["role"]), "size": _nums(o.get("size"), (.6, 1.7, .6)), "maybe": True})
+    return out
+
+
 def own_recipes(root: Path) -> dict:
     """Рецепти, які ШІ вже написав для цієї гри (design/sculpt.json): удруге за них не платимо."""
     try:

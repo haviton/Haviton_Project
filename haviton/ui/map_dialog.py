@@ -31,7 +31,7 @@ class MapDialog(SceneGateDialog):
         self.hint2.setWordWrap(True)
         self.side.addWidget(self.hint2)
         self.wish = QLineEdit()
-        self.wish.setPlaceholderText("Побажання (необов'язково): довша труба, мідний колір…")
+        self.wish.setPlaceholderText("Побажання (необов'язково): довша труба, мідний колір… або посилання на сторінку")
         self.side.addWidget(self.wish)
         self.btn_redo = QPushButton("🔁 Переліпити вибране")
         self.btn_redo.setToolTip("Агент зліпить цю річ заново, подивиться на неї й поставить на те саме місце. Витрачає запити до ШІ.")
@@ -145,9 +145,21 @@ class MapDialog(SceneGateDialog):
             r = ask(prov, model, key, who, [{"role": "user", "content": text}], max_tokens=sculptor.LIMIT, timeout=300)
             return r.ok and not r.truncated, r.text
 
-        def look(text, shot):
-            r = ask_images(prov, model, key, who, text, [shot], max_tokens=sculptor.LIMIT)
+        def look(text, shots):
+            r = ask_images(prov, model, key, who, text, shots, max_tokens=sculptor.LIMIT)
             return r.ok, r.text
+
+        def web(text):
+            from ..core import claude_cli
+            return claude_cli.search(model, text)[:2]
+
+        def book():
+            from ..core import story
+            src = self.orc.sources
+            return story.collect_text([(x.title, str(src.text_path(x.id))) for x in src.ready()]) if src else ""
+
+        from ..core import config
+        online = bool(config.load().get("web_lookup", True))
 
         def done(res, err):
             if not self._alive:
@@ -165,7 +177,8 @@ class MapDialog(SceneGateDialog):
         self.btn_redo.setEnabled(False)
         self.btn_redo.setText("⏳ агент ліпить…")
         self.status.setText("Агент ліпить і дивиться на результат. Це може тривати кілька хвилин.")
-        run_bg(lambda: sculptor.redo(root, oid, level, title, wish, order, look if sees_images(prov) else None), done)
+        run_bg(lambda: sculptor.redo(root, oid, level, title, wish, order, look if sees_images(prov) else None,
+                                     book(), web if str(prov).startswith("Claude (моя") else None, online), done)
 
     def _picked(self, oid):
         self._level = 1

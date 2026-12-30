@@ -509,6 +509,7 @@ if godot_exe:
     _md._selected = ""
     _md._redo()
     assert "виберіть" in _md.status.text(), "«Переліпити» без вибору — підказка"
+    assert win.act_lookup.isChecked(), "довідка з інтернету типово ввімкнена"
     assert not win.act_model_libs.isChecked(), "бібліотеки моделей типово вимкнено — агент ліпить сам"
     _md.close()
     _chd = _ChDlg(win.orc, win.agent)

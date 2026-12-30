@@ -715,6 +715,7 @@ class Agent:
             "design_text": design_text, "assets": assets, "sounds": sounds,
             "model_libs": self._model_libs() if not own_only or wanted_models(design_text) else [],
             "model_makers": self._model_libs(MODEL_MAKERS, "generate") if not own_only else [], "own_only": own_only,
+            "lookup": bool(_config.load().get("web_lookup", True)) and not str(ai.value("provider")).startswith("Тест"),
             "blender": next(iter(self._model_libs(("blender",), "process")), None),
             "vision": sees_images(str(ai.value("provider"))),
             "textures": texture_files(root),
@@ -2154,19 +2155,17 @@ class Agent:
             path.write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
         return log
 
-    def _sculpt_missing(self, s: dict, lvl: dict, desc: str) -> tuple[dict, tuple[int, int]]:
-        """Скульптор: усе назване, чого немає серед готових фігур, агент ліпить сам (sculptor.py): партіями, з повторною
-        спробою, і сам дивиться на знімок. Готові рецепти лишаються в design/sculpt.json."""
-        import copy
+    def _book(self, s: dict) -> str:
+        """Усе, що дала людина: повний текст твору й додані джерела."""
+        from . import story
+        try:
+            return story.collect_text(s.get("source_texts") or []) or str(s.get("story_md") or "")
+        except OSError:
+            return str(s.get("story_md") or "")
 
-        from . import casting, sculptor
-        root = Path(s["root"])
-        own = casting.own_recipes(root)
-        probe = copy.deepcopy(lvl)                    # пробне розпізнавання: що лишиться коробкою?
-        casting.recast(probe, casting.manual_ids(root), None, root / "godot", s.get("title", "") + "\n" + desc, own)
-        need = [m for m in casting.missing(probe) if not own.get(m["key"])]
-        if not need:
-            return own, (0, 0)
+    def _senses(self, s: dict):
+        """Чим агент дізнається про світ: спитати, подивитися на картинки, пошукати в мережі. Плюс лічильник токенів."""
+        from . import sculptor
         used = [0, 0]
 
         def order(text: str) -> tuple[bool, str]:
@@ -2174,15 +2173,44 @@ class Agent:
             used[0], used[1] = used[0] + a, used[1] + b
             return ok, reply
 
-        def look(text: str, shot: Path) -> tuple[bool, str]:
+        def look(text: str, shots: list) -> tuple[bool, str]:
             from .ai_client import ask_images
             self._budget_guard(s)
             with self._busy("ai_model"):
-                r = ask_images(s["provider"], s["model"], s["api_key"], "Ти — вимогливий скульптор ігрових фігур. Пиши українською.",
-                               text, [shot], max_tokens=sculptor.LIMIT)
+                r = ask_images(s["provider"], s["model"], s["api_key"], "Ти — вимогливий художник ігор. Пиши українською.",
+                               text, shots, max_tokens=sculptor.LIMIT)
             used[0], used[1] = used[0] + r.input_tokens, used[1] + r.output_tokens
             return r.ok, r.text
 
+        def web(text: str) -> tuple[bool, str]:
+            from . import claude_cli
+            with self._busy("ai_model"):
+                ok, reply, a, b = claude_cli.search(s["model"], text)
+            used[0], used[1] = used[0] + a, used[1] + b
+            return ok, reply
+        return order, look if s.get("vision") else None, web if str(s.get("provider", "")).startswith("Claude (моя") else None, used
+
+    def _sculpt_missing(self, s: dict, lvl: dict, desc: str) -> tuple[dict, tuple[int, int]]:
+        """Скульптор: усе назване, чого немає серед готових фігур, агент ліпить сам (sculptor.py): партіями, з повторною
+        спробою, і сам дивиться на знімок. Готові рецепти лишаються в design/sculpt.json."""
+        import copy
+
+        from . import casting, lore, sculptor
+        root = Path(s["root"])
+        own = casting.own_recipes(root)
+        probe = copy.deepcopy(lvl)                    # пробне розпізнавання: що лишиться коробкою?
+        casting.recast(probe, casting.manual_ids(root), None, root / "godot", s.get("title", "") + "\n" + desc, own)
+        need = [m for m in casting.missing(probe) + casting.strangers(probe) if not own.get(m["key"])]
+        facts = sculptor.load(root, lore.FACTS)
+        need = [m for m in need if not (m.get("maybe") and facts.get(m["key"], {}).get("human"))]
+        if not need:
+            return own, (0, 0)
+        order, look, web, used = self._senses(s)
+        need = lore.study(root, str(s.get("title", "")), need, order, self._book(s), web, bool(s.get("lookup")),
+                          lambda t: self._say("Будівництво · " + t))
+        if not need:
+            return own, (used[0], used[1])
+        s.setdefault("_sources", []).extend(f"{m['name']} — {m['source']}" for m in need if m.get("source") not in ("", "знає сам", "твір", None))
         sculptor.godot_exe = str(s.get("godot_exe") or "")
         _own, good, bad = sculptor.make(root, str(s.get("title", "")), desc, need, order, look if s.get("vision") else None,
                                         lambda t: self._say("Будівництво · " + t))
@@ -2274,6 +2302,15 @@ class Agent:
             appearance = {}
         mine_edits = {k.split("|", 1)[1]: v for k, v in manual.items() if k.split("|", 1)[0] == str(chapter)}
         base = self._build_prompt(s)
+        look_tokens = [0, 0]
+        if s.get("lookup"):                          # спершу побачити місце дії: твір, статті, світлини
+            from . import lore
+            order, look, _web, look_tokens = self._senses(s)
+            place = lore.world(root, str(s.get("title", "")), f"{s.get('version_title', '')}. {s.get('version_goal', '')}\n" + str(s.get("design_text", ""))[:1200],
+                               order, look, self._book(s), True, lambda t: self._say("Будівництво · " + t), tag=f"розділ {s.get('chapter', 1)}")
+            if place:
+                base += ("\n\nЯКИЙ ВИГЛЯД МАЄ МІСЦЕ ДІЇ (з твору, статей і світлин — бери звідси рослини, будівлі, речі й кольори look; "
+                         "твір важливіший за довідку):\n" + place + "\n")
         if s["feedback"]:
             base += f"\n\nПобажання людини: {s['feedback']}"
         if mine_edits:
@@ -2287,7 +2324,7 @@ class Agent:
             base += "\n\nПОПЕРЕДНЯ СПРОБА МАЛА ПОМИЛКИ — виправ їх:\n" + "\n".join(s["errors"])
         if s.get("scope_hint"):
             base += "\n\n" + s["scope_hint"]
-        tin = tout = 0
+        tin, tout = look_tokens
         existing = sorted(p.relative_to(godot_dir).as_posix() for p in (godot_dir / "scripts").glob("*.gd")) \
             if (godot_dir / "scripts").exists() else []
         scripts: list[str] = []          # нові й переписані скрипти цього будівництва (їх перевірить Godot)
@@ -2473,6 +2510,8 @@ class Agent:
         log = [("ok", msg[:1500])] + fetch_log
         if s.get("_sculpted"):
             log.append(("ok", "Скульптор зліпив сам: " + ", ".join(dict.fromkeys(s["_sculpted"]))))
+        if s.get("_sources"):
+            log.append(("info", "Звідки агент узнав вигляд: " + "; ".join(dict.fromkeys(s["_sources"]))))
         if s.get("_unsculpted"):
             log.append(("warn", "Скульпторові не вдалося: " + ", ".join(dict.fromkeys(s["_unsculpted"]))
                         + " — поки що проста фігура. На зупинці «Карта» виберіть річ і натисніть «🔁 Переліпити», або приберіть її"))

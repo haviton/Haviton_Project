@@ -102,6 +102,24 @@ def parse_output(raw: str) -> tuple[bool, str, int, int]:
     return True, text, tin, tout
 
 
+def search(model: str, prompt: str, timeout: int = 300) -> tuple[bool, str, int, int]:
+    """Запит із вебпошуком підписки: дозволено лише WebSearch — ні файлів, ні команд."""
+    exe = find_claude()
+    if not exe:
+        return False, "Claude Code не знайдено", 0, 0
+    cmd = [exe, "-p", "--output-format", "json", "--tools", "WebSearch", "--allowedTools", "WebSearch"]
+    if model and model.startswith("claude"):
+        cmd += ["--model", model]
+    with tempfile.TemporaryDirectory(prefix="haviton_claude_") as work:
+        try:
+            run = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=timeout, cwd=work, env=_env(), **_flags())
+        except Exception as exc:  # noqa: BLE001 — без пошуку агент вигадає сам
+            return False, str(exc)[:200], 0, 0
+    if run.returncode != 0 or not (run.stdout or "").strip():
+        return False, (run.stderr or "")[:200], 0, 0
+    return parse_output(run.stdout)
+
+
 def ask(model: str, system: str, messages: list[dict], timeout: int = 900,
         images: list | None = None) -> tuple[bool, str, int, int]:
     """images — знімки гри: кладемо в робочу теку й дозволяємо Claude лише читати файли (Read), щоб він їх побачив."""

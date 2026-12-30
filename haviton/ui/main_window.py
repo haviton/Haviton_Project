@@ -434,6 +434,11 @@ class MainWindow(QMainWindow):
         self.act_model_libs.setCheckable(True)
         self.act_model_libs.setChecked(self._auto_on("use_model_libs", False))
         self.act_model_libs.setToolTip("Вимкнено — агент ліпить фігури сам. Текстури, небо й звуки з бібліотек працюють завжди.")
+        self.act_lookup = act(station, "🌐 Дізнаватися в інтернеті, який вигляд має річ чи місце",
+                              lambda on: self._set_auto("web_lookup", on))
+        self.act_lookup.setCheckable(True)
+        self.act_lookup.setChecked(self._auto_on("web_lookup"))
+        self.act_lookup.setToolTip("Вікіпедія, Вікісловник, Вікісховище; з підпискою Claude — ще й вебпошук. Світлини — лише зразок, у гру не йдуть.")
         act(station, "Відкрити папку сховища", self._open_storage_folder)
         station.addSeparator()
         act(station, "Вихід", self.close, "Ctrl+Q")

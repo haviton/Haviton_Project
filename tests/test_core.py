@@ -222,7 +222,7 @@ with _tf.TemporaryDirectory() as _d:
     old_ask = _agent_mod.ask
 
     def _fake(p, m, k, system, msgs, **kw):
-        if "[[stage:sculpt]]" not in msgs[0]["content"]:        # запити скульптора — окремо від рівнів
+        if "[[stage:sculpt" not in msgs[0]["content"]:        # запити скульптора — окремо від рівнів
             calls.append(msgs[0]["content"])
         return type("R", (), {"ok": True, "truncated": False, "input_tokens": 1, "output_tokens": 1,
                               "text": _fm.answer(system, msgs[0]["content"])})()
@@ -524,11 +524,11 @@ with _tf.TemporaryDirectory() as _d:
     old_ask = _agent_mod.ask
 
     def _flaky(p, m, k, system, msgs, **kw):
-        if "[[stage:sculpt]]" not in msgs[0]["content"]:
+        if "[[stage:sculpt" not in msgs[0]["content"]:
             asked.append(msgs[0]["content"])
         if len(asked) == 2 and "boom" in globals().get("_MODE", ""):
             raise KeyboardInterrupt("світло вимкнули")
-        _own = "[[stage:sculpt]]" in msgs[0]["content"]         # тут рахуємо витрати лише самих рівнів
+        _own = "[[stage:sculpt" in msgs[0]["content"]         # тут рахуємо витрати лише самих рівнів
         return type("R", (), {"ok": True, "truncated": False, "input_tokens": 0 if _own else 100, "output_tokens": 0 if _own else 50,
                               "text": _fm.answer(system, msgs[0]["content"])})()
     _agent_mod.ask = _flaky
@@ -2206,6 +2206,8 @@ with _tf.TemporaryDirectory() as _d:
     _seen = []
 
     def _ask1(t):
+        if "[[stage:sculpt_know]]" in t:
+            return True, '{"things": {"арфа": {"know": true, "look": "велика рама зі струнами", "search": []}}}'
         _seen.append(t)
         _bad = {"colors": {"a": "#aa5533"}, "parts": [{"s": "box", "color": "a"}]}
         return True, _json.dumps({"recipes": {"Арфа": _bad if len(_seen) == 1 else _rc.telescope()}}, ensure_ascii=False)
@@ -2227,6 +2229,45 @@ with _tf.TemporaryDirectory() as _d:
     _okr, _msg = _sr.redo(_r, "arfa", 1, "Т", "", lambda t: (True, _json.dumps({"recipes": {"арфа": _rc.telescope()}})), _look1)
     _sr.snapshot = _snap
     ok(_okr and len(_n) == 2 and "h" in _json.loads((_r / _sr.RECIPES).read_text("utf-8"))["арфа"]["colors"], "агент подивився, виправив і глянув ще раз")
+    # довідник: твір + стаття + світлина → замовлення; невідоме ніде — вигадка; звичайна людина лишається людиною
+    from haviton.core import lore as _lo
+    _png = b"\x89PNG" + b"0" * 64
+    _urls = []
+
+    def _get1(url, timeout=0, raw=False):
+        _urls.append(url)
+        if raw:
+            return _png
+        if "commons" in url:
+            return {}
+        if "uk.wikipedia" in url and "%D1%82%D1%80%D0%B5%D0%BC%D0%B1%D1%96%D1%82%D0%B0" in url:
+            return {"query": {"pages": [{"index": 1, "title": "Трембіта", "extract": "Трембіта — дерев'яна труба завдовжки до чотирьох метрів, обмотана берестою.",
+                                        "fullurl": "https://uk.wikipedia.org/wiki/Т", "thumbnail": {"source": "https://upload.wikimedia.org/x.png"}},
+                                       {"index": 2, "title": "Футбол", "extract": "Футбол — командна гра з м'ячем, де беруть участь дві команди гравців."}]}}
+        return {"query": {"pages": [{"index": 1, "title": "Інше", "extract": "Зовсім інша стаття про щось геть не пов'язане із запитом людини."}]}}
+    _book = "Іван узяв стару трембіту, довгу, берестою обмотану, й засурмив. Потім прийшов Марко. Гелгудзик блимнув зеленим оком."
+    _nd = [{"key": k, "name": n, "role": "npc" if mb else "decor", "size": [1, 1, 1], **({"maybe": True} if mb else {})}
+           for k, n, mb in (("трембіта", "Трембіта", 0), ("гелгудзик", "Гелгудзик", 0), ("марко", "Марко", 1), ("чугайстер", "Чугайстер", 1))]
+    _know = _json.dumps({"things": {"трембіта": {"know": False, "search": ["трембіта"]}, "гелгудзик": {"know": False, "search": []},
+                                    "марко": {"know": True, "human": True}, "чугайстер": {"know": True, "human": False, "look": "волохатий лісовий велет", "search": []}}}, ensure_ascii=False)
+    _asks = []
+    _st = _lo.study(_r, "Т", [dict(m) for m in _nd], lambda t: (_asks.append(t), (True, _know))[1], _book, get=_get1)
+    _by = {m["key"]: m for m in _st}
+    ok("берестою" in _by["трембіта"]["facts"] and "Футбол" not in _by["трембіта"]["facts"] and len(_by["трембіта"]["pics"]) == 1 and "берестою" in _by["трембіта"]["quote"],
+       "річ: уривок твору + стаття + світлина, чуже відсіяно")
+    ok(_by["гелгудзик"]["invent"] and "зеленим оком" in _by["гелгудзик"]["quote"] and "ВИГАДАЙ" in _sr.prompt("Т", "", [_by["гелгудзик"]]), "ніде немає — вигадує, але з тим, що каже твір")
+    ok("марко" not in _by and "чугайстер" in _by and not _by["чугайстер"]["invent"], "Марко — людина, Чугайстер — ні")
+    _n0 = len(_urls)
+    _lo.study(_r, "Т", [dict(m) for m in _nd], lambda t: (_asks.append(t), (True, _know))[1], _book, get=_get1)
+    ok(len(_asks) == 1 and len(_urls) == _n0, "удруге не питаємо й не шукаємо")
+    _sh = []
+    _sr.make(_r, "Т", "", [_by["трембіта"]], lambda t: (True, "{}"), lambda t, p: (_sh.append((t, p)), (True, _json.dumps({"recipes": {"трембіта": _rc.telescope()}})))[1])
+    ok(_sh and len(_sh[0][1]) == 1 and "Світлини цієї речі: №1" in _sh[0][0], "агент бачить світлину, коли ліпить")
+    ok(_lo.links("мідна https://uk.wikipedia.org/wiki/Арфа велика") == (["https://uk.wikipedia.org/wiki/Арфа"], "мідна велика"), "посилання в побажанні — джерело")
+    ok(_lo.picture("https://evil.example/x.png", _r / "x", _get1) is None, "світлини — лише з Вікімедіа")
+    _wq = []
+    _pl = _lo.world(_r, "Т", "Карпати", lambda t: (_wq.append(t), (True, '{"search": ["трембіта"]}' if "world_know" in t else "зелені полонини #3a7a2c"))[1], None, _book, get=_get1)
+    ok("полонини" in _pl and len(_wq) == 2 and _lo.world(_r, "Т", "Карпати", None, get=_get1) == _pl, "місце дії: довідка один раз на розділ")
     ok(_agent_mod.own_design(_r, "# Д\n\n## Моделі\n- hare | заєць\n\n## Звуки\n- x\n") == "# Д\n\n## Звуки\n- x\n", "бібліотечні моделі без вибору людини не замовляємо")
 
 print(f"ЯДРО OK: перевірок {checks}")
