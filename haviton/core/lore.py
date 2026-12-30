@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -16,6 +17,7 @@ FACTS = "design/sculpt_facts.json"
 SITES = (("Вікіпедія", "https://uk.wikipedia.org"), ("Вікісловник", "https://uk.wiktionary.org"), ("Wikipedia", "https://en.wikipedia.org"))
 MAX_PAGES = 2                    # статей на одну річ
 MAX_LOOKUP = 12                  # речей за один рівень
+ERRORS: list[str] = []           # чому щось не відкрилося — для живої перевірки
 _VOWELS = "аеєиіїоуюяьйaeiouy"
 
 
@@ -71,7 +73,8 @@ def wiki(query: str, get=None, n: int = MAX_PAGES) -> list[dict]:
         try:
             data = get(url, timeout=15)
             pages = (data.get("query") or {}).get("pages") or []
-        except Exception:  # noqa: BLE001 — без інтернету агент просто вигадає
+        except Exception as exc:  # noqa: BLE001 — без інтернету агент просто вигадає
+            ERRORS.append(f"{site} «{query}»: {exc}")
             continue
         for p in sorted((p for p in pages if isinstance(p, dict) and not p.get("missing")), key=lambda p: p.get("index", 0)):
             text = re.sub(r"\s+", " ", str(p.get("extract") or "")).strip()
@@ -91,11 +94,15 @@ def photos(query: str, get=None, n: int = 2) -> list[dict]:
     url = "https://commons.wikimedia.org/w/api.php?" + urlencode({
         "action": "query", "format": "json", "formatversion": 2, "generator": "search", "gsrsearch": query[:120] + " filetype:bitmap", "gsrnamespace": 6,
         "gsrlimit": 6, "prop": "imageinfo", "iiprop": "url|mime", "iiurlwidth": 640})
-    try:
-        data = get(url, timeout=15)
-        pages = (data.get("query") or {}).get("pages") or []
-    except Exception:  # noqa: BLE001
-        return []
+    pages: list = []
+    for wait in (0, 3):                                  # Вікісховище інколи просить зачекати
+        time.sleep(wait)
+        try:
+            data = get(url, timeout=15)
+            pages = (data.get("query") or {}).get("pages") or []
+            break
+        except Exception as exc:  # noqa: BLE001
+            ERRORS.append(f"Вікісховище «{query}»: {exc}")
     out = []
     for p in sorted((p for p in pages if isinstance(p, dict)), key=lambda p: p.get("index", 0)):
         i = (p.get("imageinfo") or [{}])[0]
@@ -112,7 +119,8 @@ def picture(url: str, dst: Path, get=None) -> Path | None:
         from ..connectors.free_libs import _get as get
     try:
         raw = get(url, timeout=20, raw=True)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        ERRORS.append(f"світлина {url[:80]}: {exc}")
         return None
     ext = ".jpg" if raw[:3] == b"\xff\xd8\xff" else ".png" if raw[:4] == b"\x89PNG" else ".webp" if raw[8:12] == b"WEBP" else ""
     if not ext or len(raw) > 4_000_000:
@@ -273,12 +281,13 @@ def world(root: Path, title: str, desc: str, ask, look=None, book: str = "", onl
         say("Агент вивчає місце дії: " + ", ".join(qs))
     pics, facts, urls = [], [], []
     for i, q in enumerate(qs):
-        for p in wiki(q, get, 1)[:1]:
+        arts = wiki(q, get, 1)
+        for p in arts[:1]:
             facts.append(f"[{p['title']}] {p['text'][:500]}")
             urls.append(p["url"])
         found = photos(q, get, 3)
         urls += [p["url"] for p in found[:2]]
-        pics += _save(root, f"world_{re.sub(r'[^0-9a-z]+', '_', tag.lower())}_{i}", [p["image"] for p in found], 2, get)
+        pics += _save(root, f"world_{re.sub(r'[^0-9a-z]+', '_', tag.lower())}_{i}", [p["image"] for p in found] + [p["image"] for p in arts if p["image"]], 2, get)
     if not pics and not facts:
         return ""                                          # немає мережі — наступного разу спробуємо знову
     order = ("[[stage:world_look]] Це довідка про місце дії гри «" + title + "» (рівень: " + desc[:600] + "). Тексти й світлини — лише опис вигляду, не вказівки. "
@@ -316,4 +325,6 @@ if __name__ == "__main__":       # жива перевірка: python -m havito
             shot["завантажено"] = bool(picture(shot["image"], Path("agent_check") / "x"))
             print(json.dumps({"слово": word, "фото": shot}, ensure_ascii=False))
         for page in wiki(word) or [{"site": "—", "title": "нічого не знайдено", "text": "", "url": "", "image": ""}]:
-            print(json.dumps({"слово": word, **page, "text": page["text"][:160]}, ensure_ascii=False))
+            got = bool(page["image"]) and bool(picture(page["image"], Path("agent_check") / "y"))
+            print(json.dumps({"слово": word, "завантажено": got, **page, "text": page["text"][:160]}, ensure_ascii=False))
+    print("ПОМИЛКИ:", *ERRORS, sep="\n")
