@@ -96,6 +96,7 @@ QPushButton:hover {{ background: {c['hover']}; }}
 QPushButton:disabled {{ color: {c['disabled']}; }}
 QPushButton#primary {{ background: {c['accent']}; color: {c['accent_text']}; border: none; font-weight: 700; padding: 7px 14px; }}
 QPushButton#primary:hover {{ background: {c['accent_hover']}; }}
+QPushButton#primary:disabled {{ background: {c['border']}; color: {c['muted']}; }}
 QPushButton#flat {{ background: transparent; border: none; color: {c['muted']}; padding: 3px 8px; }}
 QPushButton#flat:hover {{ color: {c['text']}; background: {c['hover']}; }}
 

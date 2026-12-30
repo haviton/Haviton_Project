@@ -24,8 +24,9 @@ def _nonempty(values: dict[str, str]) -> dict[str, str]:
 
 class PassportDialog(QDialog):
     def __init__(self, passport: Passport, auto_values: dict[str, str], save_cb, parent=None,
-                 source_titles: list[str] | None = None):
+                 source_titles: list[str] | None = None, from_source: dict[str, str] | None = None, note: str = "", step: bool = False):
         super().__init__(parent)
+        self.from_source = {k: v for k, v in (from_source or {}).items() if v}      # перенесене з джерела — позначаємо 📖
         self.source_titles = source_titles or []
         self.passport = passport
         self.auto_values = auto_values
@@ -35,9 +36,17 @@ class PassportDialog(QDialog):
         self.forms: dict[str, QFormLayout] = {}
         self._approved_values = _nonempty(passport.values)
 
-        self.setWindowTitle("Паспорт гри")
+        self.setWindowTitle("Крок 2 з 2 · Паспорт гри" if step else "Паспорт гри")
         self.resize(1000, 700)
         root = QVBoxLayout(self)
+        self.banner = QLabel()
+        self.banner.setWordWrap(True)
+        told = [note] if note else []
+        if self.from_source:
+            told.insert(0, f"📖 З джерела задуму перенесено полів: {len(self.from_source)}. Перегляньте їх (позначені 📖), виправте, що не так, і затвердьте паспорт.")
+        self.banner.setText(" ".join(told))
+        self.banner.setVisible(bool(told))
+        root.addWidget(self.banner)
 
         # --- верхня панель: режим і прогрес ---
         top = QHBoxLayout()
@@ -62,7 +71,8 @@ class PassportDialog(QDialog):
         self.section_list.setFixedWidth(290)
         self.pages = QStackedWidget()
         for s in SECTIONS:
-            self.section_list.addItem(s.title)
+            n = sum(1 for f in s.fields if f.key in self.from_source)
+            self.section_list.addItem(f"📖{n}  {s.title}" if n else s.title)
         self.section_list.addItem(CRITERIA_TITLE)
         self._build_pages()
         self.section_list.currentRowChanged.connect(self.pages.setCurrentIndex)
@@ -132,7 +142,8 @@ class PassportDialog(QDialog):
         for f in section.fields:
             if quick and not f.quick:
                 continue
-            label = QLabel(f.label + (" *" if f.quick else ""))
+            mine = f.key in self.from_source and self.passport.values.get(f.key, "").strip() == self.from_source[f.key].strip()
+            label = QLabel(("📖 " if mine else "") + f.label + (" *" if f.quick else ""))
             label.setToolTip(f.hint)
             w = self._make_widget(f)
             w.setToolTip(f.hint)

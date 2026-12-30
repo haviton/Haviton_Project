@@ -1263,8 +1263,9 @@ class MainWindow(QMainWindow):
         self.refresh_all()
         if self.orc.connector("godot").check().status == Status.READY:
             self.godot.start()      # Godot стартує разом з грою — живий зв'язок одразу
-        if not self.orc.passport.approved and not self.orc.passport.values.get("idea"):
-            self._open_passport()
+        from ..core import idea_source
+        if idea_source.needed(self.orc) or (not self.orc.passport.approved and not self.orc.passport.values.get("idea")):
+            self._open_passport()                 # спершу джерело задуму, потім паспорт
 
     def _edit_connector_id(self, cid: str):
         connector = self.orc.connector(cid)
@@ -1283,15 +1284,61 @@ class MainWindow(QMainWindow):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
             return
+        from ..core import idea_source
+        step = idea_source.needed(self.orc)
+        if step and not self._source_gate():
+            self._append_log("Паспорт відкриється після джерела задуму: додайте текст або напишіть його самі (Ctrl+D)")
+            self.refresh_all()
+            return
+        st = idea_source.state(self.orc.project.root) if not self.orc.passport.approved else {}
         PassportDialog(self.orc.passport, self.orc.auto_values(), self.orc.save_passport, self,
-                       source_titles=self.orc.sources.titles()).exec()
+                       source_titles=self.orc.sources.titles(), from_source=st.get("moved"), note=st.get("note", "") if step else "", step=step).exec()
         if self.orc.passport.approved and self.orc.corridor.status == WAITING:
             self._after_passport()
         self.refresh_all()
 
+    def _source_gate(self) -> bool:
+        """Крок 1: джерело задуму. True — тексту досить, відоме перенесено в паспорт, можна відкривати паспорт."""
+        from ..core import idea_source
+        from ..core.ai_client import ask
+        from .bg import run_bg
+        orc, root = self.orc, self.orc.project.root
+        ai = orc.connector("ai_model")
+        prov, model, key = ai.value("provider"), ai.value("model"), ai.value("api_key")
+        ready = ai.check().status == Status.READY
+
+        def send(text):
+            r = ask(prov, model, key, "Ти — агент станції Haviton. Пиши українською. Відповідай лише JSON.",
+                    [{"role": "user", "content": text}], max_tokens=6000, timeout=300)
+            return r.ok, r.text
+
+        def on_next(finish):
+            values = dict(orc.passport.values)
+
+            def done(res, err):
+                if not dlg._alive or not orc.project or orc.project.root != root:
+                    return                                   # людина закрила вікно — нічого не чіпаємо
+                moved, note = res if res else (idea_source.basics(orc.sources, values), f"Не вдалося прочитати джерело: {err}")
+                moved = {k: v for k, v in moved.items() if not orc.passport.values.get(k, "").strip()}
+                orc.passport.values.update(moved)
+                orc.save_passport(orc.passport)
+                old = idea_source.state(root).get("moved") or {}
+                idea_source.save_state(root, confirmed=not note, moved={**old, **moved}, note=note)
+                self._append_log(f"📖 З джерела задуму в паспорт перенесено: {', '.join(idea_source.labels(moved)) or 'нічого'}" + (f". {note}" if note else ""))
+                finish()
+
+            run_bg(lambda: idea_source.fill(orc.project.name, values, orc.sources, send if ready else None), done)
+
+        dlg = SourcesDialog(orc.sources, log=self._append_log, parent=self, gate=True, on_next=on_next)
+        return bool(dlg.exec())
+
     def _open_sources(self):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
+            return
+        from ..core import idea_source
+        if idea_source.needed(self.orc):              # нова гра: джерело, а за ним одразу паспорт
+            self._open_passport()
             return
         SourcesDialog(self.orc.sources, log=self._append_log, parent=self).exec()
         self.refresh_all()
@@ -1344,7 +1391,10 @@ class MainWindow(QMainWindow):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
             return
-        from ..core import readiness
+        from ..core import idea_source, readiness
+        if idea_source.needed(self.orc) and not getattr(self, "_quiet", False):
+            self._open_passport()                     # без джерела задуму агентові нема з чого починати
+            return
         rep = readiness.assess(self.orc)
         self._show_ready_chip(rep)
         if rep.level == readiness.RED and not getattr(self, "_quiet", False):
@@ -1433,7 +1483,8 @@ class MainWindow(QMainWindow):
 
     def approve_passport_and_continue(self):
         p = self.orc.passport
-        if not p.quick_complete():
+        from ..core import idea_source
+        if not p.quick_complete() or idea_source.needed(self.orc):
             self._open_passport()
             return
         p.approve()

@@ -112,6 +112,36 @@ src.list.setCurrentRow(0)
 shot(src, "2_dzherela.png")
 src.accept()
 
+# --- крок 1 нової гри: без достатнього джерела далі не пускає; з ним — переносить відоме в паспорт ---
+from haviton.core.passport import Passport as _Pp  # noqa: E402
+from haviton.core.sources import SourceLibrary as _Sl  # noqa: E402
+
+_gl = _Sl(__import__("pathlib").Path(tmp) / "nova_hra")
+_went = []
+_gd = SourcesDialog(_gl, parent=win, gate=True, on_next=lambda done: (_went.append(1), done()))
+assert not _gd.btn_next.isEnabled() and "Почніть із джерела" in _gd.verdict.text(), "порожньо — далі не можна"
+_nt = _gl.add_note("Моя казка", "Жив собі хлопчик і мав собаку.")
+_gd.refresh(select=_nt.id)
+_gd._next()
+assert not _gd.btn_next.isEnabled() and "Замало тексту" in _gd.verdict.text() and not _went, "замало — просить доповнити"
+assert not _gd.btn_edit.isHidden(), "свій текст можна доповнити"
+shot(_gd, "2a_dzherelo_zamalo.png")
+_long = " ".join(f"Подія{chr(1072 + i % 32)}{chr(1072 + i // 32)} сталася з хлопчиком у лісі." for i in range(120))
+_gl.update_note(_nt.id, "Моя казка", _long)
+_gd.refresh(select=_nt.id)
+assert _gd.btn_next.isEnabled() and _gd.verdict.text().startswith("✓"), "досить тексту — «Далі» відкрито"
+shot(_gd, "2b_dzherelo_dosyt.png")
+_gd._next()
+assert _went and _gd.result() == 1, "«Далі» переносить дані й закриває вікно"
+_pp = _Pp()
+_mv = {"hero": "Хлопчик із собакою", "idea": "Пошук собаки в лісі"}
+_pp.values.update(_mv)
+_pd = PassportDialog(_pp, {}, lambda _p: None, win, from_source=_mv, step=True)
+assert _pd.rows["hero"][0].text().startswith("📖") and not _pd.rows["emotion"][0].text().startswith("📖"), "перенесене позначено"
+assert "Перегляньте" in _pd.banner.text() and "Крок 2" in _pd.windowTitle(), "паспорт пояснює, що перенесено"
+shot(_pd, "2c_pasport_z_dzherela.png")
+_pd.reject()
+
 # --- паспорт ---
 print(f"[{time.monotonic() - _T0:6.0f} с] крок: паспорт")
 dlg = PassportDialog(win.orc.passport, win.orc.auto_values(), win.orc.save_passport, win,

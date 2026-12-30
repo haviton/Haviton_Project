@@ -2278,4 +2278,38 @@ with _tf.TemporaryDirectory() as _d:
     ok(not _cs.simple(_sv), "після власного рецепта — вже не простенький")
     ok(_agent_mod.own_design(_r, "# Д\n\n## Моделі\n- hare | заєць\n\n## Звуки\n- x\n") == "# Д\n\n## Звуки\n- x\n", "бібліотечні моделі без вибору людини не замовляємо")
 
+# --- крок 1: джерело задуму перед паспортом ---
+from haviton.core import idea_source as _iso  # noqa: E402
+from haviton.core.sources import SourceLibrary as _SL2  # noqa: E402
+
+with _tf.TemporaryDirectory() as _d:
+    _r = _P(_d)
+    _lb = _SL2(_r)
+    ok(not _iso.measure(_lb)["ok"] and not _iso.measure(None)["ok"], "без джерела — стоп")
+    _n1 = _lb.add_note("Казка", "Коротко.")
+    ok("бракує ще" in _iso.measure(_lb)["text"], "замало — скільки бракує")
+    _lb.update_note(_n1.id, "", "ла ла ла " * 400)
+    ok(not _iso.measure(_lb)["ok"] and "повторюється" in _iso.measure(_lb)["text"], "повтори не рахуються")
+    _tale = " ".join(f"Пригода{chr(1072 + i % 32)}{chr(1072 + i // 32)} чекала на Івася за горою." for i in range(110))
+    _lb.update_note(_n1.id, "", _tale)
+    ok(_iso.measure(_lb)["ok"] and _lb.sources[0].title == "Казка", "досить тексту")
+    _asked = []
+    _got, _nt2 = _iso.fill("Гра", {"hero": "Мій герой", "title": "Гра"}, _lb,
+                          lambda t: (_asked.append(t), (True, '{"hero": "Інший", "idea": "Івась шукає пригоди", "levels": ["Гора", "Ліс"], "camera": "Згори", "boss": "немає", "xx": "1"}'))[1])
+    ok(_got == {"source": "Казка", "idea": "Івась шукає пригоди", "levels": "Гора\nЛіс"} and not _nt2, f"порожні поля — з джерела, людське й технічне не чіпаємо: {_got}")
+    ok("Івася" in _asked[0] and '"hero"' not in _asked[0] and '"camera"' not in _asked[0], "питаємо лише про порожні поля з твору")
+    _got, _nt2 = _iso.fill("Гра", {}, _lb, lambda t: (False, "ліміт"))
+    ok(_got == {"source": "Казка"} and "ліміт" in _nt2, "ШІ не відповів — паспорт заповнює людина")
+    _oo = type("O", (), {})()
+    _oo.project = type("G", (), {"root": _r})()
+    _oo.passport, _oo.sources = type("Pp", (), {"approved": False})(), _lb
+    _oo.corridor = type("C", (), {"version": 0, "lap": 1, "current": lambda s: type("S", (), {"id": "idea"})()})()
+    ok(_iso.needed(_oo), "джерело ще не підтверджено — спершу воно")
+    _iso.save_state(_r, confirmed=True)
+    ok(not _iso.needed(_oo), "підтверджено — далі паспорт")
+    _lb.remove(_n1.id)
+    ok(_iso.needed(_oo), "джерело видалили — знову крок 1")
+    _oo.passport.approved = True
+    ok(not _iso.needed(_oo), "затверджений паспорт — старі ігри не зупиняємо")
+
 print(f"ЯДРО OK: перевірок {checks}")

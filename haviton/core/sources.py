@@ -299,6 +299,15 @@ class SourceLibrary:
         self.extract(s)
         return s
 
+    def update_note(self, sid: str, title: str, text: str) -> Source | None:
+        """Доповнити власний текст (нотатку)."""
+        s = self.get(sid)
+        if s is None or s.kind != NOTE:
+            return None
+        s.title, s.note = title or s.title, text
+        self.save()
+        return self.extract(s)
+
     def remove(self, sid: str) -> None:
         self.sources = [s for s in self.sources if s.id != sid]
         txt = self.text_path(sid)

@@ -49,6 +49,9 @@ class AgentRunner(QObject):
             return False, "Спершу відкрийте гру"
         if self.run.status == DONE:
             return False, "Гру завершено"
+        from ..core import idea_source
+        if idea_source.needed(self.orc):
+            return False, "Спершу джерело задуму: відкрийте «Джерела задуму» (Ctrl+D), додайте текст і перегляньте паспорт"
         if self.run.status == WAITING:
             return False, "Агент чекає вашого рішення"
         if not self.orc.connector("ai_model").is_free() and self.orc.budget_left() <= 0:

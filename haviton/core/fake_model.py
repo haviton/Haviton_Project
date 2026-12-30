@@ -44,6 +44,9 @@ def answer(system: str, prompt: str) -> str:
     title = _tag(text, "title", "Гра")
     chapter = int(_tag(text, "chapter", "1") or 1)
 
+    if "[[stage:passport_source]]" in prompt:   # перенести з джерела в паспорт
+        return json.dumps({"idea": "Юнга шукає скарб на острові", "hero": "Джим Гокінс, сміливий юнга", "setting": "Острів у південному морі",
+                           "enemies": "Пірати Сільвера"}, ensure_ascii=False)
     if "[[stage:sculpt_know]]" in prompt:   # довідник: усе знаю, незнайомих імен не чіпаю
         keys = re.findall(r'^- "([^"]+)" —.*?(людина)?\]?$', prompt, re.M)
         return json.dumps({"things": {k: {"know": True, "human": bool(h), "look": "", "search": []} for k, h in keys}}, ensure_ascii=False)

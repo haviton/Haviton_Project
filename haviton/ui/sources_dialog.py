@@ -6,9 +6,10 @@ from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
-    QPushButton, QSplitter, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
+from ..core import idea_source
 from ..core.sources import ERROR, FILE_TYPES, KIND_LABEL, OK, READING, Source, SourceLibrary
 
 ICON = {"file": "📄", "url": "🔗", "note": "📝"}
@@ -34,45 +35,76 @@ class _ReadJob(QRunnable):
 
 
 class NoteDialog(QDialog):
-    def __init__(self, parent=None):
+    """Власний текст: новий або доповнення вже написаного. need — скільки знаків радимо (0 — без лічильника)."""
+
+    def __init__(self, parent=None, title: str = "", text: str = "", need: int = 0):
         super().__init__(parent)
-        self.setWindowTitle("Нова нотатка")
-        self.resize(520, 360)
+        self.setWindowTitle("Доповнити свій текст" if text else "Написати задум самому")
+        self.resize(720, 560)
         lay = QVBoxLayout(self)
         self.title = QLineEdit()
         self.title.setPlaceholderText("Назва, наприклад «Мої ідеї про світ»")
         self.text = QPlainTextEdit()
-        self.text.setPlaceholderText("Опишіть задум, персонажів, сцени — усе, що агент має знати.")
+        self.text.setPlaceholderText("Розкажіть історію своїми словами:\n\n• " + "\n• ".join(idea_source.ASK))
+        self.title.setText(title)
+        self.text.setPlainText(text)
+        self.count = QLabel()
+        self._need = need
+        self.text.textChanged.connect(self._count)
         lay.addWidget(self.title)
         lay.addWidget(self.text)
+        lay.addWidget(self.count)
+        self._count()
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Ok).setText("Додати")
+        buttons.button(QDialogButtonBox.Ok).setText("Зберегти" if text else "Додати")
         buttons.button(QDialogButtonBox.Cancel).setText("Скасувати")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
 
 
+    def _count(self) -> None:
+        n = len(" ".join(self.text.toPlainText().split()))
+        self.count.setText(f"{n} знаків" + (f" · потрібно ще {self._need - n}" if self._need > n else " · ✓ досить" if self._need else ""))
+
+
 class SourcesDialog(QDialog):
-    def __init__(self, library: SourceLibrary, log=None, parent=None):
+    """gate=True — перший крок нової гри: «Далі» відкриється, коли тексту досить. on_next(done) переносить дані в паспорт
+    у фоні й викликає done(), коли можна закривати вікно."""
+
+    def __init__(self, library: SourceLibrary, log=None, parent=None, gate: bool = False, on_next=None):
         super().__init__(parent)
         self.library = library
         self.log = log or (lambda _t: None)
         self.pool = QThreadPool.globalInstance()
         self._jobs: list[_ReadJob] = []
 
-        self.setWindowTitle("Джерела задуму")
+        self.gate, self.on_next = gate, on_next
+        self._alive = True
+        self.setWindowTitle("Крок 1 з 2 · Джерело задуму" if gate else "Джерела задуму")
         self.resize(1000, 620)
         root = QVBoxLayout(self)
         intro = QLabel("Додайте книги, документи, посилання на сторінки або власні нотатки. "
                        "Станція витягне з них текст, а агент прочитає його на етапі «Задум».")
+        if gate:
+            intro.setText("<b>Спершу — джерело задуму.</b> З нього агент дізнається, про що гра: додайте казку, книгу, документ чи посилання "
+                          "або напишіть історію самі. Потім відкриється паспорт гри, і відоме з джерела вже буде в ньому.")
         intro.setWordWrap(True)
         root.addWidget(intro)
+        self.meter = QProgressBar()
+        self.meter.setRange(0, 100)
+        self.meter.setTextVisible(False)
+        self.meter.setFixedHeight(10)
+        self.verdict = QLabel()
+        self.verdict.setWordWrap(True)
+        if gate:
+            root.addWidget(self.meter)
+            root.addWidget(self.verdict)
 
         add_row = QHBoxLayout()
         for text, slot in (("📄  Додати файл…", self._add_file),
                            ("🔗  Додати посилання…", self._add_url),
-                           ("📝  Додати нотатку…", self._add_note)):
+                           ("✍  Написати самому…", self._add_note)):
             b = QPushButton(text)
             b.clicked.connect(slot)
             add_row.addWidget(b)
@@ -89,6 +121,10 @@ class SourcesDialog(QDialog):
         btns = QHBoxLayout()
         self.btn_reread = QPushButton("Прочитати знову")
         self.btn_reread.clicked.connect(self._reread)
+        self.btn_edit = QPushButton("✍ Доповнити")
+        self.btn_edit.setToolTip("Відкрити свій текст і дописати")
+        self.btn_edit.clicked.connect(self._edit_note)
+        btns.addWidget(self.btn_edit)
         self.btn_remove = QPushButton("Видалити")
         self.btn_remove.clicked.connect(self._remove)
         btns.addWidget(self.btn_reread)
@@ -113,9 +149,14 @@ class SourcesDialog(QDialog):
         self.summary = QLabel()
         bottom = QHBoxLayout()
         bottom.addWidget(self.summary, 1)
-        close = QPushButton("Закрити")
-        close.clicked.connect(self.accept)
-        bottom.addWidget(close)
+        self.btn_close = QPushButton("Пізніше" if gate else "Закрити")
+        self.btn_close.clicked.connect(self.reject if gate else self.accept)
+        self.btn_next = QPushButton("Далі: паспорт гри →")
+        self.btn_next.setObjectName("primary")
+        self.btn_next.clicked.connect(self._next)
+        if gate:
+            bottom.addWidget(self.btn_next)
+        bottom.addWidget(self.btn_close)
         root.addLayout(bottom)
 
         self.refresh()
@@ -134,7 +175,43 @@ class SourcesDialog(QDialog):
                 self.list.setCurrentItem(item)
         self.list.blockSignals(False)
         self.summary.setText(self.library.summary())
+        self._judge()
         self._show_preview()
+
+    def _judge(self) -> None:
+        """Чи досить джерела, щоб іти до паспорта."""
+        if not self.gate:
+            return
+        m = idea_source.measure(self.library)
+        reading = any(s.status == READING for s in self.library.sources)
+        self.meter.setValue(int(m["share"] * 100))
+        self.verdict.setText("⏳ Читаю джерело…" if reading and not m["ok"] else m["text"])
+        self.btn_next.setEnabled(m["ok"] and not reading)
+        self.btn_next.setToolTip("" if m["ok"] else "Спершу доповніть джерело")
+
+    def _next(self) -> None:
+        if not idea_source.measure(self.library)["ok"]:
+            self._judge()
+            return
+        if self.on_next is None:
+            self.accept()
+            return
+        self.btn_next.setEnabled(False)
+        self.btn_next.setText("⏳ Агент читає джерело…")
+        self.verdict.setText("Агент переносить відоме з джерела в паспорт. Це триває до кількох хвилин.")
+        self.meter.setRange(0, 0)
+        for b in self.findChildren(QPushButton):
+            if b is not self.btn_close:
+                b.setEnabled(False)
+        self.on_next(self._done)
+
+    def _done(self) -> None:
+        if self._alive:
+            self.accept()
+
+    def done(self, code: int) -> None:
+        self._alive = False
+        super().done(code)
 
     def _selected(self) -> Source | None:
         item = self.list.currentItem()
@@ -145,6 +222,7 @@ class SourcesDialog(QDialog):
         has = s is not None
         self.btn_reread.setEnabled(has and s.kind != "note")
         self.btn_remove.setEnabled(has)
+        self.btn_edit.setVisible(has and s.kind == "note")
         if not s:
             self.info.setText("Виберіть джерело, щоб побачити витягнутий текст.")
             self.preview.clear()
@@ -185,10 +263,22 @@ class SourcesDialog(QDialog):
             self._read(self.library.add_url(url))
 
     def _add_note(self) -> None:
-        dlg = NoteDialog(self)
+        have = idea_source.measure(self.library)["chars"] if self.gate else 0
+        dlg = NoteDialog(self, need=max(0, idea_source.MIN_CHARS - have) if self.gate else 0)
         if dlg.exec() and dlg.text.toPlainText().strip():
             s = self.library.add_note(dlg.title.text().strip(), dlg.text.toPlainText())
             self.log(f"Додано нотатку «{s.title}»")
+            self.refresh(select=s.id)
+
+    def _edit_note(self) -> None:
+        s = self._selected()
+        if not s or s.kind != "note":
+            return
+        others = idea_source.measure(self.library)["chars"] - len(" ".join(s.note.split())) if self.gate else 0
+        dlg = NoteDialog(self, s.title, s.note, need=max(0, idea_source.MIN_CHARS - others) if self.gate else 0)
+        if dlg.exec() and dlg.text.toPlainText().strip():
+            self.library.update_note(s.id, dlg.title.text().strip(), dlg.text.toPlainText())
+            self.log(f"Доповнено «{s.title}»: {s.describe()}")
             self.refresh(select=s.id)
 
     def _reread(self) -> None:
