@@ -1323,7 +1323,7 @@ class MainWindow(QMainWindow):
                 orc.passport.values.update(moved)
                 orc.save_passport(orc.passport)
                 old = idea_source.state(root).get("moved") or {}
-                idea_source.save_state(root, confirmed=not note, moved={**old, **moved}, note=note)
+                idea_source.save_state(root, confirmed=not note or note.startswith("❓"), moved={**old, **moved}, note=note)
                 self._append_log(f"📖 З джерела задуму в паспорт перенесено: {', '.join(idea_source.labels(moved)) or 'нічого'}" + (f". {note}" if note else ""))
                 finish()
 
