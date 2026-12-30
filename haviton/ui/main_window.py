@@ -388,6 +388,8 @@ class MainWindow(QMainWindow):
         act(game, "Джерела задуму…", self._open_sources, "Ctrl+D")
         act(game, "Паспорт гри…", self._open_passport, "Ctrl+P")
         act(game, "📋 Характеристика гри…", self.open_bible, "Ctrl+Shift+P")
+        act(game, "⚙ Налаштування агента…", self.open_agent_settings, "Ctrl+Shift+A")
+        act(game, "🎨 Палітра світу… (світло, хвилі, серпанок)", self.open_palette, "Ctrl+Shift+L")
         act(game, "Бібліотека ресурсів…", lambda: self.open_library("polyhaven"), "Ctrl+L")
         res_menu = game.addMenu("🎨 Ресурси гри (текстури, моделі, музика)")
         self._res_mode_actions = {}
@@ -1293,9 +1295,57 @@ class MainWindow(QMainWindow):
         st = idea_source.state(self.orc.project.root) if not self.orc.passport.approved else {}
         PassportDialog(self.orc.passport, self.orc.auto_values(), self.orc.save_passport, self,
                        source_titles=self.orc.sources.titles(), from_source=st.get("moved"), note=st.get("note", "") if step else "", step=step).exec()
+        from ..core import agent_settings
         if self.orc.passport.approved and self.orc.corridor.status == WAITING:
-            self._after_passport()
+            if self._settings_step():
+                self._after_passport()
+        elif agent_settings.needed(self.orc) and not os.environ.get("HAVITON_NO_GATES"):
+            self._start()                             # нова гра: крок 3 «Налаштування агента», а за ним старт
         self.refresh_all()
+
+    def open_agent_settings(self, tab="graphics", step: bool = False) -> bool:
+        """⚙ Що агентові дозволено: графіка, спосіб роботи, ваші правила. step — крок 3 нової гри."""
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру — налаштування агента в кожної гри свої.")
+            return False
+        from .agent_settings_dialog import AgentSettingsDialog
+        dlg = AgentSettingsDialog(self.orc, self, self._append_log, step, tab if isinstance(tab, str) else "graphics",
+                                  self._show_level_again, self._open_rules_file)
+        ok = bool(dlg.exec())
+        for a, key, d in ((self.act_stop_stages, "stop_at_stages", True), (self.act_model_libs, "use_model_libs", False), (self.act_lookup, "web_lookup", True)):
+            a.setChecked(self._auto_on(key, d))             # меню «Станція» показує те саме
+        return ok
+
+    def _open_rules_file(self):
+        from ..core import rules as rules_mod
+        self.tabs.setCurrentWidget(self.code_view)
+        self.code_view.open_file(rules_mod.ensure(self.orc.project.root))
+
+    def _settings_step(self) -> bool:
+        """Крок 3 нової гри. True — можна стартувати."""
+        from ..core import agent_settings
+        if os.environ.get("HAVITON_NO_GATES") or not agent_settings.needed(self.orc):
+            return True
+        if self.open_agent_settings(step=True):
+            return True
+        self._append_log("Агент чекає: перегляньте «Налаштування агента» і натисніть «Зберегти й почати» (F5)")
+        return False
+
+    def open_palette(self):
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
+            return
+        from .palette_dialog import PaletteDialog
+        PaletteDialog(self.orc, self, self._append_log, self._show_level_again).exec()
+
+    def _show_level_again(self):
+        """Показати перший рівень у «Сцені» ще раз — після змін у файлі рівня."""
+        from ..bridge.level_view import load_levels, view_commands
+        gd = self.orc.project.root / "godot"
+        levels = load_levels(gd)
+        link = getattr(self.orc, "godot_link", None)
+        if levels and link:
+            link.apply_level(view_commands(levels[0], gd))
 
     def _source_gate(self) -> bool:
         """Крок 1: джерело задуму. True — тексту досить, відоме перенесено в паспорт, можна відкривати паспорт."""
@@ -1395,6 +1445,8 @@ class MainWindow(QMainWindow):
         if idea_source.needed(self.orc) and not getattr(self, "_quiet", False):
             self._open_passport()                     # без джерела задуму агентові нема з чого починати
             return
+        if not getattr(self, "_quiet", False) and not self._settings_step():
+            return
         rep = readiness.assess(self.orc)
         self._show_ready_chip(rep)
         if rep.level == readiness.RED and not getattr(self, "_quiet", False):
@@ -1489,7 +1541,9 @@ class MainWindow(QMainWindow):
             return
         p.approve()
         self.orc.save_passport(p)
-        self._after_passport()
+        if self._settings_step():
+            self._after_passport()
+        self.refresh_all()
 
     def _after_passport(self):
         if self.orc.on_passport_approved():
@@ -1530,9 +1584,7 @@ class MainWindow(QMainWindow):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру — правила агента в кожної гри свої.")
             return
-        from ..core import rules as rules_mod
-        self.tabs.setCurrentWidget(self.code_view)
-        self.code_view.open_file(rules_mod.ensure(self.orc.project.root))
+        self.open_agent_settings("rules")
 
     def translate_game(self):
         """Тексти рівнів → англійська (поля *_en); мову гравець вибирає в налаштуваннях гри."""

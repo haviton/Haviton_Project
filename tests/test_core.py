@@ -222,7 +222,7 @@ with _tf.TemporaryDirectory() as _d:
     old_ask = _agent_mod.ask
 
     def _fake(p, m, k, system, msgs, **kw):
-        if "[[stage:sculpt" not in msgs[0]["content"]:        # запити скульптора — окремо від рівнів
+        if "[[stage:sculpt" not in msgs[0]["content"] and "[[stage:palette" not in msgs[0]["content"]:        # запити скульптора — окремо від рівнів
             calls.append(msgs[0]["content"])
         return type("R", (), {"ok": True, "truncated": False, "input_tokens": 1, "output_tokens": 1,
                               "text": _fm.answer(system, msgs[0]["content"])})()
@@ -524,11 +524,11 @@ with _tf.TemporaryDirectory() as _d:
     old_ask = _agent_mod.ask
 
     def _flaky(p, m, k, system, msgs, **kw):
-        if "[[stage:sculpt" not in msgs[0]["content"]:
+        if "[[stage:sculpt" not in msgs[0]["content"] and "[[stage:palette" not in msgs[0]["content"]:
             asked.append(msgs[0]["content"])
         if len(asked) == 2 and "boom" in globals().get("_MODE", ""):
             raise KeyboardInterrupt("світло вимкнули")
-        _own = "[[stage:sculpt" in msgs[0]["content"]         # тут рахуємо витрати лише самих рівнів
+        _own = ("[[stage:sculpt" in msgs[0]["content"] or "[[stage:palette" in msgs[0]["content"])         # тут рахуємо витрати лише самих рівнів
         return type("R", (), {"ok": True, "truncated": False, "input_tokens": 0 if _own else 100, "output_tokens": 0 if _own else 50,
                               "text": _fm.answer(system, msgs[0]["content"])})()
     _agent_mod.ask = _flaky
@@ -2317,5 +2317,34 @@ with _tf.TemporaryDirectory() as _d:
     ok(_iso.needed(_oo), "джерело видалили — знову крок 1")
     _oo.passport.approved = True
     ok(not _iso.needed(_oo), "затверджений паспорт — старі ігри не зупиняємо")
+
+# --- палітра прийомів і дозволи людини ---
+from haviton.core import agent_settings as _as, palette as _pl  # noqa: E402
+
+ok(all(set(_pl.default(w)) == set(_pl.fits(w)) and _pl.clean({}, w) == _pl.balance(_pl.default(w)) for w in _lk2.WORLDS), "кожен світ має палітру")
+_c = _pl.clean({"light": "ракета", "haze": 7, "waves": "0.4", "wind": None, "xx": 1, "city": "old"}, "sea")
+ok(_c["light"] == "day" and _c["haze"] == 1.0 and _c["waves"] == 0.4 and "xx" not in _c and "city" not in _c, f"дурниці відкинуто: {_c}")
+_v = {"world": "sea", "fx": _pl.clean({"waves": 0.9, "light": "sunset"}, "sea")}
+ok(_pl.mask(_v, {"waves": False}) and _v["fx"]["waves"] == 0 and _v["fx"]["light"] == "sunset", "без галочки прийому немає")
+ok(_pl.mask(_v, {}) and _v["fx"]["waves"] == 0.9 and "fx_want" not in _v, "галочку повернули — повернувся й вибір агента")
+_lv = {"sky": "night", "look": {"world": "forest"}}
+_ask = []
+_told = _pl.direct(_lv, "Т", "Ліс", lambda t: (_ask.append(t), (True, '{"mood": "тривога", "fx": {"light": "storm", "rays": 0.9, "haze": 0.7}}'))[1], allowed={"rays": False})
+ok('"rays"' not in _ask[0] and '"haze"' in _ask[0] and _lv["look"]["fx"]["rays"] == 0 and _lv["look"]["fx"]["light"] == "storm" and "тривога" in _told, "забороненого агентові навіть не показуємо")
+ok(_pl.adjust(_lv, {"haze": 0.0, "rays": 1, "light": "day"}, {"rays": False}) and _lv["look"]["fx"]["haze"] == 0.3 and _lv["look"]["fx"]["rays"] == 0, "після знімка — м'яка поправка")
+_lv2 = {"sky": "evening", "look": {"world": "village"}}
+_pl.direct(_lv2, "Т", "", lambda t: (False, ""))
+ok(_lv2["look"]["fx"]["light"] == "sunset", "ШІ мовчить — типова палітра")
+with _tf.TemporaryDirectory() as _d:
+    _r = _P(_d)
+    (_r / "godot/haviton").mkdir(parents=True)
+    (_r / "godot/haviton/level.json").write_text(_json.dumps({"levels": [{"title": "М", "objects": [{"id": "h", "role": "player", "shape": "character", "size": [.6, 1.7, .6], "position": [0, .85, 2]}], "look": {"world": "sea"}}]}), encoding="utf-8")
+    _cs.recast_file(_r / "godot")
+    _get = lambda: _json.loads((_r / "godot/haviton/level.json").read_text("utf-8"))["levels"][0]["look"]  # noqa: E731
+    ok(_get()["fx"]["waves"] == 0.6, "давніша гра отримує палітру свого світу")
+    ok(_as.save(_r, {**_as.recommended(), "waves": False}) == 1 and _get()["fx"]["waves"] == 0, "галочка діє на готові рівні одразу")
+    ok(_pl.set_human(_r, 1, {"haze": 0.8}) and _get()["fx"]["haze"] == 0.8 and _get()["fx"]["waves"] == 0 and _pl.human_choice(_r, 1)["waves"] == 0.6, "людина підкрутила сама")
+    ok(not _pl.adjust_file(_r / "godot", 1, {"haze": 0.1}), "вибір людини агент не чіпає")
+    ok(_as.confirmed(_r) and _as.save(_r, _as.recommended()) == 1 and _get()["fx"]["waves"] == 0.6, "усе дозволено — хвилі повернулися")
 
 print(f"ЯДРО OK: перевірок {checks}")

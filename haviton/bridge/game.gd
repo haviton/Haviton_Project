@@ -273,6 +273,7 @@ var _slide := 0
 var day_cycle := 0.0              # секунд на добу (0 — без зміни дня й ночі)
 var _day_t := 0.3                 # 0..1: 0.25 — полудень, 0.75 — північ
 var weather: CPUParticles3D
+var air_fx: CPUParticles3D        # порошинки, листя, світлячки довкола героя (палітра)
 var _weather_kind := ""
 var swayers := []                 # дерева й кущі, що гойдаються на вітрі: [{n, p, a}]
 var critters := []                # тварини-мешканці: [{node, home, target, wait, speed, radius}]
@@ -796,7 +797,17 @@ func _build_level() -> bool:
 	_weather_kind = str(lv.get("weather", ""))
 	var own_sky := World.ready() and World.mood(env, sky_mat, sun, lv)     # космос, печера, дно моря мають своє небо
 	if not own_sky:
-		_apply_sky(str(lv.get("sky", "day")))
+		var sky_kind := str(lv.get("sky", "day"))
+		if World.ready() and not World.fx_of(lv.get("look", {})).is_empty() and str(World.fx_of(lv["look"]).get("light", "day")) != "day":
+			sky_kind = "day"                       # пору дня вибрала палітра — панорама з бібліотеки їй заважала б
+		_apply_sky(sky_kind)
+	if World.ready():
+		World.palette(env, sky_mat, sun, lv, not _weak_gpu() and int(settings.get("quality", 2)) >= 2, day_cycle <= 0.0)
+		if air_fx:
+			air_fx.queue_free()
+		air_fx = World.air(lv.get("look", {}), _weak_gpu())
+		if air_fx:
+			add_child(air_fx)
 	var farea = lv.get("floor_area", null)
 	if typeof(farea) == TYPE_ARRAY and farea.size() == 4 and str(lv.get("ground", "")) != "" and not World.ready():
 		_apply_floor(str(lv.get("ground", "")))      # хата без даху: довкола двір, підлога — лише в стінах
@@ -2278,6 +2289,8 @@ func _nature(delta: float) -> void:
 	if day_cycle > 0.0 and state == "play":
 		_day_t = fmod(_day_t + delta / day_cycle, 1.0)
 		_apply_daylight()
+	if air_fx and player:
+		air_fx.global_position = player.global_position + Vector3(0, 2.4, 0)
 	if weather and player:
 		weather.global_position = player.global_position + Vector3(0, 9, 0)
 
@@ -2831,6 +2844,8 @@ func _lighten(lv: int) -> void:
 	var vp := get_viewport()
 	if lv >= 1:
 		vp.msaa_3d = Viewport.MSAA_DISABLED
+		env.volumetric_fog_enabled = false
+		env.ssr_enabled = false
 		env.ssao_enabled = false
 	if lv >= 2:
 		env.glow_enabled = false

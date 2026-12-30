@@ -81,7 +81,7 @@ class SourcesDialog(QDialog):
 
         self.gate, self.on_next = gate, on_next
         self._alive = True
-        self.setWindowTitle("Крок 1 з 2 · Джерело задуму" if gate else "Джерела задуму")
+        self.setWindowTitle("Крок 1 з 3 · Джерело задуму" if gate else "Джерела задуму")
         self.resize(1000, 620)
         root = QVBoxLayout(self)
         intro = QLabel("Додайте книги, документи, посилання на сторінки або власні нотатки. "

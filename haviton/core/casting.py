@@ -12,7 +12,7 @@ import math
 import re
 from pathlib import Path
 
-from . import human, look, recipes, sculpt
+from . import human, look, palette, recipes, sculpt
 
 VERSION = 2
 
@@ -213,13 +213,15 @@ def _on_ground(o: dict) -> None:
 
 
 def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None = None, godot_dir: Path | None = None,
-           text: str = "", own: dict | None = None) -> int:
+           text: str = "", own: dict | None = None, allowed: dict | None = None) -> int:
     """Переосмислює об'єкти рівня на місці. Повертає, скільком дано власну фігуру.
 
     godot_dir — куди скульптор кладе виліплені речі; own — рецепти, які для цієї гри написав ШІ ({назва: рецепт}).
     """
     manual = manual or set()
     view = look.settle(level, text)
+    if palette.ensure(level) and allowed:        # прийоми картинки є в кожного рівня, і в давніше зробленого
+        palette.mask(level["look"], allowed)
     world, culture = view["world"], view.get("culture", "")
     carve = _Carver(godot_dir, own or {}, world)
     objs = [o for o in level.get("objects", []) if isinstance(o, dict)]
@@ -710,9 +712,14 @@ class _Carver:
 
     def around(self, level: dict, view: dict) -> None:
         """Що видно довкола й на обрії: вулиця, корабель у морі, замок на пагорбі, планета в небі."""
-        if self.dir is None or "around" in view:
+        if self.dir is None:
             return
-        sets = {"city": ["city1", "city2", "city3", "city4", "lamp"], "sea": ["ship"], "castle": ["cottage", "castle"], "space": ["dome", "rocket", "planet"], "desert": ["tent", "pyramid"], "underwater": []}
+        want = str((view.get("fx") or {}).get("city", "")) if self.world == "city" else ""
+        if "around" in view and view.get("around_city", want) == want:
+            return
+        if want:
+            view["around_city"] = want
+        sets = {"city": [*recipes.CITY.get(str((view.get("fx") or {}).get("city", "mixed")), recipes.CITY["mixed"]), "lamp"], "sea": ["ship"], "castle": ["cottage", "castle"], "space": ["dome", "rocket", "planet"], "desert": ["tent", "pyramid"], "underwater": []}
         names = sets.get(self.world, ["cottage"] if self.world in ("village", "meadow", "mountain", "winter") and view.get("culture") != "ua" else [])
         out = []
         for nm in names:
@@ -815,7 +822,7 @@ def recast_file(godot_dir: Path) -> int:
     manual = manual_ids(Path(godot_dir).parent)
     moved = moved_ids(Path(godot_dir).parent)
     own = own_recipes(Path(godot_dir).parent)
-    n = sum(recast(lv, manual, moved, Path(godot_dir), "", own) for lv in (doc.get("levels") or [doc]) if isinstance(lv, dict) and isinstance(lv.get("objects"), list))
+    n = sum(recast(lv, manual, moved, Path(godot_dir), "", own, palette.allowed_for(Path(godot_dir).parent)) for lv in (doc.get("levels") or [doc]) if isinstance(lv, dict) and isinstance(lv.get("objects"), list))
     if json.dumps(doc, ensure_ascii=False, sort_keys=True) != before:
         keep = Path(godot_dir).parent / "design" / "level_before_v113.json"     # рівень до переосмислення — про всяк випадок
         if not keep.exists():

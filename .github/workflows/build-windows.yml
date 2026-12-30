@@ -42,7 +42,7 @@ jobs:
         run: |
           "BUILD = ${{ github.run_number }}" | Out-File -Encoding utf8 haviton\_build.py
           python tools/installer_art.py installer/art
-          pyinstaller --noconfirm --windowed --name Haviton --icon installer/art/haviton.ico --add-data "haviton/bridge/*.gd;haviton/bridge" --add-data "haviton/bridge/kit/*.bin;haviton/bridge/kit" --add-data "haviton/workshop/*.py;haviton/workshop" --add-data "haviton/ui/haviton.png;haviton/ui" run_haviton.py
+          pyinstaller --noconfirm --windowed --name Haviton --icon installer/art/haviton.ico --add-data "haviton/bridge/*.gd;haviton/bridge" --add-data "haviton/bridge/kit/*.bin;haviton/bridge/kit" --add-data "haviton/workshop/*.py;haviton/workshop" --add-data "haviton/ui/haviton.png;haviton/ui" --add-data "haviton/ui/check.png;haviton/ui" run_haviton.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # у програмі мають бути всі файли Godot (без них сцена й гра не запустяться)
           foreach ($f in "viewer.gd", "game.gd", "props.gd", "world.gd", "dress.gd", "figures.bin", "stars.bin", "noise.bin", "leaf.bin", "hv_blender.py") {
@@ -128,7 +128,7 @@ jobs:
           echo "BUILD = ${{ github.run_number }}" > haviton/_build.py
           python tools/installer_art.py installer/art
           pyinstaller --noconfirm --windowed --name Haviton --osx-bundle-identifier io.haviton.station \
-            --icon installer/art/haviton.png --add-data "haviton/ui/haviton.png:haviton/ui" \
+            --icon installer/art/haviton.png --add-data "haviton/ui/haviton.png:haviton/ui" --add-data "haviton/ui/check.png:haviton/ui" \
             --add-data "haviton/bridge/*.gd:haviton/bridge" --add-data "haviton/bridge/kit/*.bin:haviton/bridge/kit" --add-data "haviton/workshop/*.py:haviton/workshop" run_haviton.py
           for f in viewer.gd game.gd props.gd world.gd dress.gd figures.bin stars.bin noise.bin leaf.bin hv_blender.py; do
             find dist/Haviton.app -name "$f" | grep -q . || { echo "::error::У збірці немає $f"; exit 1; }

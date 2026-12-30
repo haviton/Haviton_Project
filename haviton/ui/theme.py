@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 PALETTES = {
     "light": {
         "bg": "#eceef2", "panel": "#f7f8fa", "panel_2": "#ffffff", "border": "#d8dce3",
@@ -38,6 +40,9 @@ TEXT = C["text"]
 MUTED = C["muted"]
 BORDER = C["border"]
 PANEL_2 = C["panel_2"]
+
+
+TICK = (Path(__file__).resolve().parent / "check.png").as_posix()      # галочка в прапорцях
 
 
 def build_style(c: dict) -> str:
@@ -105,6 +110,7 @@ QRadioButton::indicator, QCheckBox::indicator {{ width: 14px; height: 14px; bord
 QRadioButton::indicator {{ border-radius: 7px; }}
 QCheckBox::indicator {{ border-radius: 3px; }}
 QRadioButton::indicator:checked, QCheckBox::indicator:checked {{ background: {c['accent']}; border-color: {c['accent']}; }}
+QCheckBox::indicator:checked {{ image: url("{TICK}"); }}
 
 QFrame#card {{ background: {c['panel_2']}; border: 1px solid {c['border']}; border-radius: 10px; }}
 QFrame#card QLabel {{ background: transparent; }}

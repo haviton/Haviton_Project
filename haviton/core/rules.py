@@ -99,3 +99,24 @@ def own_rules(body: str) -> list[str]:
         if inside and line.strip().startswith("-") and "(наприклад" not in line:
             out.append(line.strip()[1:].strip())
     return out
+
+
+def set_own(root: Path, rows: list[str]) -> None:
+    """Замінює лише розділ «Мої правила»; решта файлу лишається як є."""
+    p = ensure(root)
+    body = p.read_text(encoding="utf-8")
+    new = [f"- {t}" for t in (r.strip().lstrip("-•").strip() for r in rows) if t] or ["- (наприклад: «Вороги ніколи не швидші за героя»)"]
+    out, inside, done = [], False, False
+    for line in body.splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == "## Мої правила"
+            out.append(line)
+            if inside:
+                out += [*new, ""]
+                done = True
+            continue
+        if not inside:
+            out.append(line)
+    if not done:
+        out += ["", "## Мої правила", *new]
+    p.write_text("\n".join(out) + "\n", encoding="utf-8")

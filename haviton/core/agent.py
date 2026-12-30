@@ -336,6 +336,11 @@ def own_assets(root: Path, assets: list[str], design_text: str) -> list[str]:
     return [a for a in assets if (notes.get(Path(a).parent.name) or {}).get("query", None) in (None, *keep)]
 
 
+def sculptor_facts(root: Path, rel: str) -> dict:
+    from . import sculptor
+    return sculptor.load(root, rel)
+
+
 def _levels_rule(s: dict, n: int) -> str:
     """Скільки рівнів у розділі: за «Масштабом» паспорта (1 рівень — рівно 1), інакше звичне."""
     from .story import scale_plan
@@ -714,7 +719,7 @@ class Agent:
             "sources_md": orc.sources.to_markdown() if orc.sources else "",
             "design_text": design_text, "assets": assets, "sounds": sounds,
             "model_libs": self._model_libs() if not own_only or wanted_models(design_text) else [],
-            "model_makers": self._model_libs(MODEL_MAKERS, "generate") if not own_only else [], "own_only": own_only,
+            "model_makers": self._model_libs(MODEL_MAKERS, "generate") if not own_only else [], "own_only": own_only, "look_at_game": bool(_config.load().get("look_at_game", True)),
             "lookup": bool(_config.load().get("web_lookup", True)) and not str(ai.value("provider")).startswith("Тест"),
             "blender": next(iter(self._model_libs(("blender",), "process")), None),
             "vision": sees_images(str(ai.value("provider"))),
@@ -2190,6 +2195,25 @@ class Agent:
             return ok, reply
         return order, look if s.get("vision") else None, web if str(s.get("provider", "")).startswith("Claude (моя") else None, used
 
+    def _art_direct(self, s: dict, lvl: dict, desc: str, number: int, earlier: list[dict]) -> tuple[str, tuple[int, int]]:
+        """Художник світу: агент вибирає прийоми рушія (світло, хвилі, серпанок, яри…) за твором. Невдача — типова палітра світу."""
+        from . import look as _look
+        from . import lore, palette
+        root = Path(s["root"])
+        _look.settle(lvl, "\n".join([str(s.get("title", "")), desc, str(s.get("design_text", ""))]))
+        allowed = palette.allowed_for(root)           # галочки у «Налаштуваннях агента»
+        hand = palette.human_choice(root, number)
+        if hand:                                     # людина вже налаштувала цей рівень — її слово останнє
+            palette.choose(lvl["look"], palette.clean(hand, lvl["look"]["world"]), allowed)
+            lvl["look"]["fx_human"] = 1
+            return "ваша", (0, 0)
+        order, _l, _w, used = self._senses(s)
+        self._say(f"Будівництво · рівень {number}: художник добирає світло, воду й повітря")
+        place = str(sculptor_facts(root, lore.WORLD).get(f"розділ {s.get('chapter', 1)}", {}).get("text", ""))
+        seen = [palette.say(x["look"]) for x in earlier if isinstance(x.get("look"), dict) and x["look"].get("fx")]
+        told = palette.direct(lvl, str(s.get("title", "")), desc, order, place, [t for t in seen if t], str(s.get("feedback", "") or ""), allowed)
+        return told, (used[0], used[1])
+
     def _sculpt_missing(self, s: dict, lvl: dict, desc: str) -> tuple[dict, tuple[int, int]]:
         """Скульптор: усе назване, чого немає серед готових фігур, агент ліпить сам (sculptor.py): партіями, з повторною
         спробою, і сам дивиться на знімок. Готові рецепти лишаються в design/sculpt.json."""
@@ -2325,6 +2349,7 @@ class Agent:
         if s.get("scope_hint"):
             base += "\n\n" + s["scope_hint"]
         tin, tout = look_tokens
+        painted: list[str] = []
         existing = sorted(p.relative_to(godot_dir).as_posix() for p in (godot_dir / "scripts").glob("*.gd")) \
             if (godot_dir / "scripts").exists() else []
         scripts: list[str] = []          # нові й переписані скрипти цього будівництва (їх перевірить Godot)
@@ -2451,6 +2476,10 @@ class Agent:
                 lvl["look"] = {k: v for k, v in data["look"].items() if isinstance(v, str)}
             own, (a, b) = self._sculpt_missing(s, lvl, str(desc))
             tin, tout = tin + a, tout + b
+            told, (a, b) = self._art_direct(s, lvl, str(desc), offset + li, before + levels)
+            tin, tout = tin + a, tout + b
+            if told:
+                painted.append(f"рівень {offset + li} — {told}")
             made = casting.recast(lvl, casting.manual_ids(Path(s["root"])), casting.moved_ids(Path(s["root"])), godot_dir,
                                   "\n".join([s.get("title", ""), str(desc), s.get("design_text", "")]), own)
             if made:
@@ -2510,6 +2539,8 @@ class Agent:
         log = [("ok", msg[:1500])] + fetch_log
         if s.get("_sculpted"):
             log.append(("ok", "Скульптор зліпив сам: " + ", ".join(dict.fromkeys(s["_sculpted"]))))
+        if painted:
+            log.append(("ai", "🎨 Палітра світу: " + "; ".join(painted)))
         if s.get("_sources"):
             log.append(("info", "Звідки агент узнав вигляд: " + "; ".join(dict.fromkeys(s["_sources"]))))
         if s.get("_unsculpted"):
@@ -2935,6 +2966,11 @@ class Agent:
                   "в землю, героя чи ціль не видно, надто темно чи пересвічено, порожньо й нудно, усе одного кольору, "
                   "щось перекриває камеру, ворог стоїть у стіні. Не вигадуй того, чого не видно. Відповідай ЛИШЕ JSON: "
                   '{"ok": true|false, "problems": ["коротко й конкретно"], "good": "що вдалося"}')
+        from ..bridge.level_view import load_levels
+        from . import palette
+        every = load_levels(godot_dir)
+        if 0 < levels[0] <= len(every):               # знімки першого з рівнів: чи не підкрутити прийоми картинки
+            prompt += palette.review_rule(every[levels[0] - 1], palette.allowed_for(root))
         r = ask_images(s["provider"], s["model"], s["api_key"], "Ти уважний тестувальник ігор. Пиши українською.",
                        prompt, images)
         tokens = (r.input_tokens, r.output_tokens)
@@ -2944,6 +2980,8 @@ class Agent:
             data = _json_from(r.text)
         except ValueError:
             return [("info", "Агент подивився на знімки, але відповів не тим форматом")], tokens
+        tuned = palette.adjust_file(godot_dir, levels[0], data.get("fx"))
+        extra = [("ai", f"🎨 Після знімка художник підкрутив: {tuned}")] if tuned else []
         problems = [str(x)[:200] for x in (data.get("problems") or []) if str(x).strip()][:8]
         notes = root / "design" / "visual_notes.md"
         if problems:
@@ -2951,11 +2989,11 @@ class Agent:
             notes.write_text(f"# Що агент побачив на знімках (розділ {s.get('chapter', 1)}, коло {s['lap']})\n\n"
                              + "\n".join(f"- {p}" for p in problems) + "\n", encoding="utf-8")
             return [("ai", f"👁 Агент подивився на рівень ({len(images)} знімк.): помітив " + "; ".join(problems[:4])
-                     + " — виправлю в наступному колі")], tokens
+                     + " — виправлю в наступному колі")] + extra, tokens
         notes.unlink(missing_ok=True)
         good = str(data.get("good", "")).strip()
         return [("ai", f"👁 Агент подивився на рівень ({len(images)} знімк.): видимих проблем немає"
-                 + (f" · {good[:120]}" if good else ""))], tokens
+                 + (f" · {good[:120]}" if good else ""))] + extra, tokens
 
     # ---------------------------------------------------------------- Оцінка
     def _review(self, s: dict) -> StepResult:

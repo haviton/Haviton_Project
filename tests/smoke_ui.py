@@ -142,6 +142,23 @@ assert "Перегляньте" in _pd.banner.text() and "Крок 2" in _pd.win
 shot(_pd, "2c_pasport_z_dzherela.png")
 _pd.reject()
 
+# --- крок 3: налаштування агента ---
+from haviton.ui.agent_settings_dialog import AgentSettingsDialog as _Asd  # noqa: E402
+from haviton.core import agent_settings as _ags  # noqa: E402
+
+_sd = _Asd(win.orc, win, step=True)
+assert "Крок 3" in _sd.windowTitle() and len(_sd.gfx) == 13 and all(c.isChecked() for c in _sd.gfx.values()), "рекомендоване ввімкнено"
+shot(_sd, "2d_nalashtuvannia_ahenta.png")
+_sd._preset(_ags.light())
+assert not _sd.gfx["rays"].isChecked() and _sd.gfx["light"].isChecked(), "для слабкого комп'ютера"
+_sd.rules.setPlainText("Діалоги короткі\nБез насильства")
+_sd._save()
+assert _ags.graphics(win.orc.project.root)["rays"] is False and _ags.confirmed(win.orc.project.root), "вибір збережено"
+from haviton.core import rules as _rl  # noqa: E402
+assert _rl.own_rules(_rl.text(win.orc.project.root)) == ["Діалоги короткі", "Без насильства"], "правила записано"
+_ags.save(win.orc.project.root, _ags.recommended())
+_rl.set_own(win.orc.project.root, [])
+
 # --- паспорт ---
 print(f"[{time.monotonic() - _T0:6.0f} с] крок: паспорт")
 dlg = PassportDialog(win.orc.passport, win.orc.auto_values(), win.orc.save_passport, win,

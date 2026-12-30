@@ -249,6 +249,64 @@ def building(h=12.0, w=7.0, d=6.0, wall="#c9b8a2", trim="#efe8da", glass="#5d86a
     return R(p)
 
 
+def facade(seed=0, modern=False):
+    """Граматика форм: будинок складається за правилами — цоколь, поверхи, ритм вікон, балкони, карниз, дах. seed — який саме."""
+    import random
+    rnd = random.Random(seed * 7919 + (17 if modern else 3))
+    w, d = rnd.choice([7.0, 8.5, 10.0, 12.0]), rnd.choice([6.5, 7.5, 8.5])
+    if modern:
+        floors, fh = rnd.randint(8, 15), 2.9
+        wall, trim, glass = rnd.choice([("#7f8a94", "#aeb8c0", "#3f5f7a"), ("#d9dcdc", "#f3f4f2", "#4a7391"), ("#6a5148", "#8d7467", "#54788f"), ("#8c3f34", "#b86a5b", "#6b8ea6")])
+    else:
+        floors, fh = rnd.randint(3, 6), 3.0
+        wall, trim, glass = rnd.choice([("#d8b27a", "#f7efdf", "#53788f"), ("#b9705a", "#f1e2cc", "#4f7186"), ("#9fb0a0", "#f4f1e6", "#547b8c"), ("#d7a5a0", "#fbf3ea", "#5a7f94"), ("#c9c0ae", "#ffffff", "#587d92")])
+    base, h = 3.6, 3.6 + floors * fh
+    n = max(2, int(w / 2.0))
+    st, m = w / n, max(2, int(d / 2.2))
+    p = [box([0, h / 2, 0], [w, h, d], wall, bevel=.05), box([0, base - .1, 0], [w + .35, .28, d + .35], trim, bevel=.04), box([0, .3, 0], [w + .2, .6, d + .2], "#6d6863")]
+    # цоколь: вітрини, двері, навіс
+    p += [box([-w * .24, 1.75, -d / 2 - .05], [w * .38, 2.1, .12], "#c9a06a"), box([-w * .24, 1.75, -d / 2 - .1], [.09, 2.1, .1], trim), box([-w * .24, 2.25, -d / 2 - .1], [w * .38, .08, .1], trim), box([-w * .24, .75, -d / 2 - .1], [w * .4, .16, .22], trim), box([w * .3, 1.75, -d / 2 - .05], [w * .28, 2.1, .12], glass), box([w * .05, 1.45, -d / 2 - .08], [1.15, 2.4, .12], "#4a3324"),
+          box([-w * .24, 3.0, -d / 2 - .5], [w * .42, .1, 1.0], rnd.choice(["#b8443a", "#2f6b5a", "#d49a3a", "#3a5a8c"]), rot=[14, 0, 0])]
+    up = {"n": floors, "step": [0, fh, 0]}
+    y = base + fh * .52
+    if modern and rnd.random() < .5:             # скляні стрічки від краю до краю
+        for z in (-d / 2 - .04, d / 2 + .04):
+            p.append(box([0, y, z], [w * .94, fh * .52, .1], glass, repeat=up))
+        p += [box([w / 2 + .04, y, 0], [.1, fh * .52, d * .92], glass, repeat=up, mirror=True), box([-w / 2 + st, h / 2 + base / 2, -d / 2 - .1], [.12, h - base, .12], trim, repeat={"n": max(1, n - 1), "step": [st, 0, 0]})]
+    else:                                        # окремі вікна з лиштвою, ритм за шириною
+        tall = .62 if rnd.random() < .5 else .5
+        for i in range(n):
+            x = -w / 2 + st * (i + .5)
+            p += [box([x, y, -d / 2 - .03], [st * .56, fh * (tall + .1), .1], trim, repeat=up), box([x, y, -d / 2 - .08], [st * .42, fh * tall, .08], glass, repeat=up), box([x, y, d / 2 + .04], [st * .42, fh * tall, .08], glass, repeat=up)]
+        for i in range(m):
+            p.append(box([w / 2 + .04, y, -d / 2 + d / m * (i + .5)], [.08, fh * tall, d / m * .42], glass, repeat=up, mirror=True))
+        lit = rnd.sample(range(n * floors), min(5, n * floors))       # кілька вікон світиться
+        p += [box([-w / 2 + st * (k % n + .5), y + fh * (k // n), -d / 2 - .1], [st * .42, fh * tall, .08], "#ffdc8f", glow=True) for k in lit]
+    if rnd.random() < .7:                        # балкони
+        x = -w / 2 + st * (rnd.randrange(n) + .5)
+        k = {"n": max(1, floors - 1), "step": [0, fh, 0]}
+        p += [box([x, base + fh * 1.12, -d / 2 - .55], [st * .92, .12, 1.0], trim, repeat=k), box([x, base + fh * 1.42, -d / 2 - 1.0], [st * .92, .09, .07], "#3a3d42", repeat=k), box([x, base + fh * 1.27, -d / 2 - 1.0], [st * .92, .05, .05], "#3a3d42", repeat=k)]
+    if not modern:
+        p.append(box([0, base + fh, 0], [w + .16, .14, d + .16], trim, repeat={"n": max(1, floors - 1), "step": [0, fh, 0]}))
+    p.append(box([0, h + .15, 0], [w + .55, .32, d + .55], trim, bevel=.05))
+    kind = rnd.choice(["flat", "garden", "tower"] if modern else ["gable", "mansard", "flat", "corner"])
+    red = rnd.choice(["#8a4236", "#6b4a3e", "#59616b"])
+    if kind == "gable":
+        p += [{"s": "prism", "at": [0, h + 1.5, 0], "size": [w + .7, 2.6, d + .7], "color": red}, box([w * .28, h + 2.4, d * .15], [.7, 1.8, .7], "#9a5a48")]
+    elif kind == "mansard":
+        p += [box([0, h + 1.0, 0], [w * .94, 1.7, d * .94], red, bevel=.35), box([0, h + 1.95, 0], [w * .7, .25, d * .7], "#4a4542")]
+        p += [box([-w / 2 + st * (i + .5), h + 1.05, -d * .47 - .05], [st * .4, .95, .3], trim) for i in range(n)] + [box([-w / 2 + st * (i + .5), h + 1.05, -d * .47 - .21], [st * .28, .7, .06], glass) for i in range(n)]
+    elif kind == "corner":
+        p += [cyl([w / 2 - .6, h / 2 + .8, -d / 2 + .6], [2.4, h + 1.6, 2.4], wall), cone([w / 2 - .6, h + 2.8, -d / 2 + .6], [3.0, 2.6, 3.0], red), box([0, h + .5, 0], [w * .5, .5, d * .5], "#4a4542")]
+    elif kind == "garden":
+        p += [box([0, h + .45, 0], [w * .9, .25, d * .9], "#5d7f45")] + [ball([rnd.uniform(-w * .36, w * .36), h + .95, rnd.uniform(-d * .34, d * .34)], [1.5, 1.2, 1.5], rnd.choice(["#4c7a35", "#5f8f3f"])) for _ in range(5)]
+    elif kind == "tower":
+        p += [box([0, h + 1.7, 0], [w * .6, 3.2, d * .6], wall, bevel=.05), box([0, h + 1.8, -d * .3 - .04], [w * .5, 1.6, .08], glass), box([0, h + 3.4, 0], [w * .66, .25, d * .66], trim), cyl([0, h + 5.4, 0], [.12, 4.0, .12], "#50555c"), ball([0, h + 7.4, 0], [.24] * 3, "#ff5a4a", glow=True)]
+    else:
+        p += [box([0, h + .55, 0], [w * .3, .7, d * .35], "#4f5257"), cyl([-w * .3, h + 1.1, d * .2], [1.5, 1.7, 1.5], "#7c6a58"), cone([-w * .3, h + 2.2, d * .2], [1.7, .6, 1.7], "#5a4a3e")]
+    return R(p)
+
+
 def house_modern():
     return R(box([0, 1.5, 0], [7, 3, 5.4], "#e9dfcc", bevel=.05), {"s": "prism", "at": [0, 4.0, 0], "size": [7.9, 2.1, 6.4], "color": "#8a4236"}, box([0, 1.1, -2.72], [1.0, 2.1, .1], "#6b3f26"), box([2.1, 1.65, -2.72], [1.4, 1.2, .1], "#6f9dbd", mirror=True),
              box([2.1, 1.65, -2.70], [1.62, 1.42, .1], "#ffffff", mirror=True), box([2.1, 1.65, -2.78], [.06, 1.2, .06], "#ffffff", mirror=True), box([3.52, 1.65, 0], [.1, 1.2, 1.5], "#6f9dbd", mirror=True), box([1.9, 4.8, .8], [.6, 1.4, .6], "#9a5a48"), box([0, .12, -3.2], [1.6, .24, 1.0], "#b5b0a6"))
@@ -614,8 +672,12 @@ LIBRARY: list[tuple[tuple[str, ...], object, bool]] = [
     (("квітк", "kvitk", "flower"), flower_magic, False), (("потяг", "паровоз", "поїзд", "potiah", "parovoz", "train"), train, False), (("літак", "litak", "airplane", "plane"), plane, False), (("лавк", "лавочк", "lavochk"), bench, False),
 ]
 # будівлі, які гра ставить сама довкола рівня чи замість «будинку», — за стилем світу
+CITY = {"plain": ["city1", "city2", "city3", "city4"], "old": ["cityo1", "cityo2", "cityo3", "cityo4", "cityo5", "cityo6"], "modern": ["citym1", "citym2", "citym3", "citym4", "citym5", "citym6"],
+        "mixed": ["cityo1", "cityo2", "cityo3", "cityo4", "citym1", "citym2", "citym3"]}
 STYLES = {"cottage": cottage, "modern": house_modern, "city1": lambda: building(), "city2": lambda: building(15, 8, 7, "#a65f4a", "#e9dcc6", "#5d86a6", 5), "city3": lambda: building(9, 6.5, 6, "#d8c48e", "#fbf6ea", "#5d86a6", 3),
           "city4": lambda: building(20, 7.5, 7, "#93a6b2", "#e2e9ec", "#4f7fa3", 7), "castle": castle, "dome": dome, "planet": planet, "ship": ship, "tent": tent, "pyramid": pyramid, "lamp": lamp, "chicken_hut": chicken_hut, "tower": lambda: R(tower()), "rocket": rocket}
+STYLES.update({f"cityo{i}": (lambda i=i: facade(i)) for i in range(1, 7)})
+STYLES.update({f"citym{i}": (lambda i=i: facade(i, True)) for i in range(1, 7)})
 
 
 def find(ws: list[str], living: bool | None = None):

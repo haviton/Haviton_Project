@@ -36,7 +36,7 @@ class PassportDialog(QDialog):
         self.forms: dict[str, QFormLayout] = {}
         self._approved_values = _nonempty(passport.values)
 
-        self.setWindowTitle("Крок 2 з 2 · Паспорт гри" if step else "Паспорт гри")
+        self.setWindowTitle("Крок 2 з 3 · Паспорт гри" if step else "Паспорт гри")
         self.resize(1000, 700)
         root = QVBoxLayout(self)
         self.banner = QLabel()

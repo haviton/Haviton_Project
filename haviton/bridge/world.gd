@@ -32,6 +32,10 @@ const BIOMES := {
 }
 
 const GROUND_SHADER := """shader_type spatial;
+uniform float rocky = 0.0;
+uniform float moss = 0.0;
+uniform float peaks = 0.0;
+uniform float wet = 0.0;
 render_mode diffuse_burley, specular_schlick_ggx;
 uniform sampler2D noise : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D detail_tex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
@@ -121,11 +125,31 @@ void fragment() {
 	}
 	if (shore > 0.5) col = mix(col, vec3(0.72, 0.60, 0.40) * (0.8 + 0.3 * n2.g), smoothstep(0.05, -0.5, wp.y));
 	float steep = 1.0 - normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
+	float rough = 0.95;
+	float spec = 0.12;
+	if (rocky > 0.01) {                     // схили, порізані водою: скеля, мох на ній, сніг угорі
+		float face = smoothstep(0.10, 0.30, steep + (n1.r - 0.5) * 0.16) * step(1.0, far);
+		vec3 rock = mix(vec3(0.34, 0.32, 0.31), vec3(0.55, 0.51, 0.45), n1.g) * (0.62 + 0.75 * texture(noise, vec2(p.x + p.y, wp.y * 3.0) / 11.0).g);
+		col = mix(col, rock, face * min(rocky * 1.5, 1.0));
+		float mk = smoothstep(0.62 - moss * 0.35, 0.72 - moss * 0.35, n0.g * 0.45 + n1.b * 0.55) * face * min(moss * 1.6, 1.0);
+		col = mix(col, mix(grass_a.rgb * 0.8, vec3(0.30, 0.38, 0.10), 0.5) * (0.7 + 0.6 * n2.g), mk);
+	}
+	if (peaks > 0.01) {
+		float line = mix(26.0, 5.0, peaks) + (n1.r - 0.5) * 7.0 + (n0.g - 0.5) * 6.0;
+		float sk = smoothstep(line, line + 4.0, wp.y) * (1.0 - smoothstep(0.30, 0.55, steep));
+		col = mix(col, vec3(0.90, 0.93, 0.98) * (0.86 + 0.2 * n2.g), sk);
+	}
+	if (wet > 0.01) {                       // після дощу: темніша земля, калюжі в заглибинах дороги
+		float pud = smoothstep(0.62 - wet * 0.14, 0.70 - wet * 0.14, texture(noise, p / 17.0).g * 0.6 + n1.r * 0.3 + n2.g * 0.1) * (0.15 + 0.85 * pk) * (1.0 - smoothstep(0.02, 0.10, steep));
+		col *= 1.0 - 0.28 * wet - 0.25 * pud;
+		rough = mix(mix(0.95, 0.62, wet), 0.05, pud);
+		spec = mix(0.12 + 0.25 * wet, 0.6, pud);
+	}
 	col = mix(col, vec3(0.46, 0.42, 0.35) * (0.7 + 0.6 * n1.g), smoothstep(0.32, 0.5, steep) * (1.0 - winter) * step(0.5, stony));
 	ALBEDO = col;
-	ROUGHNESS = 0.95;
-	SPECULAR = 0.12;
-	vec2 g = (n2.rg - 0.5) * mix(0.10, 0.34, pk) * (1.0 - smoothstep(5.0, 45.0, far)) ;
+	ROUGHNESS = rough;
+	SPECULAR = spec;
+	vec2 g = (n2.rg - 0.5) * mix(0.10, 0.34, pk) * (1.0 - smoothstep(5.0, 45.0, far)) * smoothstep(0.05, 0.5, rough);
 	vec3 wn = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz + vec3(g.x, 0.0, g.y);
 	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(wn), 0.0)).xyz);
 }
@@ -136,6 +160,7 @@ render_mode cull_disabled, diffuse_lambert_wrap, specular_disabled;
 uniform sampler2D noise : repeat_enable, filter_linear_mipmap;
 uniform vec4 grass_a : source_color;
 uniform vec4 grass_b : source_color;
+uniform float gale = 1.0;
 varying vec3 tone;
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
@@ -146,7 +171,7 @@ void vertex() {
 	tone = mix(grass_a.rgb, grass_b.rgb, m) * mix(0.72, 1.42, up) * COLOR.rgb;
 	tone.r += up * 0.05;
 	float w = sin(TIME * 1.7 + o.x * 0.35 + o.z * 0.27) * 0.6 + sin(TIME * 3.1 + o.x * 1.3) * 0.25;
-	vec3 wv = vec3(w, 0.0, w * 0.55) * up * up * 0.10;
+	vec3 wv = vec3(w, 0.0, w * 0.55) * up * up * 0.10 * gale;
 	VERTEX += (inverse(mat3(MODEL_MATRIX)) * wv);
 	NORMAL = normalize(inverse(mat3(MODEL_MATRIX)) * vec3(0.0, 1.0, 0.0));
 }
@@ -163,13 +188,14 @@ render_mode cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
 uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform vec4 tint : source_color = vec4(0.30, 0.46, 0.13, 1.0);
 uniform float sway = 0.05;
+uniform float gale = 1.0;
 uniform float snow = 0.0;
 varying vec3 tone;
 varying float upw;
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
 	float w = sin(TIME * 1.25 + o.x + VERTEX.y * 0.8) + 0.5 * sin(TIME * 2.9 + VERTEX.x * 2.0 + o.z);
-	VERTEX.xz += vec2(w, w * 0.6) * sway * COLOR.a;
+	VERTEX.xz += vec2(w, w * 0.6) * sway * gale * COLOR.a;
 	tone = COLOR.rgb * mix(vec3(1.0), INSTANCE_CUSTOM.rgb, step(0.01, INSTANCE_CUSTOM.a));
 	upw = NORMAL.y;
 }
@@ -216,8 +242,39 @@ render_mode cull_disabled, specular_schlick_ggx;
 uniform sampler2D noise : repeat_enable, filter_linear_mipmap;
 uniform vec4 tint : source_color;
 uniform vec2 half_size = vec2(5.0, 5.0);
-varying vec3 wp; varying vec3 lp;
-void vertex() { lp = VERTEX; wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+uniform float wave = 0.0;                   // висота найбільшої хвилі, м
+uniform vec4 calm = vec4(0.0);               // де грають: тут хвилі нижчі, щоб не заливали берег
+uniform float span = 9.0;                   // її довжина, м
+varying vec3 wp; varying vec3 lp; varying vec3 gn; varying float crest;
+// Хвиля Герстнера: частинки води ходять по колу, тож гребінь гострий, а западина полога
+vec3 gerstner(vec2 p, vec2 d, float len, float amp, float t, inout vec3 n, inout float top) {
+	float k = 6.28318 / len;
+	float f = k * dot(d, p) - sqrt(9.8 * k) * t;
+	float q = 0.62;
+	n.xz -= d * k * amp * cos(f);
+	n.y -= q * k * amp * sin(f);
+	top += sin(f) * amp;
+	return vec3(d.x * q * amp * cos(f), amp * sin(f), d.y * q * amp * cos(f));
+}
+void vertex() {
+	lp = VERTEX;
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	gn = vec3(0.0, 1.0, 0.0);
+	crest = 0.0;
+	if (wave > 0.001) {
+		vec2 e0 = half_size - abs(VERTEX.xz);
+		float dist = length((VIEW_MATRIX * vec4(wp, 1.0)).xyz);
+		float a = wave * smoothstep(0.0, span * 0.35, min(e0.x, e0.y)) * (1.0 - smoothstep(90.0, 260.0, dist));
+		if (calm.z > calm.x) a *= mix(0.32, 1.0, smoothstep(14.0, 70.0, length(wp.xz - clamp(wp.xz, calm.xy, calm.zw))));
+		vec3 n = vec3(0.0, 1.0, 0.0);
+		vec3 o = gerstner(wp.xz, normalize(vec2(1.0, 0.35)), span, a, TIME, n, crest);
+		o += gerstner(wp.xz, normalize(vec2(0.6, -0.9)), span * 0.61, a * 0.5, TIME, n, crest);
+		o += gerstner(wp.xz, normalize(vec2(-0.35, 1.0)), span * 0.37, a * 0.28, TIME, n, crest);
+		VERTEX += o;
+		gn = n;
+		crest /= max(wave, 0.001);
+	}
+}
 void fragment() {
 	vec2 e = half_size - abs(lp.xz);
 	float wmin = min(half_size.x, half_size.y);
@@ -226,11 +283,13 @@ void fragment() {
 	vec2 f1 = texture(noise, wp.xz / 5.0 + vec2(TIME * 0.018, TIME * 0.011)).rg - 0.5;
 	vec2 f2 = texture(noise, wp.xz / 2.6 - vec2(TIME * 0.021, -TIME * 0.016)).rg - 0.5;
 	float nearw = mix(0.05, 0.32, 1.0 - smoothstep(12.0, 90.0, length(VERTEX)));
-	vec3 wn = normalize(vec3((f1.x + f2.y) * nearw, 1.0, (f1.y + f2.x) * nearw));
+	vec3 g0 = normalize(gn);
+	vec3 wn = normalize(vec3(g0.x + (f1.x + f2.y) * nearw, g0.y, g0.z + (f1.y + f2.x) * nearw));
 	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
 	float fr = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 	float foam = smoothstep(0.42, 0.0, shore + (f2.x) * 0.5);
-	ALBEDO = mix(mix(tint.rgb * 0.75, tint.rgb * 1.5 + 0.06, fr), vec3(0.93, 0.96, 0.97), foam * 0.75);
+	foam = max(foam, smoothstep(0.95, 1.5, crest + (f1.x + f2.x) * 1.4) * smoothstep(0.12, 0.35, wave) * 0.8);
+	ALBEDO = mix(mix(tint.rgb * 0.75, tint.rgb * 1.5 + 0.06, clamp(fr + max(crest, 0.0) * 0.12 * step(0.001, wave), 0.0, 1.0)), vec3(0.93, 0.96, 0.97), foam * 0.75);
 	ALPHA = clamp(0.72 + smoothstep(0.0, 1.6, shore) * 0.24, 0.0, 1.0);
 	ROUGHNESS = 0.06 + foam * 0.5;
 	SPECULAR = 0.7;
@@ -1204,7 +1263,12 @@ static func plan(lv: Dictionary, objects: Array) -> Dictionary:
 	hills.seed = 11 + int(terrain.get("seed", 7))
 	hills.frequency = 0.011
 	hills.fractal_octaves = 3
-	return {"kind": kind, "look": look, "base": base, "bounds": bounds, "play": play, "paths": paths, "blocked": blocked, "yards": yards, "waters": waters, "houses": houses,
+	var gully := FastNoiseLite.new()
+	gully.seed = 41
+	gully.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	gully.frequency = 0.013
+	gully.fractal_octaves = 2
+	return {"erosion": fx_num(look, "erosion", 0.0), "gully": gully, "kind": kind, "look": look, "base": base, "bounds": bounds, "play": play, "paths": paths, "blocked": blocked, "yards": yards, "waters": waters, "houses": houses,
 		"anchors": anchors, "hero": hero, "goals": goals, "stops": stops, "zones": zones, "room": room, "terrain": terrain, "noise": noise, "hills": hills,
 		"amp": clampf(float(terrain.get("height", 2.5)), 0.0, 6.0) if not terrain.is_empty() else 0.0}
 
@@ -1280,7 +1344,13 @@ static func height(pl: Dictionary, x: float, z: float) -> float:
 		var tall := float((pl["base"] as Dictionary).get("hills", 1.0))
 		if pl["kind"] == "sea":                          # острів: берег іде під воду
 			return lerpf(h, -3.4 + n * 0.6, smoothstep(9.0, 30.0, out + n * 9.0))
-		h += (maxf(n + 0.42, 0.0) * 15.0 + 1.6) * k2 * k2 * (3.0 - 2.0 * k2) * side * tall
+		var up := (maxf(n + 0.42, 0.0) * 15.0 + 1.6) * k2 * k2 * (3.0 - 2.0 * k2) * side * tall
+		var er := float(pl.get("erosion", 0.0))
+		if er > 0.0:                                  # вода прорізала схили: гострі гребені, між ними — яри
+			var cut := absf((pl["gully"] as FastNoiseLite).get_noise_2d(x + n * 34.0, z - n * 34.0))
+			var fine := absf((pl["gully"] as FastNoiseLite).get_noise_2d(x * 2.3 + 400.0, z * 2.3))
+			up *= lerpf(1.0, 0.42 + 1.75 * minf(cut * 2.4, 1.0) + 0.35 * minf(fine * 2.0, 1.0), er)
+		h += up
 		h += clampf((out - 120.0) / 200.0, 0.0, 1.0) * 14.0 * tall
 	for w in pl["waters"]:
 		var wd := rect_dist(p, w)
@@ -1393,7 +1463,8 @@ static func make_ground(pl: Dictionary, detail: Texture2D) -> StaticBody3D:
 		"fields": bio["fields"], "play": Vector4(play.position.x, play.position.y, play.end.x, play.end.y), "winter": 1.0 if pl["kind"] == "winter" else 0.0,
 		"dirt": bio.get("dirt", Color(0.66, 0.52, 0.36)), "paved": float(bio.get("paved", 0.0)), "stony": 0.0 if pl["kind"] in ["sea", "desert", "space", "cave", "underwater"] else 1.0,
 		"shore": 1.0 if pl["kind"] == "sea" else 0.0,
-		"detail_on": 1.0 if detail else 0.0}
+		"detail_on": 1.0 if detail else 0.0, "rocky": 0.0 if pl["kind"] in ["sea", "desert", "city"] else fx_num(pl["look"], "erosion", 0.0),
+		"moss": fx_num(pl["look"], "moss", 0.0), "peaks": fx_num(pl["look"], "peaks", 0.0), "wet": fx_num(pl["look"], "wet", 0.0)}
 	if detail:
 		par["detail_tex"] = detail
 	while segs.size() < MAX_PATHS:
@@ -1914,7 +1985,7 @@ static func _around(root: Node3D, pl: Dictionary) -> void:
 	var c := play.get_center()
 	var taken := []
 	if pl["kind"] == "city":                              # будинки вздовж вулиці з обох боків, ліхтарі на тротуарі
-		var kinds := ["city1", "city2", "city3", "city4"].filter(func(k): return by.has(k))
+		var kinds := by.keys().filter(func(k): return str(k).begins_with("city"))
 		var main: Array = (pl["paths"] as Array).filter(func(s): return float(s[2]) > 0.56)
 		for row in 2:
 			for s in main:
@@ -1992,15 +2063,265 @@ static func _around(root: Node3D, pl: Dictionary) -> void:
 
 
 static func _sea(pl: Dictionary) -> MeshInstance3D:
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(1400, 1400)
+	var wv := fx_num(pl["look"], "waves", 0.0)
 	var mi := MeshInstance3D.new()
 	mi.name = "Sea"
-	mi.mesh = pm
-	mi.material_override = _shader_mat(WATER_SHADER, {"noise": tex("noise"), "tint": Color(0.05, 0.36, 0.46), "half_size": Vector2(700, 700)})
+	mi.mesh = _water_mesh(Vector2(1400, 1400), 1.6 if wv > 0.0 else 0.0, (pl["play"] as Rect2).size * 0.5 + Vector2(45, 45))
+	mi.material_override = _shader_mat(WATER_SHADER, {"noise": tex("noise"), "tint": Color(0.05, 0.36, 0.46), "half_size": Vector2(700, 700), "wave": wv * 0.75, "span": 14.0,
+		"calm": Vector4((pl["play"] as Rect2).position.x, (pl["play"] as Rect2).position.y, (pl["play"] as Rect2).end.x, (pl["play"] as Rect2).end.y)})
 	mi.position = Vector3((pl["play"] as Rect2).get_center().x, -0.55, (pl["play"] as Rect2).get_center().y)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
+
+
+static func _water_mesh(size: Vector2, step: float, near: Vector2) -> Mesh:
+	## Сітка води: біля гри густа (щоб хвилі були плавні), далі — дедалі рідша.
+	if step <= 0.0:
+		var pm := PlaneMesh.new()
+		pm.size = size
+		return pm
+	var ax := func(half: float, close: float) -> PackedFloat32Array:
+		var side := PackedFloat32Array([0.0])
+		var x := 0.0
+		var st := step
+		while x < half:
+			if x > close:
+				st *= 1.22
+			x = minf(x + st, half)
+			side.append(x)
+		var out := PackedFloat32Array()
+		for i in range(side.size() - 1, 0, -1):
+			out.append(-side[i])
+		out.append_array(side)
+		return out
+	var xs: PackedFloat32Array = ax.call(size.x * 0.5, minf(near.x, 110.0))
+	var zs: PackedFloat32Array = ax.call(size.y * 0.5, minf(near.y, 110.0))
+	var v := PackedVector3Array()
+	var idx := PackedInt32Array()
+	var nx := xs.size()
+	for z in zs:
+		for x in xs:
+			v.append(Vector3(x, 0, z))
+	for j in zs.size() - 1:
+		for i in nx - 1:
+			var a := j * nx + i
+			idx.append_array(PackedInt32Array([a, a + 1, a + nx, a + 1, a + nx + 1, a + nx]))
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	var nn := PackedVector3Array()
+	nn.resize(v.size())
+	nn.fill(Vector3.UP)
+	arr[Mesh.ARRAY_NORMAL] = nn
+	arr[Mesh.ARRAY_INDEX] = idx
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	m.custom_aabb = AABB(Vector3(-size.x * 0.5, -1, -size.y * 0.5), Vector3(size.x, 2, size.y))
+	return m
+
+
+# ------------------------------------------------------------------ палітра прийомів (core/palette.py)
+static var fx_now := {}                 # палітра рівня, який зараз будуємо (воді й вітру)
+
+
+static func fx_of(look) -> Dictionary:
+	var f = (look as Dictionary).get("fx", {}) if typeof(look) == TYPE_DICTIONARY else {}
+	return f if typeof(f) == TYPE_DICTIONARY else {}
+
+
+static func fx_num(look, key: String, def: float) -> float:
+	var v = fx_of(look).get(key, def)
+	return clampf(float(v), 0.0, 1.0) if typeof(v) in [TYPE_FLOAT, TYPE_INT] else def
+
+
+static func _sky_set(sky: ProceduralSkyMaterial, top: Color, hor: Color) -> void:
+	sky.sky_top_color = top
+	sky.sky_horizon_color = hor
+	sky.ground_horizon_color = hor
+
+
+static func palette(env: Environment, sky: ProceduralSkyMaterial, sun: DirectionalLight3D, lv: Dictionary, strong: bool, still := true) -> void:
+	## Виконує команди палітри, що стосуються світла, повітря й кольору. still = false — день змінюється сам (day_cycle).
+	var fx := fx_of(lv.get("look", {}))
+	if fx.is_empty():
+		return
+	var look: Dictionary = lv["look"]
+	var kind := str(look.get("world", ""))
+	var own := kind in ["space", "cave", "underwater"]
+	var hue := Color(1, 1, 1)                 # чим підфарбувати повітря
+	if not own and still:
+		sun.directional_shadow_blend_splits = true       # низьке сонце: без сходинок і смуг у тінях
+		sun.shadow_normal_bias = 2.2
+		match str(fx.get("light", "day")):
+			"morning":
+				_sky_set(sky, Color(0.26, 0.48, 0.80), Color(0.95, 0.86, 0.74))
+				sun.rotation_degrees = Vector3(-24, -58, 0)
+				sun.light_color = Color(1.0, 0.86, 0.66)
+				sun.light_energy = 1.35
+				env.ambient_light_color = Color(0.74, 0.78, 0.92)
+				env.fog_light_color = Color(0.93, 0.87, 0.80)
+			"dawn":
+				_sky_set(sky, Color(0.30, 0.38, 0.68), Color(1.0, 0.70, 0.52))
+				sky.sky_curve = 0.22
+				sun.rotation_degrees = Vector3(-11, -150, 0)
+				sun.light_color = Color(1.0, 0.70, 0.46)
+				sun.light_energy = 1.35
+				env.ambient_light_color = Color(0.70, 0.68, 0.88)
+				env.ambient_light_energy = 0.62
+				env.fog_light_color = Color(0.96, 0.74, 0.64)
+			"sunset":
+				_sky_set(sky, Color(0.27, 0.26, 0.55), Color(1.0, 0.56, 0.32))
+				sky.sky_curve = 0.25
+				sun.rotation_degrees = Vector3(-10, -160, 0)
+				sun.light_color = Color(1.0, 0.60, 0.34)
+				sun.light_energy = 1.5
+				env.ambient_light_color = Color(0.72, 0.62, 0.80)
+				env.ambient_light_energy = 0.62
+				env.fog_light_color = Color(0.92, 0.60, 0.48)
+			"overcast":
+				_sky_set(sky, Color(0.52, 0.58, 0.66), Color(0.78, 0.81, 0.84))
+				sun.light_color = Color(0.92, 0.95, 1.0)
+				sun.light_energy = 0.75
+				sun.shadow_blur = 2.5
+				env.ambient_light_color = Color(0.78, 0.82, 0.88)
+				env.ambient_light_energy = 0.80
+				env.fog_light_color = Color(0.76, 0.80, 0.83)
+			"storm":
+				_sky_set(sky, Color(0.17, 0.21, 0.28), Color(0.46, 0.51, 0.55))
+				sun.rotation_degrees = Vector3(-30, -70, 0)
+				sun.light_color = Color(0.86, 0.92, 1.0)
+				sun.light_energy = 0.75
+				env.ambient_light_color = Color(0.60, 0.68, 0.80)
+				env.ambient_light_energy = 0.70
+				env.fog_light_color = Color(0.42, 0.48, 0.54)
+			"moon":
+				_sky_set(sky, Color(0.025, 0.045, 0.13), Color(0.13, 0.19, 0.34))
+				sky.sky_cover = tex("stars")
+				sun.rotation_degrees = Vector3(-34, -130, 0)
+				sun.light_color = Color(0.62, 0.74, 1.0)
+				sun.light_energy = 0.85
+				env.ambient_light_color = Color(0.42, 0.52, 0.82)
+				env.ambient_light_energy = 0.62
+				env.fog_light_color = Color(0.11, 0.17, 0.31)
+			_:
+				hue = Color(0, 0, 0, 0)
+		if hue.a > 0.0:
+			for k in ["sky", "horizon", "fog"]:       # колір неба, якого вимагає твір, головніший за пору дня
+				if look.has(k):
+					var c := Color.from_string(str(look[k]), Color.WHITE)
+					if k == "sky":
+						sky.sky_top_color = c
+					elif k == "horizon":
+						sky.sky_horizon_color = c
+						sky.ground_horizon_color = c
+					else:
+						env.fog_light_color = c
+		if str(fx.get("light", "")) != "moon":
+			var cl := fx_num(look, "clouds", 0.5)
+			sky.sky_cover_modulate = Color(1, 1, 1) * (cl * 1.7 * (0.45 if str(fx.get("light", "")) in ["storm", "sunset", "dawn"] else 1.0))
+	var haze := fx_num(look, "haze", 0.25)
+	if kind != "space" and fx.has("haze"):
+		env.fog_enabled = true
+		env.fog_density = (env.fog_density if own else 0.0006) + (0.0 if own else haze * haze * 0.011)
+		env.fog_aerial_perspective = 0.2 + haze * 0.5
+		env.fog_sun_scatter = 0.05 + haze * 0.25
+	var rays := fx_num(look, "rays", 0.0)
+	env.volumetric_fog_enabled = strong and rays > 0.05
+	if env.volumetric_fog_enabled:
+		env.volumetric_fog_density = 0.004 + rays * 0.014
+		env.volumetric_fog_albedo = env.fog_light_color.lerp(Color.WHITE, 0.4)
+		env.volumetric_fog_anisotropy = 0.65
+		env.volumetric_fog_length = 70.0
+		env.volumetric_fog_ambient_inject = 0.15
+		env.volumetric_fog_sky_affect = 0.0
+		sun.light_volumetric_fog_energy = 1.0 + rays * 2.0
+	env.ssr_enabled = strong and fx_num(look, "wet", 0.0) > 0.3
+	match str(fx.get("grade", "natural")):
+		"vivid":
+			env.adjustment_saturation = 1.26
+			env.adjustment_contrast = 1.08
+		"fairy":
+			env.adjustment_saturation = 1.18
+			env.adjustment_contrast = 1.0
+			env.adjustment_brightness = 1.03
+			env.glow_intensity = 0.65
+			env.glow_bloom = 0.08
+		"warm":
+			sun.light_color = sun.light_color.lerp(Color(1.0, 0.78, 0.50), 0.35)
+			env.ambient_light_color = env.ambient_light_color.lerp(Color(1.0, 0.86, 0.70), 0.35)
+		"cold":
+			sun.light_color = sun.light_color.lerp(Color(0.72, 0.86, 1.0), 0.40)
+			env.ambient_light_color = env.ambient_light_color.lerp(Color(0.62, 0.78, 1.0), 0.40)
+			env.adjustment_saturation = 1.0
+		"gloomy":
+			env.adjustment_saturation = 0.78
+			env.adjustment_contrast = 1.08
+			env.adjustment_brightness = 0.95
+
+
+static func air(look, weak: bool) -> CPUParticles3D:
+	## Дрібне життя в повітрі довкола героя: порошинки, листя, світлячки… null — нічого.
+	var kind := str(fx_of(look).get("air", "none"))
+	var set: Dictionary = {
+		"dust": [70, 0.035, Color(1.0, 0.95, 0.80, 0.55), Vector3(0.10, 0.02, 0.05), 7.0, 0.6],
+		"leaves": [34, 0.17, Color(0.86, 0.55, 0.16, 1.0), Vector3(0.9, -0.75, 0.3), 9.0, 0.0],
+		"petals": [48, 0.10, Color(1.0, 0.80, 0.86, 1.0), Vector3(0.6, -0.55, 0.2), 10.0, 0.0],
+		"fireflies": [46, 0.075, Color(0.85, 1.0, 0.35, 0.95), Vector3(0.05, 0.05, 0.05), 6.0, 3.0],
+		"embers": [60, 0.055, Color(1.0, 0.50, 0.14, 0.95), Vector3(0.15, 0.9, 0.05), 5.0, 3.0],
+		"bubbles": [44, 0.10, Color(0.80, 0.97, 1.0, 0.45), Vector3(0.02, 0.8, 0.02), 7.0, 0.3],
+		"magic": [64, 0.06, Color(0.85, 0.72, 1.0, 0.95), Vector3(0.0, 0.25, 0.0), 5.0, 3.0]}
+	if not set.has(kind):
+		return null
+	var d: Array = set[kind]
+	var p := CPUParticles3D.new()
+	p.name = "AirFx"
+	p.amount = int(d[0]) / (2 if weak else 1)
+	p.lifetime = d[4]
+	p.preprocess = d[4]
+	p.local_coords = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(11, 2.6, 11)
+	p.direction = (d[3] as Vector3).normalized()
+	p.spread = 40.0
+	p.gravity = Vector3.ZERO
+	p.initial_velocity_min = (d[3] as Vector3).length() * 0.6
+	p.initial_velocity_max = (d[3] as Vector3).length() * 1.4
+	p.angular_velocity_min = -90.0
+	p.angular_velocity_max = 90.0
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.3
+	var fade := Curve.new()                       # з'являється й тане, а не блимає
+	fade.add_point(Vector2(0.0, 0.0))
+	fade.add_point(Vector2(0.2, 1.0))
+	fade.add_point(Vector2(0.8, 1.0))
+	fade.add_point(Vector2(1.0, 0.0))
+	p.scale_amount_curve = fade
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = d[2]
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if kind in ["leaves", "petals"]:
+		var leaf := PrismMesh.new()
+		leaf.size = Vector3(float(d[1]) * 0.7, float(d[1]), 0.004)
+		mat.vertex_color_use_as_albedo = true
+		p.mesh = leaf
+		p.particle_flag_rotate_y = true
+		p.angle_max = 360.0
+		p.hue_variation_min = -0.06
+		p.hue_variation_max = 0.06
+	else:
+		var ball := SphereMesh.new()
+		ball.radius = float(d[1]) * 0.5
+		ball.height = float(d[1])
+		ball.radial_segments = 6
+		ball.rings = 3
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		if float(d[5]) > 1.0:                     # світиться
+			mat.albedo_color = Color(d[2].r * d[5], d[2].g * d[5], d[2].b * d[5], d[2].a)
+		p.mesh = ball
+	p.mesh.surface_set_material(0, mat)
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return p
 
 
 static func mood(env: Environment, sky: ProceduralSkyMaterial, sun: DirectionalLight3D, lv: Dictionary) -> bool:
@@ -2098,6 +2419,20 @@ static func look_yaw(pl: Dictionary, p: Vector3) -> float:
 	return atan2(-to.x, -to.y) if to.length() > 0.2 else 0.0
 
 
+static func _gale(root: Node3D, k: float) -> void:
+	## Сила вітру для трави й листя.
+	for n in root.find_children("*", "GeometryInstance3D", true, false):
+		var g := n as GeometryInstance3D
+		var list := [g.material_override]
+		var mesh: Mesh = (g as MeshInstance3D).mesh if g is MeshInstance3D else ((g as MultiMeshInstance3D).multimesh.mesh if g is MultiMeshInstance3D and (g as MultiMeshInstance3D).multimesh else null)
+		if mesh:
+			for i in mesh.get_surface_count():
+				list.append(mesh.surface_get_material(i))
+		for m in list:
+			if m is ShaderMaterial and (m as ShaderMaterial).shader and "uniform float gale" in (m as ShaderMaterial).shader.code:
+				(m as ShaderMaterial).set_shader_parameter("gale", k)
+
+
 static func snow_cover(on: bool) -> void:
 	## Узимку сніг лежить на дахах, тинах, криницях і на всьому, що виліпив скульптор (крім живих).
 	Props.snow = 1.0 if on else 0.0
@@ -2109,6 +2444,7 @@ static func snow_cover(on: bool) -> void:
 static func build(lv: Dictionary, objects: Array, quality: int, detail: Texture2D = null) -> Dictionary:
 	## Земля, рослини й село довкола рівня. Повертає {"node", "plan"}; висоту землі дає height(plan, x, z).
 	var pl := plan(lv, objects)
+	fx_now = fx_of(pl["look"])
 	snow_cover(pl["kind"] == "winter")
 	var root := Node3D.new()
 	root.name = "World"
@@ -2122,6 +2458,8 @@ static func build(lv: Dictionary, objects: Array, quality: int, detail: Texture2
 		root.add_child(_sea(pl))
 	if (pl["room"] as Rect2).has_area():
 		root.add_child(_room_floor(pl["room"], pl["kind"]))
+	var wind := fx_num(pl["look"], "wind", 0.35)
+	_gale(root, 0.35 + wind * 1.85 if wind > 0.0 else 0.0)
 	return {"node": root, "plan": pl}
 
 
@@ -2280,11 +2618,12 @@ static func make_solid(o: Dictionary) -> Node3D:
 
 static func water(o: Dictionary) -> MeshInstance3D:
 	var size: Vector3 = Props.size_of(o)
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(size.x, size.z)
+	var small := minf(size.x, size.z)
+	var wv := clampf(float(fx_now.get("waves", 0.0)) if typeof(fx_now.get("waves", 0.0)) in [TYPE_FLOAT, TYPE_INT] else 0.0, 0.0, 1.0)
+	var span := clampf(small * 0.45, 1.2, 9.0)            # у ставку хвильки, у широкій річці — хвилі
 	var mi := MeshInstance3D.new()
-	mi.mesh = pm
-	mi.material_override = _shader_mat(WATER_SHADER, {"noise": tex("noise"), "tint": Color(0.10, 0.30, 0.42), "half_size": Vector2(size.x, size.z) * 0.5})
+	mi.mesh = _water_mesh(Vector2(size.x, size.z), span / 7.0 if wv > 0.0 and small > 2.0 and maxf(size.x, size.z) < 200.0 else 0.0, Vector2(size.x, size.z) * 0.5)
+	mi.material_override = _shader_mat(WATER_SHADER, {"noise": tex("noise"), "tint": Color(0.10, 0.30, 0.42), "half_size": Vector2(size.x, size.z) * 0.5, "wave": wv * minf(span * 0.028, 0.2) if small > 2.0 else 0.0, "span": span})
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
 

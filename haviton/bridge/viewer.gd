@@ -210,6 +210,7 @@ func _handle(cmd: Dictionary) -> void:
 					0 if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU else 1, null)
 				add_child(world["node"])
 				World.mood(_env, _sky, _sun, cmd.get("level", {}))
+				World.palette(_env, _sky, _sun, cmd.get("level", {}), false)
 				ground.visible = false
 				pitch = -32.0
 			_send({"type": "world"})

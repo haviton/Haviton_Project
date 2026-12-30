@@ -37,7 +37,17 @@ class MapDialog(SceneGateDialog):
         self.btn_redo.setToolTip("Агент зліпить цю річ заново, подивиться на неї й поставить на те саме місце. Витрачає запити до ШІ.")
         self.btn_redo.clicked.connect(self._redo)
         self.side.addWidget(self.btn_redo)
+        self.btn_palette = QPushButton("🎨 Палітра світу…")
+        self.btn_palette.setToolTip("Світло, хвилі, серпанок, яри, вітер — прийоми, якими намальовано рівень")
+        self.btn_palette.clicked.connect(self._palette)
+        self.side.addWidget(self.btn_palette)
         self._fill_objects()
+
+    def _palette(self):
+        if not self.orc.project:
+            return
+        from .palette_dialog import PaletteDialog
+        PaletteDialog(self.orc, self, self._log, self._show_level).exec()
 
     def _build_controls(self, row):
         self.btn_move = QPushButton("✋ Пересувати")

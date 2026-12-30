@@ -92,6 +92,10 @@ def settle(level: dict, text: str = "") -> dict:
         # назва й об'єкти рівня важать більше, ніж увесь твір: у морській казці може бути розділ у місті
         want = world_of(own * 2 + " " + (text or "")[:6000], old if old in WORLDS else "village")
     clean["world"] = want
+    if isinstance(look.get("fx"), dict):
+        from . import palette
+        clean["fx"] = palette.clean(look["fx"], want, palette.default(want, level.get("sky", "")))
+        clean.update({k: look[k] for k in ("fx_want", "fx_human", "mood") if k in look})
     clean["culture"] = culture_of(own + " " + (text or "")[:6000]) if want in ("village", "forest", "meadow", "winter", "mountain", "swamp") else ""
     clean["done"] = 1
     level["look"], level["scatter"] = clean, want
