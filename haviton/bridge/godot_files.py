@@ -48,6 +48,10 @@ lights_and_shadows/directional_shadow/size=4096
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
 anti_aliasing/quality/msaa_3d=2
 anti_aliasing/quality/screen_space_aa=1
+
+[audio]
+
+general/text_to_speech=true
 """
 
 
@@ -74,6 +78,7 @@ def ensure_viewer(godot_dir: Path, game_name: str) -> Path:
     (hv / "props.gd").write_text((HERE / "props.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "world.gd").write_text((HERE / "world.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "dress.gd").write_text((HERE / "dress.gd").read_text(encoding="utf-8"), encoding="utf-8")
+    (hv / "director.gd").write_text((HERE / "director.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "ride_models.gd").write_text((HERE / "ride_models.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "extras.gd").write_text((HERE / "extras.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "house.gd").write_text((HERE / "house.gd").read_text(encoding="utf-8"), encoding="utf-8")
@@ -89,6 +94,12 @@ def ensure_viewer(godot_dir: Path, game_name: str) -> Path:
     if "run/main_scene" not in proj.read_text(encoding="utf-8"):
         text = proj.read_text(encoding="utf-8").replace(
             "[application]\n", '[application]\n\nrun/main_scene="res://haviton/game.tscn"\n', 1)
+        proj.write_text(text, encoding="utf-8")
+    text = proj.read_text(encoding="utf-8")
+    if "general/text_to_speech" not in text:        # озвучення реплік голосом системи — і в старих іграх
+        line = "general/text_to_speech=true\n"
+        text = (text.replace("[audio]\n", "[audio]\n\n" + line, 1) if "[audio]\n" in text
+                else text.rstrip("\n") + "\n\n[audio]\n\n" + line)
         proj.write_text(text, encoding="utf-8")
     (hv / ".gdignore").unlink(missing_ok=True)
     return godot_dir

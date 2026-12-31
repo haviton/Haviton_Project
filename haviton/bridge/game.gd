@@ -49,6 +49,7 @@ const Props = preload("res://haviton/props.gd")
 const Dress = preload("res://haviton/dress.gd")
 const House = preload("res://haviton/house.gd")
 const Extras = preload("res://haviton/extras.gd")
+const Director = preload("res://haviton/director.gd")
 const World = preload("res://haviton/world.gd")
 const CAMERA_ONLY_LAYER := 2      # шар лише для камери: велика декорація, крізь яку можна ходити
 # ------------------------------------------------------------------ англійська мова гри
@@ -801,6 +802,10 @@ func _build_level() -> bool:
 		if typeof(st) == TYPE_DICTIONARY and str(st.get("text", "")) != "":
 			quest_steps.append(st)
 	quest_step = 0
+	_directed = Director.plan(lv)        # режисер доповнює рівень за змістом сцен
+	for k in ["sky", "weather", "music"]:
+		if _directed.has(k):
+			lv[k] = _directed[k]
 	day_cycle = clampf(float(lv.get("day_cycle", 0)), 0.0, 3600.0)
 	if day_cycle > 0.0 and lv.get("day_cycle", 0) is bool:
 		day_cycle = 240.0
@@ -1120,6 +1125,9 @@ func _build_level() -> bool:
 		var cpv = Engine.get_meta(cp_key)
 		player.position = Vector3(float(cpv[0]), float(cpv[1]) + 1.0, float(cpv[2]))
 	_setup_weather(_weather_kind)
+	if _directed.has("air") and air_fx == null and not _weak_gpu():
+		air_fx = Director.air(str(_directed["air"]))
+		add_child(air_fx)
 	if day_cycle > 0.0:
 		_day_t = 0.3
 		_apply_daylight()
@@ -1170,6 +1178,7 @@ func _open_view() -> void:
 
 
 var extras = null                      # кіно, польоти, обхід, фізика, звуки (extras.gd)
+var _directed := {}                    # що додав режисер (director.gd)
 var house := {}                        # хата довкола дії в приміщенні (house.gd)
 var _world := {}                       # світ довкола рівня (world.gd): {"node", "plan"}; порожньо — дія в хаті
 
@@ -2109,12 +2118,13 @@ func _start_dialog(n: Dictionary) -> void:
 	var lines: Array = n.get("lines", [])
 	if lines.is_empty():
 		lines = ["…"]
-	_dialog = {"lines": lines, "i": 0, "name": str(n.get("name", "")), "voices": n.get("voices", [])}
+	_dialog = {"lines": lines, "i": 0, "name": str(n.get("name", "")), "voices": n.get("voices", []), "npc": n}
 	state = "dialog"
 	var d0 := _dline(lines[0])
 	dialog_name.text = d0["who"] if d0["who"] != "" else str(_dialog["name"])
 	dialog_text.text = d0["text"]
 	_say_voice(_dialog["voices"], 0)
+	_act_line(n, d0["text"])
 	dialog_panel.visible = true
 	play_sound("click")
 	_screen_frame = Engine.get_process_frames()
@@ -2136,6 +2146,14 @@ func _dialog_input() -> void:
 			dialog_text.text = dl["text"]
 			play_sound("click", 1.1)
 			_say_voice(_dialog["voices"], int(_dialog["i"]))
+			_act_line(_dialog["npc"], dl["text"])
+
+
+func _act_line(n: Dictionary, line: String) -> void:
+	## Репліка: жест персонажа, а коли озвученого файлу нема — голос системи.
+	Director.gesture(n.get("node", null), line)
+	if not (voice and voice.playing) and extras:
+		extras.speak(line, str(n.get("name", "")))
 
 
 func _say_voice(voices, i: int) -> void:
@@ -2154,6 +2172,8 @@ func _say_voice(voices, i: int) -> void:
 func _end_dialog() -> void:
 	if voice:
 		voice.stop()
+	if extras:
+		extras.hush()
 	_quest_check({"talk": str(_dialog.get("name", ""))})
 	dialog_panel.visible = false
 	_dialog = {}

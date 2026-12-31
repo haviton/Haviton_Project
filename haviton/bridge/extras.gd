@@ -3,6 +3,7 @@ extends Node
 
 const House = preload("res://haviton/house.gd")
 const Models = preload("res://haviton/ride_models.gd")
+const Director = preload("res://haviton/director.gd")
 const SHOT := 4.0                 # секунд на один кадр
 const CELL := 0.5                 # клітинка сітки обходу
 
@@ -92,7 +93,42 @@ func _actor(who: String) -> Node3D:
 	return game.player
 
 
+# ------------------------------------------------------------------ голос
+func speak(line: String, who: String = "") -> void:
+	## Озвучення голосом самої системи (Windows/macOS). Нема потрібної мови — тиша, текст на екрані лишається.
+	if game.autotest or line.strip_edges() in ["", "…"]:
+		return
+	if not ProjectSettings.get_setting("audio/general/text_to_speech", false):
+		return
+	var lang := "uk" if RegEx.create_from_string("[а-яіїєґА-ЯІЇЄҐ]").search(line) else "en"
+	var voices := DisplayServer.tts_get_voices_for_language(lang)
+	if voices.is_empty():
+		return
+	var name := who.to_lower()
+	var pitch := 1.0
+	if "жаб" in name or "кріт" in name or "крот" in name or "ведм" in name or "вовк" in name:
+		pitch = 0.75
+	elif "миш" in name or "дюймов" in name or "пташ" in name or "ластів" in name or "дитин" in name:
+		pitch = 1.35
+	elif who != "":
+		pitch = 0.9 + float(absi(who.hash()) % 5) * 0.08     # у кожного персонажа свій відтінок
+	var bus := AudioServer.get_bus_index("SFX")
+	var level := 1.0 if bus < 0 else (0.0 if AudioServer.is_bus_mute(bus) else db_to_linear(AudioServer.get_bus_volume_db(bus)))
+	DisplayServer.tts_stop()
+	DisplayServer.tts_speak(line, voices[0], int(clampf(level, 0.0, 1.0) * 100.0), pitch)
+
+
+func hush() -> void:
+	if ProjectSettings.get_setting("audio/general/text_to_speech", false):
+		DisplayServer.tts_stop()
+
+
 func _show_shot() -> void:
+	var shot_who := str(shots[_i].get("who", ""))
+	speak(str(shots[_i]["text"]))
+	var actor := _actor(shot_who)
+	if actor != game.player:
+		Director.gesture(actor, str(shots[_i]["text"]))
 	_caption.text = game.T(str(shots[_i]["text"])) + "\n" + game.T("Пробіл чи дотик — далі")
 
 
@@ -107,6 +143,7 @@ func _next_shot() -> void:
 
 func _end_cinema() -> void:
 	cinema = false
+	hush()
 	for c in _hud:
 		c.visible = true
 	_layer.queue_free()
