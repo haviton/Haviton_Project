@@ -749,7 +749,7 @@ class MainWindow(QMainWindow):
                 node(src, f"{SOURCE_ICON[s.kind]}  {s.title}", ("source", s.id))
             if (orc.project.root / "design" / "story.md").exists():
                 node(None, "📖  Сюжет з книги", ("story",), True)
-            node(None, "📏  Правила агента", ("rules",), True)
+            node(None, f"📏  Правила агента  ({self._rules_count()})", ("rules",), True)
             n_fb = len(orc.feedback.all())
             node(None, f"💬  Відгуки гравців  ({n_fb})", ("feedback",), True)
             sc = node(None, f"🎬  Сцена  ({len(self.godot.scene.items)})", ("scene",), True)
@@ -854,11 +854,16 @@ class MainWindow(QMainWindow):
             from ..core import rules as rules_mod
             body = rules_mod.text(orc.project.root)
             own = rules_mod.own_rules(body)
-            self.inspector.show_item("📏 Правила агента", "Агент читає цей файл перед кожним запитом: ваші правила, "
-                                     "стиль GDScript і рецепти поведінки. Правте його, як вам зручно.",
-                                     [("Файл", rules_mod.RULES_FILE), ("Ваших правил", str(len(own))),
-                                      ("Розмір", f"{len(body)} символів")],
-                                     [("Відкрити й редагувати", self._open_rules, True)])
+            from ..core import agent_settings
+            gfx, ways = agent_settings.graphics(orc.project.root), agent_settings.work()
+            self.inspector.show_item("📏 Правила агента", "Що агентові дозволено й ваші правила словами. "
+                                     "Агент читає їх перед кожним запитом.",
+                                     [("Ваших правил", str(len(own))),
+                                      ("Графіка", f"дозволено {sum(gfx.values())} з {len(gfx)} прийомів"),
+                                      ("Робота агента", ", ".join(agent_settings.WORK[k][0] for k, on in ways.items() if on) or "—"),
+                                      ("Файл", rules_mod.RULES_FILE)],
+                                     [("Відкрити правила", self._open_rules, True),
+                                      ("Графіка: що дозволено", lambda: self.open_agent_settings("graphics"), False)])
         elif kind == "feedback":
             fb_all, fb_new = orc.feedback.all(), orc.feedback.new()
             s = orc.feedback.summary(fb_all)
@@ -936,6 +941,14 @@ class MainWindow(QMainWindow):
             self._edit_connector_id(data[1])
         elif data[0] == "connectors":
             self.open_catalog()
+        elif data[0] == "rules":
+            self._open_rules()
+        elif data[0] == "story":
+            self._open_story()
+        elif data[0] == "feedback":
+            self.open_feedback()
+        elif data[0] in ("scene", "scene_item"):
+            self.tabs.setCurrentWidget(self.scene_tab)
 
     # ================================================================ тема, код, помилки
     def set_theme(self, mode: str) -> None:
@@ -1314,7 +1327,12 @@ class MainWindow(QMainWindow):
         ok = bool(dlg.exec())
         for a, key, d in ((self.act_stop_stages, "stop_at_stages", True), (self.act_model_libs, "use_model_libs", False), (self.act_lookup, "web_lookup", True)):
             a.setChecked(self._auto_on(key, d))             # меню «Станція» показує те саме
+        self.refresh_all()                                  # лічильник правил у дереві, картка й інспектор
         return ok
+
+    def _rules_count(self) -> int:
+        from ..core import rules as rules_mod
+        return len(rules_mod.own_rules(rules_mod.text(self.orc.project.root)))
 
     def _open_rules_file(self):
         from ..core import rules as rules_mod

@@ -156,6 +156,30 @@ _sd._save()
 assert _ags.graphics(win.orc.project.root)["rays"] is False and _ags.confirmed(win.orc.project.root), "вибір збережено"
 from haviton.core import rules as _rl  # noqa: E402
 assert _rl.own_rules(_rl.text(win.orc.project.root)) == ["Діалоги короткі", "Без насильства"], "правила записано"
+
+# --- «Правила агента» в дереві проєкту: подвійний клік відкриває вікно на вкладці правил ---
+from PySide6.QtCore import QTimer as _QTimer  # noqa: E402
+
+win.refresh_all()
+win.select_in_tree(("rules",))
+_it = win.tree.currentItem()
+assert _it.text(0).endswith("(2)"), f"лічильник правил у дереві: {_it.text(0)}"
+shot(win, "2e_pravyla_v_derevi.png")
+_seen = []
+
+
+def _in_dialog():
+    d = QApplication.activeModalWidget()
+    _seen.append((type(d).__name__, d.tabs.currentIndex()))
+    shot(d, "2f_moi_pravyla.png")
+    d.rules.setPlainText("Діалоги короткі\nБез насильства\nВороги повільні")
+    d.btn_ok.click()
+
+
+_QTimer.singleShot(300, _in_dialog)
+win.tree.itemDoubleClicked.emit(_it, 0)
+assert _seen == [("AgentSettingsDialog", 2)], f"відкрилося не те: {_seen}"
+assert win.tree.currentItem().text(0).endswith("(3)"), "після збереження лічильник оновився"
 _ags.save(win.orc.project.root, _ags.recommended())
 _rl.set_own(win.orc.project.root, [])
 
@@ -1000,7 +1024,7 @@ if godot_exe:
     shot(fdlg, "31_vidhuky.png")
     fdlg.close()
     win.select_in_tree(("rules",))
-    win._open_rules()
+    win._open_rules_file()
     QTest.qWait(300)
     shot(win, "32_pravyla_agenta.png")
     win.tabs.setCurrentWidget(win.overview)

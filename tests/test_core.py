@@ -2026,10 +2026,10 @@ ok('bible.char_menace(_bib, _chap, extra["name"])' in _agm and 'extra["menace"] 
 
 # --- версія: читабельний стандартний рядок (не склеєне число) ---
 import haviton as _hv
-ok(_hv.version_date() == "30.12.2026", "дата версії читабельна ДД.ММ.РРРР")
+ok(_hv.version_date() == "31.12.2026", "дата версії читабельна ДД.ММ.РРРР")
 _lbl = _hv.version_label()
 ok(_lbl.startswith("v. " + _hv.VERSION_NUMBER + " · "), "версія починається з v. <номер>")
-ok("30.12.2026" in _lbl and _hv.VERSION_DATE not in _lbl, "у рядку читабельна дата, без склеєного числа")
+ok("31.12.2026" in _lbl and _hv.VERSION_DATE not in _lbl, "у рядку читабельна дата, без склеєного числа")
 ok(("збірка" in _lbl) or ("розробка" in _lbl), "показує збірку або розробку")
 
 # --- паспорт: за замовчуванням детальний режим ---
