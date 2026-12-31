@@ -8,19 +8,19 @@ import re
 
 MAX_PLACES = 3
 _WORD = re.compile(r"[\w'ʼ’]+")
-# початки слів (не будь-яке входження: «пол» є і в «тепло»)
-_IN = ("хат", "дім", "дом", "кімнат", "кухн", "осел", "горниц", "світлиц", "нор", "палац", "покої", "стіл", "стол",
-       "горщ", "колиск", "підвіконн", "house", "home", "room")
-_OUT = ("двір", "двор", "подвір", "сад", "город", "вулиц", "стежк", "дорог", "ліс", "гай", "галяв", "поле", "полі", "полян",
-        "луг", "лук", "річк", "рік", "став", "озер", "болот", "берег", "мор", "неб", "гор", "пагорб", "квітник")
-_NOT_OUT = ("горщ", "горниц")
+# цілі форми слів: короткі корені ловили «став» у «ставить», «гор» у «горить», «мор» у «морква»
+_IN = re.compile(r"хат(а|и|і|у|ою|ин\w*|к\w*)?|дім|дом(у|і|ом|ик\w*)?|кімнат\w*|кухн\w*|осел(я|і|ю|ею)|горниц\w*|світлиц\w*|"
+                 r"нор(а|и|і|у|ою|ц\w*|онц\w*)|палац\w*|покої\w*|покоях|стіл|стол(і|у|ом|а|ик\w*)|горщ\w*|колиск\w*|"
+                 r"підвіконн\w*|house|home|room")
+_OUT = re.compile(r"двір|двор(і|у|ом|а)|подвір\w*|сад(у|і|ом|ок|ку|ка|очк\w*)?|город(і|у|ом|а)?|вулиц\w*|стеж(к|ц)\w*|"
+                  r"дорог(а|у|ою|и)|дороз\w*|доріж\w*|ліс(і|у|ом|а|и|ок|ов\w*)?|гай|гаю|гаєм|галяв\w*|пол(е|і|я|ем|ю)|"
+                  r"полян\w*|луг(у|а|ом|и)?|лук(и|ах|ами)|лу[цз]і|річ(к|ц)\w*|рік(а|и|у|ою)|ставок|ставк\w*|ставу|озер\w*|"
+                  r"болот\w*|берег\w*|березі|мор(е|я|і|ю|ем)|неб(о|а|і|ом|у)|гор(а|и|і|у|ою|ах)|горб\w*|пагорб\w*|квітник\w*")
 
 
 def _hits(text: str) -> tuple[bool, bool]:
     words = [w.lower() for w in _WORD.findall(text)]
-    inside = any(w.startswith(_IN) and not w.startswith("норм") for w in words)
-    outside = any(w.startswith(_OUT) and not w.startswith(_NOT_OUT) for w in words)
-    return inside, outside
+    return any(_IN.fullmatch(w) for w in words), any(_OUT.fullmatch(w) for w in words)
 
 
 def indoor(scene: dict) -> bool:
@@ -82,17 +82,25 @@ def share(spots: list, levels: int) -> list:
     return [(inside, scenes[cut[i]:cut[i + 1]]) for i in range(levels)]
 
 
-_TIMES = (("night", ("ніч", "ночі", "вночі", "уночі", "місяц", "місяч", "зорі", "зірк", "темряв", "night")),
-          ("evening", ("вечір", "вечор", "увечер", "ввечер", "присмерк", "сутін", "захід", "evening", "sunset")),
+_TIMES = (("night", ("ніч", "ночі", "вночі", "уночі", "місячн", "місяцем", "зорі", "зірк", "темряв", "night")),
+          ("evening", ("вечір", "вечор", "увечер", "ввечер", "присмерк", "сутін", "evening", "sunset")),
           ("day", ("ранок", "ранк", "вранці", "зранку", "вдень", "удень", "полуд", "сонячн", "morning", "noon")))
+
+
+def _time_words(text: str) -> str:
+    low = text.lower()
+    words = _WORD.findall(low)
+    for i, w in enumerate(words):              # «місяць» — світило, а не «через місяць»
+        if w == "місяць" and (not i or words[i - 1] not in ("через", "за", "цілий", "один", "кожен", "той", "минув")):
+            return "night"
+    if re.search(r"захо(ді|ду|дить)?\w* сонц|захід сонц|сонце (сідає|заходить)", low):
+        return "evening"
+    return next((t for t, stems in _TIMES if any(w.startswith(stems) for w in words)), "")
 
 
 def time_of(scenes: list[dict]) -> str:
     """Пора доби рівня за твором: темна — коли нею починається рівень або вона в половині сцен і більше."""
-    marks = []
-    for s in scenes:
-        words = [w.lower() for k in ("place", "action", "look") for w in _WORD.findall(str(s.get(k) or ""))]
-        marks.append(next((t for t, stems in _TIMES if any(w.startswith(stems) for w in words)), ""))
+    marks = [_time_words(" ".join(str(s.get(k) or "") for k in ("place", "action", "look"))) for s in scenes]
     dark = [m for m in marks if m in ("night", "evening")]
     if dark and (marks[0] in ("night", "evening") or len(dark) * 2 >= len(marks)):
         return marks[0] if marks[0] in ("night", "evening") else dark[0]
@@ -157,7 +165,10 @@ def clear_spots(objects: list[dict], manual: set[str] = frozenset()) -> int:
                     or o.get("shape") in ("gate", "fence", "path") or re.match(r"(stina|stiny|wall|стін)", ident)):
                 continue
             p, s = b
-            if s[1] < 0.4 or max(s[0], s[2]) > 6:
+            if s[1] < 0.4 or max(s[0], s[2]) > 6 or (s[1] <= 0.7 and max(s[0], s[2]) >= 2):
+                continue                           # низьке й широке — сходи, міст, поміст, ліжко: на ньому стоять
+            if re.search(r"skhod|shod|mist_|^mist|міст|сход|platform|платформ|lizhk|ліжк|lava|лава|krisl|крісл",
+                         ident + " " + str(o.get("name", "")).lower()):
                 continue
             for t in targets:
                 tp = t["position"]

@@ -16,8 +16,9 @@ VERBS = {
 def act_of(text: str) -> str:
     words = re.findall(r"[\w'ʼ’]+", str(text).lower().replace("ʼ", "'").replace("’", "'"))
     for act, stems in VERBS.items():
-        if any(w.startswith(stems) for w in words):
-            return act
+        for i, w in enumerate(words):
+            if w.startswith(stems) and "не" not in words[max(0, i - 2):i]:     # «не прийшла» — не подія
+                return act
     return ""
 
 
@@ -27,11 +28,25 @@ def _names(sc: dict) -> list[str]:
     return [str(w).strip() for w in who if str(w).strip()]
 
 
+_ENDS = ("ами", "ями", "ові", "еві", "єві", "ою", "ею", "єю", "ах", "ях", "ам", "ям", "ом", "ем", "єм",
+         "ий", "ій", "ої", "а", "я", "у", "ю", "и", "і", "ї", "е", "є", "о", "ь")
+
+
+def _stem(w: str) -> str:
+    for end in _ENDS:
+        if w.endswith(end) and len(w) - len(end) >= 3:
+            w = w[:-len(end)]
+            break
+    return w[:-1] + "к" if w.endswith(("нц", "чц")) else w
+
+
 def same(a: str, b: str) -> bool:
-    """«Жаба» і «стара жаба» — одна особа; відмінки відсікаємо."""
-    stem = lambda s: {w[:max(3, len(w) - 2)] for w in re.findall(r"\w{3,}", str(s).lower())}
-    x, y = stem(a), stem(b)
-    return any(i.startswith(j) or j.startswith(i) for i in x for j in y)
+    """«Жаба» і «стара жаба» — одна особа; «стара жаба» і «стара миша» — різні."""
+    stems = lambda s: {_stem(w) for w in re.findall(r"\w{3,}", str(s).lower())}
+    x, y = stems(a), stems(b)
+    if len(x) > len(y):
+        x, y = y, x
+    return bool(x) and x <= y
 
 
 def events(scenes: list[dict], objects: list[dict], quest_talk: list[str] | None = None) -> list[dict]:
@@ -44,6 +59,9 @@ def events(scenes: list[dict], objects: list[dict], quest_talk: list[str] | None
             continue
         actor = next((n for w in _names(sc) for n in npcs if same(w, n) and n not in used), "")
         if not actor:
+            continue
+        # «схопити» грається над героєм: потрібен іще хтось, крім персонажів рівня, — інакше несуть річ
+        if act == "grab" and all(any(same(w, n) for n in npcs) for w in _names(sc)):
             continue
         used.add(actor)
         # хто йде геть, а з ним ще треба поговорити — піде після розмови
@@ -67,9 +85,19 @@ def missing(scenes: list[dict], objects: list[dict], made: list[dict], hero: str
     return list(dict.fromkeys(out))[:12]
 
 
+_LATIN = dict(zip("абвгґдезиіклмнопрстуфй", "abvhgdezyiklmnoprstufi"))
+_LATIN.update({"є": "ie", "ж": "zh", "ї": "i", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch", "ю": "iu", "я": "ia",
+               "ь": "", "'": ""})
+
+
+def _latin(name: str) -> str:
+    return "".join(_LATIN.get(c, c) for c in name.lower())
+
+
 def missing_things(entries: list[dict], objects: list[dict]) -> list[str]:
     """Речі й предмети з характеристики розділу, яких нема в жодному його рівні."""
     have = [" ".join(str(o.get(k) or "") for k in ("name", "item", "id", "asset")).replace("_", " ").replace("/", " ")
             for o in objects]
     return [f"немає речі «{e['name']}»" for e in entries
-            if e.get("name") and not any(same(e["name"], h) or (e.get("en") and same(e["en"], h)) for h in have)]
+            if e.get("name") and not any(same(e["name"], h) or (e.get("en") and same(e["en"], h))
+                                               or _stem(_latin(e["name"]))[:6] in h.lower() for h in have)]

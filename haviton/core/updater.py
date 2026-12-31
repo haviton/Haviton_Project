@@ -88,6 +88,8 @@ def newer(update: Update | None, current: int = BUILD) -> bool:
 
 
 def download(update: Update, progress=lambda done, total: None, folder: Path | None = None) -> Path:
+    if not update.sha256:
+        raise RuntimeError("сервер не дав контрольної суми інсталятора — завантажте оновлення вручну зі сторінки релізу")
     folder = Path(folder or tempfile.gettempdir()) / "HavitonUpdate"
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / (f"Haviton_{update.tag}.dmg" if sys.platform == "darwin" else f"HavitonSetup_{update.tag}.exe")

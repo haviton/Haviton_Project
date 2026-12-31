@@ -2064,10 +2064,28 @@ _lay = [{"id": "p", "role": "player", "position": [0, 1, 0]}, {"id": "kamin", "r
 ok(_plc.clear_spots(_lay) == 1 and abs(_lay[1]["position"][0]) >= 1.1 and _lay[2]["position"][0] == 5, "річ відсунуто з героя, стіл під предметом на місці")
 ok(_plc.clear_spots([_lay[0], dict(_lay[1], position=[0, 0.5, 0])], {"kamin"}) == 0, "поставлене людиною не рухаємо")
 from haviton.core import events as _evt
-ok(_evt.events([{"who": "Жаба", "action": "Жаба хапає дівчинку"}], [{"role": "npc", "name": "Жаба"}], ["Миша", "Жаба"])[0]["step"] == 1,
+ok(_evt.events([{"who": "Жаба", "action": "Жаба хапає дівчинку"}], [{"role": "npc", "name": "Жаба"}], ["Миша", "Жаба"]) == []
+   and _evt.events([{"who": "Жаба, Дюймовочка", "action": "Жаба хапає дівчинку"}], [{"role": "npc", "name": "Жаба"}], ["Миша", "Жаба"])[0]["step"] == 1,
    "подія чекає свого кроку")
 ok(_evt.missing_things([{"name": "Горщик", "en": "pot"}, {"name": "Свічка", "en": "candle"}], [{"id": "pot_1"}]) == ["немає речі «Свічка»"],
    "речі з характеристики звіряються")
+
+# --- за аудитом ---
+for _t in ("Жінка ставить горщик на стіл", "Горить свічка в кімнаті", "Морква на кухні", "Жінка садить зернятко в горщик"):
+    ok(_plc.indoor({"place": _t}), "у домі: " + _t)
+ok(_plc.time_of([{"action": "Через місяць вона виросла"}]) == "day" and _plc.time_of([{"action": "Захід солдатів"}]) == "day"
+   and _plc.time_of([{"action": "На заході сонця"}]) == "evening" and _plc.time_of([{"action": "Місяць зійшов"}]) == "night", "пора доби")
+ok(not any(_evt.same(a, b) for a, b in (("стара жаба", "стара миша"), ("Кіт", "Кітель"), ("Миша", "Мишко"), ("Пані Миша", "пан Кріт"))), "різні персонажі")
+ok(all(_evt.same(a, b) for a, b in (("Жаба", "стара жаба"), ("дівчинка", "дівчинці"), ("Миша", "Миші"))), "той самий персонаж")
+ok(_evt.act_of("Дівчинка не прийшла") == "" and _evt.events([{"who": "Миша", "action": "Миша несе зерно"}], [{"role": "npc", "name": "Миша"}]) == [], "зайвих подій нема")
+_br = [{"id": "p", "role": "player", "position": [0, 1, 0]}, {"id": "skhody", "role": "obstacle", "size": [2, 0.6, 2], "position": [0, 0.3, 0]}]
+ok(_plc.clear_spots(_br) == 0, "сходи з-під героя не їдуть")
+from haviton.core import script_guard as _sg
+for _c in ('var o = OS', 'OS.call("execute")', 'Engine.get_singleton("OS")', 'ConfigFile.new()', 'img.save_png("x")',
+           'ZIPPacker.new()', 'load(p)', 'load("res://a" + p)', 'var l = load', 'print("#"); OS.execute("x", [])'):
+    ok(_sg.problems("extends Node\nfunc f():\n\t" + _c), "фільтр не пускає: " + _c)
+ok(not _sg.problems('extends Node\nvar a = preload("res://a.tres")\nfunc f():\n\tvar t = Time.get_ticks_msec() + OS.get_ticks_msec() # OS.execute\n\tload("res://b.png")'),
+   "звичайний скрипт проходить")
 
 # --- кіно й поїздки з твору ---
 from haviton.core import extras as _ex  # noqa: E402

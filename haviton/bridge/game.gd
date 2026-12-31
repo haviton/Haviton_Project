@@ -2061,7 +2061,7 @@ func _update_near_npc() -> void:
 	var best := {}
 	var best_d := 2.4
 	for n in npcs:
-		if not is_instance_valid(n["node"]):
+		if not is_instance_valid(n["node"]) or not (n["node"] as Node3D).visible:
 			continue
 		var d: float = (n["node"] as Node3D).global_position.distance_to(player.global_position)
 		if d < best_d:
@@ -3904,6 +3904,9 @@ func _do(action: String) -> void:
 			for i in levels.size():
 				Engine.remove_meta("hv_cp_%d" % i)
 				Engine.remove_meta("hv_ch_seen_%d" % (i + 1))
+			for key in Engine.get_meta_list():          # події та кіно — знову, як уперше
+				if str(key).begins_with("hv_ev_") or str(key).begins_with("hv_cine_"):
+					Engine.remove_meta(key)
 			_go_level(0, true)
 		"slide_next":
 			_slide += 1

@@ -779,6 +779,7 @@ class Agent:
     def work(self, s: dict) -> StepResult:
         stage = s["stage"]
         self._step_tokens = [0, 0]
+        self._extra = [0, 0]
         self._inflight = Path(s["root"]) / "agent" / "inflight.json" if s.get("root") else None
         self.live = {"what": self.STAGE_TITLES.get(stage, stage), "started": time.monotonic(), "tin": 0, "tout": 0,
                      "asking": False}
@@ -787,7 +788,8 @@ class Agent:
             res = {"idea": self._idea, "design": self._design, "build": self._build,
                     "check": self._check, "review": self._review}[stage](s)
             res.log = story_log + res.log
-            res.tokens = (res.tokens[0] + story_tokens[0], res.tokens[1] + story_tokens[1])
+            res.tokens = (res.tokens[0] + story_tokens[0] + self._extra[0],
+                          res.tokens[1] + story_tokens[1] + self._extra[1])
             return res
         except BudgetStop as exc:
             return StepResult("budget", [("fail", str(exc))], tokens=tuple(self._step_tokens))
@@ -841,6 +843,28 @@ class Agent:
                 return False, (f"відповідь моделі обрізано навіть із лімітом {MAX_TOKENS_CAP} токенів — "
                                "спростіть завдання (менше об'єктів чи коротші скрипти)"), (tin, tout)
             limit = min(MAX_TOKENS_CAP, limit * 2)   # відповідь не влізла — просимо ще раз із більшим лімітом
+
+    def _spend(self, tin: int, tout: int) -> None:
+        """Витрати запитів поза _ask (перегляд «на око», Майстерня): у лічильник, бюджет і результат кроку."""
+        extra = getattr(self, "_extra", None)
+        if extra is None:
+            extra = self._extra = [0, 0]
+        extra[0] += tin
+        extra[1] += tout
+        steps = getattr(self, "_step_tokens", None)
+        if steps is None:
+            return
+        steps[0] += tin
+        steps[1] += tout
+        if getattr(self, "live", None) is not None:
+            self.live["tin"], self.live["tout"] = steps
+        infl = getattr(self, "_inflight", None)
+        if infl is not None:
+            try:
+                infl.parent.mkdir(parents=True, exist_ok=True)
+                infl.write_text(json.dumps({"tin": steps[0], "tout": steps[1]}), encoding="utf-8")
+            except OSError:
+                pass
 
     def _budget_guard(self, s: dict) -> None:
         """Перевірка ліміту перед КОЖНИМ запитом, а не лише між кроками агента."""
@@ -1449,9 +1473,11 @@ class Agent:
                       "сучасний одяг і речі (джинси, камуфляж, кросівки); відкидай цілі сцени чи набори, коли потрібен "
                       "один предмет; відкидай моделі без кольору (сірі заготовки).\n" + "\n".join(lines)
                       + '\nВідповідай ЛИШЕ JSON: {"так": [номери], "найкраща": номер або 0}')
+            self._budget_guard(s)
             try:
                 r = ask_images(s["provider"], s["model"], s["api_key"], "Ти художник ігор.", prompt, images,
                                max_tokens=200)
+                self._spend(getattr(r, "input_tokens", 0), getattr(r, "output_tokens", 0))
                 data = _json_from(r.text) if r.ok else None
             except Exception:  # noqa: BLE001
                 data = None
@@ -1852,11 +1878,14 @@ class Agent:
             cur = [eco]                            # якщо економна не впорається — далі одразу сильна
 
             def ask_fn(system, messages):
+                self._budget_guard(s)
                 r = ask(prov, cur[0], key, system, messages, max_tokens=4000, timeout=300)
+                self._spend(getattr(r, "input_tokens", 0), getattr(r, "output_tokens", 0))
                 if not r.ok and cur[0] != model:   # економна не впоралася — доробляє сильна (і далі теж)
                     self._say("Будівництво · економна модель не впоралася — беру сильну")
                     cur[0] = model
                     r = ask(prov, model, key, system, messages, max_tokens=4000, timeout=300)
+                    self._spend(getattr(r, "input_tokens", 0), getattr(r, "output_tokens", 0))
                 if not r.ok:
                     raise RuntimeError(r.text)
                 return r.text
@@ -1864,7 +1893,9 @@ class Agent:
             see_fn = None
             if s.get("vision"):
                 def see_fn(prompt, images):
+                    self._budget_guard(s)
                     r = ask_images(prov, model, key, "Ти художник ігор.", prompt, images, max_tokens=300)
+                    self._spend(getattr(r, "input_tokens", 0), getattr(r, "output_tokens", 0))
                     return r.text if r.ok else ""
             self._say(f"Будівництво · Майстерня Blender робить «{query}»")
             alive = workshop.living_kind(query, self._schema(s), why)
@@ -1880,6 +1911,8 @@ class Agent:
                     alive = e.get("alive") or alive
             res = workshop.build(ask_fn, self._workshop_exe(s), query, why, root / "agent" / "workshop", style,
                                  see=see_fn, say=self._say, alive=alive, sketch_svg=ref_svg, sketch_png=ref_png)
+        except BudgetStop:
+            raise
         except Exception as exc:  # noqa: BLE001
             log.append(("warn", f"Майстерня: «{query}» не вийшла ({str(exc)[:160]}) — шукаю в бібліотеках"))
             return ""
@@ -2315,6 +2348,8 @@ class Agent:
             plan = [places.describe(*sp) for sp in spots]
             self._say(f"Будівництво · за сценарієм — {len(plan)} окремі місця (у домі й надворі)")
         parts = spots if split else places.share(spots, len(plan))   # які сцени має кожен рівень
+        if parts and not split:
+            plan = [places.describe(*p) for p in parts]
         everything = load_levels(godot_dir)            # уся гра: рівні всіх розділів
         before = [x for x in everything if int(x.get("chapter", 1)) < chapter]   # готові розділи — не чіпаємо
         after = [x for x in everything if int(x.get("chapter", 1)) > chapter]
@@ -2537,7 +2572,7 @@ class Agent:
                 lvl["events"] = events.events(here, lvl["objects"], [st.get("talk", "") for st in lvl.get("quest_steps", [])])
                 gaps = events.missing(here, lvl["objects"], lvl["events"], str(s.get("title", "")))
                 if gaps:
-                    s.setdefault("_gaps", []).extend(f"рівень {li}, {g}" for g in gaps)
+                    s.setdefault("_gaps", []).extend(f"рівень {offset + li}, {g}" for g in gaps)
                 if not spots[li - 1 if split else 0][0]:
                     lvl["objects"] += extras.rides(here, lvl["objects"])
             if isinstance(data.get("hearts"), (int, float)) and 1 <= int(data["hearts"]) <= 10:

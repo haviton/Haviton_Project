@@ -14,8 +14,12 @@ SCRIPT_DIR = "scripts"
 _PATH_RE = re.compile(r"^scripts/[A-Za-z0-9_\-/]{1,80}\.gd$")
 
 FORBIDDEN: list[tuple[str, str]] = [
-    (r"\bOS\s*\.\s*(execute\w*|create_process|create_instance|shell_open|shell_show_in_file_manager|kill|"
-     r"move_to_trash|set_environment|unset_environment|set_restart_on_exit)\b", "запуск програм чи зміна системи"),
+    (r"\bOS\b(?!\s*\.\s*(get_ticks_msec|get_ticks_usec|get_name|get_locale|get_locale_language|is_debug_build)\b)",
+     "запуск програм чи зміна системи"),
+    (r"\bEngine\s*\.\s*get_singleton\b|\b(instance_from_id|str_to_var|bytes_to_var_with_objects|ClassDB)\b",
+     "обхід заборон"),
+    (r"\b(ConfigFile|ZIPPacker|ZIPReader|PCKPacker)\b|\bsave_(png|jpg|webp|exr|to_wav|resource_pack)\b|"
+     r"\bload_resource_pack\b", "запис чи читання файлів"),
     (r"\b(FileAccess|DirAccess)\b", "доступ до файлів"),
     (r"\b(HTTPRequest|HTTPClient|StreamPeerTCP|StreamPeerTLS|TCPServer|UDPServer|PacketPeerUDP|WebSocketPeer|"
      r"WebRTC\w*|ENetMultiplayerPeer|ENetConnection)\b", "мережа"),
@@ -23,7 +27,7 @@ FORBIDDEN: list[tuple[str, str]] = [
      "виконання довільного коду"),
     (r"\b(ResourceSaver|ProjectSettings\s*\.\s*save\w*)\b", "запис ресурсів чи налаштувань"),
     (r"\buser://", "файли користувача"),
-    (r"\b(load|preload|ResourceLoader\s*\.\s*load)\s*\(\s*[\"'](?!res://)", "завантаження не з гри"),
+    (r"\b(load|preload)\b(?!\s*\(\s*([\"'])res://[^\"'\n]*\2\s*[,)])(?=\s*[\(\.\),\n]|\s*$)", "завантаження не з гри"),
 ]
 
 
@@ -43,9 +47,17 @@ def safe_path(godot_dir: Path, rel: str) -> Path | None:
     return target
 
 
+_STR_OR_COMMENT = re.compile(r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|\#[^\n]*""")
+
+
+def _no_comments(code: str) -> str:
+    """Прибирає коментарі, не чіпаючи «#» усередині рядків (інакше за ним можна сховати виклик)."""
+    return _STR_OR_COMMENT.sub(lambda m: m.group(1) or "", code)
+
+
 def problems(code: str) -> list[str]:
     """Перелік заборонених викликів у коді (без коментарів)."""
-    text = "\n".join(ln.split("#", 1)[0] for ln in str(code).splitlines())
+    text = _no_comments(str(code))
     found = []
     for pattern, why in FORBIDDEN:
         m = re.search(pattern, text)
