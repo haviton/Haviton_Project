@@ -157,6 +157,39 @@ assert _ags.graphics(win.orc.project.root)["rays"] is False and _ags.confirmed(w
 from haviton.core import rules as _rl  # noqa: E402
 assert _rl.own_rules(_rl.text(win.orc.project.root)) == ["Діалоги короткі", "Без насильства"], "правила записано"
 
+# --- вікна вміщаються в екран ---
+from PySide6.QtCore import QRect as _QRect  # noqa: E402
+from PySide6.QtWidgets import QDialog as _QDialog  # noqa: E402
+from haviton.ui.fit import DialogFitter as _Fitter, fitted as _fitted  # noqa: E402
+
+assert _fitted(_QRect(0, 0, 1280, 672), _QRect(80, 40, 1120, 850), 0, 30) == _QRect(80, 0, 1120, 642), "високе вікно — рівно в екран"
+_fl = _Fitter(app)
+app.installEventFilter(_fl)
+_big = _QDialog(win)
+_big.resize(3000, 3000)
+_big.show()
+QTest.qWait(200)
+assert _big.screen().availableGeometry().contains(_big.frameGeometry()), f"вікно вилізло за екран: {_big.frameGeometry()}"
+_big.close()
+app.removeEventFilter(_fl)
+
+# --- «Характеристика гри»: Enter у полі не додає порожньої сцени ---
+from haviton.core import bible as _bb0  # noqa: E402
+from haviton.ui.bible_dialog import BibleDialog as _Bd0  # noqa: E402
+
+_b0 = _Bd0(win.orc, win)
+_b0._add_scene()
+_b0.show()
+_n0 = len(_b0.b["scenes"])
+from PySide6.QtWidgets import QLineEdit as _QLe  # noqa: E402
+_le = next(iter(_b0.scene_cards.values()))["frame"].findChild(_QLe)
+_le.setFocus()
+QTest.keyClick(_le, Qt.Key_Return)
+assert len(_b0.b["scenes"]) == _n0, "Enter додав порожню сцену"
+assert "далі" in _b0.ok.text(), "кнопка продовження"
+_b0.reject()
+_bb0.path(win.orc.project.root).unlink(missing_ok=True)      # «Закрити» зберігає правки — прибираємо по собі
+
 # --- «Правила агента» в дереві проєкту: подвійний клік відкриває вікно на вкладці правил ---
 from PySide6.QtCore import QTimer as _QTimer  # noqa: E402
 

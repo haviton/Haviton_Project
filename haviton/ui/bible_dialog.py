@@ -51,10 +51,11 @@ def svg_image(svg: str, size: int = SKETCH_PX) -> QImage | None:
 
 
 class BibleDialog(QDialog):
-    """approve_requested → після accept(): розробник натиснув «Затвердити характеристику»."""
+    """approve_requested → після accept(): розробник натиснув «Затвердити й далі»."""
 
     def __init__(self, orc, parent=None, log=print):
         super().__init__(parent)
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)      # можна розгорнути на весь екран
         self.orc = orc
         self.root = orc.project.root
         self.log = log
@@ -74,7 +75,8 @@ class BibleDialog(QDialog):
             "Агент " + ("прочитав книгу" if self.b.get("source") == "book" else "склав за паспортом") +
             " і підготував чернетку. Почніть зі вкладки «🎬 Сценарій» — це твір по сценах: перевірте порядок, "
             "репліки й цитати. Далі — розділи, персонажі (з ескізами), об'єкти, місця, предмети. "
-            "Розділи й сцени гри братимуть усе звідси.")
+            "Розділи й сцени гри братимуть усе звідси."
+            + ("" if self.was_approved else " Коли все гаразд — «Затвердити й далі ▶» внизу праворуч."))
         intro.setWordWrap(True)
         intro.setObjectName("muted")
         lay.addWidget(intro)
@@ -126,7 +128,7 @@ class BibleDialog(QDialog):
         save.clicked.connect(self._save)
         close = QPushButton("Закрити")
         close.clicked.connect(self.reject)
-        self.ok = QPushButton("✓ Зберегти зміни" if self.was_approved else "✓ Затвердити характеристику")
+        self.ok = QPushButton("✓ Зберегти зміни" if self.was_approved else "Затвердити й далі ▶")
         self.ok.setObjectName("primary")
         self.ok.clicked.connect(self._approve)
         bottom.addWidget(save)
@@ -1054,6 +1056,13 @@ class BibleDialog(QDialog):
                     for k in ("sketches", "pick", "approved", "model", "model_note", "model_shot"):
                         hit[1][k] = copy.deepcopy(e.get(k))
         bible.save(self.root, fresh)
+
+    def keyPressEvent(self, ev):
+        """Enter у полі не натискає «+ Сцена» чи іншу кнопку: інакше з'являються порожні сцени."""
+        if ev.key() in (Qt.Key_Return, Qt.Key_Enter):
+            ev.accept()
+            return
+        super().keyPressEvent(ev)
 
     def _save(self):
         bible.save(self.root, self.b)

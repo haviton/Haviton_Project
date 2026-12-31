@@ -72,6 +72,9 @@ def main() -> int:
     if icon_path.is_file():                 # логотип Haviton у заголовку вікна й на панелі завдань
         app.setWindowIcon(QIcon(str(icon_path)))
     theme.apply(app, QSettings("haviton", "Haviton").value("theme", "light"))
+    from .ui.fit import DialogFitter
+    fitter = DialogFitter(app)             # вікна не вищі за екран: нижні кнопки завжди видно
+    app.installEventFilter(fitter)
 
     # Одна копія Haviton: дві копії писали б той самий проєкт і Git одночасно.
     lock = QLockFile(str(config.config_dir() / "haviton.lock"))
