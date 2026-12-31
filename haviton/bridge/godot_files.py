@@ -74,6 +74,7 @@ def ensure_viewer(godot_dir: Path, game_name: str) -> Path:
     (hv / "props.gd").write_text((HERE / "props.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "world.gd").write_text((HERE / "world.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "dress.gd").write_text((HERE / "dress.gd").read_text(encoding="utf-8"), encoding="utf-8")
+    (hv / "extras.gd").write_text((HERE / "extras.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "house.gd").write_text((HERE / "house.gd").read_text(encoding="utf-8"), encoding="utf-8")
     kit = hv / "kit"                                 # виліплені фігури, листя, шум землі — двійкові файли
     kit.mkdir(exist_ok=True)

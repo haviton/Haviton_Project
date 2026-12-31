@@ -2047,6 +2047,14 @@ ok(len(_plc.places(_sc + [{"place": "Ліс"}, {"place": "Кімната"}, {"pl
 _w = [{"id": "stina_liva", "role": "obstacle", "size": [0.3, 1.0, 6], "position": [-3, 0.5, 0]}]
 ok(_plc.walls(_w, False) == [] and _plc.walls(_w, True)[0]["size"][1] == 2.6, "надворі стін нема, у домі — повні")
 
+# --- кіно й поїздки з твору ---
+from haviton.core import extras as _ex  # noqa: E402
+_o = [{"role": "player", "position": [0, 1, 0]}, {"role": "goal", "position": [0, 1, -20]}]
+ok([o.get("ride") for o in _ex.rides([{"action": "Ластівка летить на південь"}], _o) if o.get("ride")] == ["bird"], "летить — ластівка")
+ok([o["role"] for o in _ex.rides([{"action": "Листок пливе річкою"}], _o)] == ["ride", "water"], "пливе — листок і вода")
+ok(not _ex.rides([{"action": "Жінка садить зерно, а на столі плита"}], _o), "без польоту й плавання — без поїздки")
+ok(_ex.shots([{"action": "Жаба краде", "who": ["Жаба"]}]) == [{"text": "Жаба краде", "who": "Жаба"}], "кадр зі сцени")
+
 # --- паспорт: за замовчуванням детальний режим ---
 from haviton.core.passport import Passport as _PP
 ok(_PP().mode == "detailed", "новий паспорт — детальний режим за замовчуванням")

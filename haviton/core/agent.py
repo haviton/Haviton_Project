@@ -2501,6 +2501,12 @@ class Agent:
                 self._say(f"Будівництво · рівень {offset + li}: {made} об'єктів — власними фігурами за твором")
             if clean:
                 lvl["quest_steps"] = clean[:6]
+            if spots:                       # кіно перед рівнем і поїздки — за сценами цього місця
+                from . import extras
+                here = spots[li - 1][1] if split else _bb.scenes_of(_bb.load(root), chapter)
+                lvl["shots"] = extras.shots(here)
+                if not spots[li - 1 if split else 0][0]:
+                    lvl["objects"] += extras.rides(here, lvl["objects"])
             if isinstance(data.get("hearts"), (int, float)) and 1 <= int(data["hearts"]) <= 10:
                 lvl["hearts"] = int(data["hearts"])
             if str(data.get("quest", "")).strip():

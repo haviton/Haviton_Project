@@ -48,6 +48,7 @@ const MOODS := {
 const Props = preload("res://haviton/props.gd")
 const Dress = preload("res://haviton/dress.gd")
 const House = preload("res://haviton/house.gd")
+const Extras = preload("res://haviton/extras.gd")
 const World = preload("res://haviton/world.gd")
 const CAMERA_ONLY_LAYER := 2      # шар лише для камери: велика декорація, крізь яку можна ходити
 # ------------------------------------------------------------------ англійська мова гри
@@ -854,13 +855,21 @@ func _build_level() -> bool:
 		if floor_mesh:
 			floor_mesh.visible = false
 	var walls_built := []
+	extras = Extras.new()
+	add_child(extras)
+	extras.setup(self, lv)
 	for o in objects:
 		var role := str(o.get("role", "obstacle"))
 		var pos := _pos(o)
 		if not _world.is_empty() and not bool(o.get("afloat", false)) and role in ["decor", "obstacle", "critter"] and pos.y - _size(o).y * 0.5 < 0.4:
 			pos.y += World.height(_world["plan"], pos.x, pos.z)         # дерево на пагорбі стоїть на пагорбі
 		var node: Node3D = null
+		if extras.movable(o):
+			extras.make_thing(o, pos)
+			continue
 		match role:
+			"ride":
+				node = extras.make_ride(o, pos)
 			"terrain" when not _world.is_empty():
 				pass                                  # рельєф уже є частиною світу
 			"terrain":
@@ -1034,7 +1043,7 @@ func _build_level() -> bool:
 				holder.add_child(cvis)
 				add_child(holder)
 				holder.position = pos
-				critters.append({"node": holder, "home": pos, "target": pos, "wait": randf_range(0.5, 2.0),
+				critters.append({"node": holder, "o": co, "home": pos, "target": pos, "wait": randf_range(0.5, 2.0),
 					"speed": clampf(float(o.get("speed", 1.2)), 0.2, 6.0), "radius": clampf(float(o.get("radius", 4.0)), 1.0, 30.0)})
 				_register_rig(cvis, holder, "critter")
 				node = holder
@@ -1100,6 +1109,11 @@ func _build_level() -> bool:
 			var wp: Vector3 = (w[0] as Node3D).position
 			if minf(minf(wp.x - hr.position.x, hr.end.x - wp.x), minf(wp.z - hr.position.y, hr.end.y - wp.z)) < 0.6:
 				(w[0] as Node3D).queue_free()
+	extras.build_grid(objects)
+	for n in npcs:
+		extras.voice_for(n["node"], {"name": n["name"]})
+	for c in critters:
+		extras.voice_for(c["node"], c.get("o", {}))
 	_dress_level(lv, objects, farea)
 	var cp_key := "hv_cp_%d" % level_index
 	if player and Engine.has_meta(cp_key) and not autotest:     # «Спробувати знову» — з контрольної точки
@@ -1155,6 +1169,7 @@ func _open_view() -> void:
 	_update_camera(1.0)
 
 
+var extras = null                      # кіно, польоти, обхід, фізика, звуки (extras.gd)
 var house := {}                        # хата довкола дії в приміщенні (house.gd)
 var _world := {}                       # світ довкола рівня (world.gd): {"node", "plan"}; порожньо — дія в хаті
 
@@ -2507,7 +2522,7 @@ func _quest_check(ev: Dictionary) -> void:
 # ------------------------------------------------------------------ здоров'я й бій
 func _hurt(text: String, from: Vector3, respawn: bool) -> void:
 	## Мінус серце. Останнє серце — поразка. respawn — повернути героя на контрольну точку (пастка, падіння).
-	if state != "play" or autotest or player == null or _invuln > 0.0:
+	if state != "play" or autotest or player == null or _invuln > 0.0 or (extras and extras.riding):
 		return
 	hearts -= 1
 	_invuln = 1.3
@@ -2565,6 +2580,7 @@ func _attack() -> void:
 	var fwd := -player.global_basis.z
 	fwd.y = 0.0
 	fwd = fwd.normalized()
+	extras.strike(fwd)
 	for e in enemies.duplicate():
 		if not is_instance_valid(e["node"]):
 			continue
@@ -2746,6 +2762,8 @@ func _physics_process(delta: float) -> void:
 		return
 	_invuln = maxf(_invuln - delta, 0.0)
 	_attack_cd = maxf(_attack_cd - delta, 0.0)
+	if extras and extras.riding:
+		return
 	_move_critters(delta)
 	for e in enemies:
 		if not is_instance_valid(e["node"]):
@@ -2767,7 +2785,7 @@ func _physics_process(delta: float) -> void:
 			var to: Vector3 = player.global_position - n.global_position
 			to.y = 0.0
 			if to.length() > 0.1:
-				n.position += to.normalized() * 2.6 * delta
+				n.position += extras.steer(e, n.position, player.global_position) * 2.6 * delta
 		elif e["mode"] == "return":
 			var home: Vector3 = e["a"]
 			var back: Vector3 = home - n.position
@@ -2775,7 +2793,7 @@ func _physics_process(delta: float) -> void:
 			if back.length() < 0.2:
 				e["mode"] = "patrol"
 			else:
-				n.position += back.normalized() * 1.8 * delta
+				n.position += extras.steer(e, n.position, home) * 1.8 * delta
 		else:
 			_patrol(e, n, delta)
 		e["alert"].visible = e["mode"] == "chase"
@@ -2811,6 +2829,7 @@ func _physics_process(delta: float) -> void:
 	elif turns and absf(Input.get_axis("hv_left", "hv_right")) > 0.1:
 		player.rotation.y = lerp_angle(player.rotation.y, cam_yaw, 10 * delta)     # стоїть і обертається на місці
 	player.move_and_slide()
+	extras.push()
 	_update_near_npc()
 	_update_menace(delta)
 	if player.is_on_floor() and dir.length() > 0.1 and not swim:

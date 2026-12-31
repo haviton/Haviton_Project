@@ -53,7 +53,7 @@ INDOOR_FLOOR = re.compile(r"floor|tiles|parquet|plank|підлог|паркет|
 OUTDOOR_GROUND = re.compile(r"grass|ground|dirt|soil|meadow|forest|sand|snow|трав|земл|ґрунт|пісок|сніг", re.I)
 WALL_WORDS = ("stin", "стін", "wall")
 NO_DRESS_ROLES = {"player", "npc", "enemy", "boss", "critter", "goal", "pickup", "item", "water", "terrain",
-                  "checkpoint"}
+                  "checkpoint", "ride"}
 
 
 def _tokens(o: dict) -> str:
