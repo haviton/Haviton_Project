@@ -2035,6 +2035,18 @@ ok(_lbl.startswith("v. " + _hv.VERSION_NUMBER + " · "), "версія почи�
 ok("31.12.2026" in _lbl and _hv.VERSION_DATE not in _lbl, "у рядку читабельна дата, без склеєного числа")
 ok(("збірка" in _lbl) or ("розробка" in _lbl), "показує збірку або розробку")
 
+# --- сцени в домі й надворі — окремі місця ---
+from haviton.core import places as _plc
+_sc = [{"place": "Дім жінки"}, {"place": "Квітковий горщик на столі"}, {"place": "Ставок із лататтям"}, {"place": "Поле"},
+       {"place": "Нора миші"}]
+_sp = _plc.places(_sc)
+ok([(k, len(v)) for k, v in _sp] == [(True, 2), (False, 2), (True, 1)], "дім → надвір → нора: три місця")
+ok(not _plc.indoor({"place": "Двір біля хати"}) or _plc.indoor({"place": "Двір біля хати", "look": "сад"}) is False,
+   "двір біля хати — не кімната")
+ok(len(_plc.places(_sc + [{"place": "Ліс"}, {"place": "Кімната"}, {"place": "Луг"}])) <= 3, "не більше трьох місць")
+_w = [{"id": "stina_liva", "role": "obstacle", "size": [0.3, 1.0, 6], "position": [-3, 0.5, 0]}]
+ok(_plc.walls(_w, False) == [] and _plc.walls(_w, True)[0]["size"][1] == 2.6, "надворі стін нема, у домі — повні")
+
 # --- паспорт: за замовчуванням детальний режим ---
 from haviton.core.passport import Passport as _PP
 ok(_PP().mode == "detailed", "новий паспорт — детальний режим за замовчуванням")

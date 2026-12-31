@@ -384,6 +384,7 @@ class MainWindow(QMainWindow):
 
         game = bar.addMenu("Гра")
         act(game, "Нова гра…", self._new_project, "Ctrl+N")
+        act(game, "🗑 Видалити гру…", self.delete_games)
         game.addSeparator()
         act(game, "Джерела задуму…", self._open_sources, "Ctrl+D")
         act(game, "Паспорт гри…", self._open_passport, "Ctrl+P")
@@ -1254,6 +1255,28 @@ class MainWindow(QMainWindow):
         name, ok = QInputDialog.getText(self, "Нова гра", "Назва гри:")
         if ok and name.strip():
             self._open_project(name.strip())
+
+    def delete_games(self):
+        from .delete_dialog import DeleteGameDialog
+        current = self.orc.project.root.name if self.orc.project else ""
+        dlg = DeleteGameDialog(self.orc.connector("storage").value("folder"), self, current,
+                               self._release_game, self._append_log)
+        dlg.exec()
+        self.refresh_all()
+
+    def _release_game(self, name: str) -> bool:
+        """Перед видаленням відкритої гри: агент не зайнятий, Godot і гра зупинені, проєкт закрито."""
+        if not self.orc.project or self.orc.project.root.name != name:
+            return True
+        busy = self._busy_reason()
+        if busy:
+            QMessageBox.information(self, APP_NAME, f"Зараз {busy} — відкриту гру видалити можна після цього.")
+            return False
+        self.godot.stop()
+        self.game_link.stop()
+        self.orc.close_project()
+        self.refresh_all()
+        return True
 
     def _project_chosen(self, index: int):
         if index >= 0:

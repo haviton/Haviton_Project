@@ -1,0 +1,96 @@
+"""Сцени твору → окремі місця гри: те, що відбувається в домі, і те, що надворі, — різні рівні.
+
+Без цього всі сцени розділу будувалися в одному рівні: одна велика кімната з низькими стінами,
+а ставок, поле й ліс — усередині неї."""
+from __future__ import annotations
+
+import re
+
+MAX_PLACES = 3
+_WORD = re.compile(r"[\w'ʼ’]+")
+# початки слів (не будь-яке входження: «пол» є і в «тепло»)
+_IN = ("хат", "дім", "дом", "кімнат", "кухн", "осел", "горниц", "світлиц", "нор", "палац", "покої", "стіл", "стол",
+       "горщ", "колиск", "підвіконн", "house", "home", "room")
+_OUT = ("двір", "двор", "подвір", "сад", "город", "вулиц", "стежк", "дорог", "ліс", "гай", "галяв", "поле", "полі", "полян",
+        "луг", "лук", "річк", "рік", "став", "озер", "болот", "берег", "мор", "неб", "гор", "пагорб", "квітник")
+_NOT_OUT = ("горщ", "горниц")
+
+
+def _hits(text: str) -> tuple[bool, bool]:
+    words = [w.lower() for w in _WORD.findall(text)]
+    inside = any(w.startswith(_IN) and not w.startswith("норм") for w in words)
+    outside = any(w.startswith(_OUT) and not w.startswith(_NOT_OUT) for w in words)
+    return inside, outside
+
+
+def indoor(scene: dict) -> bool:
+    """Чи сцена в приміщенні: вирішує «місце», а коли з нього не ясно — опис вигляду."""
+    for key in ("place", "look"):
+        inside, outside = _hits(str(scene.get(key) or ""))
+        if inside != outside:
+            return inside
+    return False
+
+
+def places(scenes: list[dict]) -> list[tuple[bool, list[dict]]]:
+    """Сцени по порядку → [(у приміщенні?, сцени цього місця)], не більше MAX_PLACES."""
+    runs: list[list] = []
+    for sc in scenes:
+        kind = indoor(sc)
+        if runs and runs[-1][0] == kind:
+            runs[-1][1].append(sc)
+        else:
+            runs.append([kind, [sc]])
+    while len(runs) > MAX_PLACES:               # найкоротший уривок приєднуємо до сусіда
+        i = min(range(len(runs)), key=lambda k: len(runs[k][1]))
+        j = i - 1 if i and (i == len(runs) - 1 or len(runs[i - 1][1]) <= len(runs[i + 1][1])) else i + 1
+        a, b = sorted((i, j))
+        runs[a] = [runs[j][0], runs[a][1] + runs[b][1]]
+        del runs[b]
+        k = 1
+        while k < len(runs):                    # сусіди одного виду — одне місце
+            if runs[k][0] == runs[k - 1][0]:
+                runs[k - 1][1] += runs[k][1]
+                del runs[k]
+            else:
+                k += 1
+    return [(k, s) for k, s in runs]
+
+
+def describe(inside: bool, scenes: list[dict]) -> str:
+    """Рядок плану рівня."""
+    names = [str(s.get("place") or "").strip() for s in scenes]
+    names = list(dict.fromkeys(n for n in names if n))
+    head = names[0] if names else ("У домі" if inside else "Надворі")
+    return f"**{head[:40]}** — " + ("у приміщенні" if inside else "надворі") + (": " + ", ".join(names[:6]) if names else "")
+
+
+def brief(inside: bool, scenes: list[dict]) -> str:
+    """Що саме будувати в цьому місці — додається до запиту рівня."""
+    rows = []
+    for i, s in enumerate(scenes, 1):
+        rows.append(f"{i}. " + " · ".join(str(s.get(k) or "").strip() for k in ("place", "who", "action", "look") if s.get(k)))
+    where = ("Це ПРИМІЩЕННЯ: стіни \"stina_…\" заввишки 2.6–3 м довкола, речі лише з цих сцен."
+             if inside else
+             "Це НАДВОРІ: жодних стін, кімнат і підлоги з дощок — земля, рослини, вода й небо за цими сценами.")
+    return ("\n\nСЦЕНИ САМЕ ЦЬОГО РІВНЯ (персонажів і речі інших сцен тут НЕ став — це важливіше за вказівки вище "
+            "про всіх персонажів розділу):\n" + "\n".join(rows) + "\n" + where
+            + "\nВеликі речі — лише названі в цих сценах, збоку від шляху героя, а не посередині. Ворог — лише там, "
+              "де сцена справді загрозлива: не більше двох, повільний, осторонь шляху.")
+
+
+def walls(objects: list[dict], inside: bool) -> list[dict]:
+    """Надворі стіни прибираємо; у приміщенні стіни не нижчі за людину (а не «по пояс»)."""
+    out = []
+    for o in objects:
+        ident = str(o.get("id", "")).lower()
+        s, p = o.get("size"), o.get("position")
+        wall = (re.match(r"(stina|stiny|wall|стін)", ident) and isinstance(s, list) and len(s) == 3
+                and str(o.get("role", "obstacle")) in ("obstacle", "decor", "ground"))
+        if wall:
+            if not inside:
+                continue
+            if s[1] < 2.6 and min(s[0], s[2]) <= 0.8 and max(s[0], s[2]) >= 2 and isinstance(p, list) and len(p) == 3:
+                o = dict(o, size=[s[0], 2.6, s[2]], position=[p[0], 1.3, p[2]])
+        out.append(o)
+    return out

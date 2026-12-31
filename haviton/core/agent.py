@@ -2293,12 +2293,20 @@ class Agent:
             self._say(f"Будівництво · за паспортом «Масштаб» — {per} рівень(і) у розділі (у дизайні було {len(plan)})")
             plan = plan[:per]
         chapter = int(s.get("chapter", 1))
+        from . import bible as _bb, places
+        spots = places.places(_bb.scenes_of(_bb.load(root), chapter))   # дім і надвір — різні рівні
+        split = len(spots) > 1
+        if split:
+            plan = [places.describe(*sp) for sp in spots]
+            self._say(f"Будівництво · за сценарієм — {len(plan)} окремі місця (у домі й надворі)")
         everything = load_levels(godot_dir)            # уся гра: рівні всіх розділів
         before = [x for x in everything if int(x.get("chapter", 1)) < chapter]   # готові розділи — не чіпаємо
         after = [x for x in everything if int(x.get("chapter", 1)) > chapter]
         prev = [x for x in everything if int(x.get("chapter", 1)) == chapter]   # цей розділ: попереднє коло чи спроба
         offset = len(before)                            # номер рівня в грі = offset + номер у розділі
-        if len(prev) != len(plan):
+        if split and len(prev) != len(plan):
+            prev = []                                   # стара одна кімната — не основа для окремих місць
+        elif len(prev) != len(plan):
             prev = prev[:len(plan)] if prev and len(plan) > 1 else prev[:1]
         # Повторна спроба після помилок: перебудовуємо лише рівні, яких стосуються помилки.
         rebuild = set(range(1, len(plan) + 1))
@@ -2375,6 +2383,8 @@ class Agent:
             if len(plan) > 1:   # кожен рівень — окремий запит: відповіді коротші, а помилка одного не губить інші
                 prompt += (f"\n\n[[level:{li}]] Зараз будуємо РІВЕНЬ {li} з {len(plan)}: {desc}\n"
                            "Інші рівні будуються окремими запитами — тут лише цей. Кожен рівень має свого player і goal.")
+                if split:
+                    prompt += places.brief(*spots[li - 1])
             known = sorted(set(existing) | set(scripts))
             if known:
                 prompt += "\nУже написані скрипти (можна підключати, не переписуючи): " + ", ".join(known)
@@ -2405,6 +2415,8 @@ class Agent:
             objects, roles, _view = self._objects(s, data, godot_dir, sorted(set(existing) | set(scripts)))
             if removed:                            # об'єкти, які людина прибрала в «Карті», — не повертаємо
                 objects = [o for o in objects if f"{chapter}|{o.get('id')}" not in removed]
+            if spots:
+                objects = places.walls(objects, spots[li - 1][0] if split else spots[0][0])
             for k, v in roles.items():
                 roles_total[k] = roles_total.get(k, 0) + v
             for o in objects:                      # позиції, які людина виставила руками в «Сцені», — святе
@@ -2465,10 +2477,13 @@ class Agent:
             from . import bible as _bq       # сценарій головний: кроки = події казки по порядку
             _pn = next((o.get("name", "") for o in objects if str(o.get("role")) == "player"), "")
             _npc = {_bq._key(o.get("name")) for o in objects if str(o.get("role")) == "npc" and o.get("name")}
-            _scen = _bq.quest_from_scenes(_bq.load(Path(s["root"])), chapter, _pn, _npc)
+            _book = {"scenes": spots[li - 1][1]} if split else _bq.load(Path(s["root"]))
+            _scen = _bq.quest_from_scenes(_book, chapter, _pn, _npc)
             if _scen:
                 clean = [{"text": st["text"], "talk": st["talk"]} for st in _scen]
-                _zn = _zone_layout(objects, _scen, manual, chapter)
+                inside = bool(spots) and spots[li - 1 if split else 0][0]
+                # у домі сцени поруч: розставляти їх за 24 м одна від одної — значить вивести за стіни
+                _zn = [] if inside else _zone_layout(objects, _scen, manual, chapter)
                 if _zn:
                     lvl["zones"] = _zn
             from . import casting          # хата, тин, криниця, стежка, герої твору — власними фігурами; дорога через усі сцени

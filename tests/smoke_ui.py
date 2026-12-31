@@ -157,6 +157,28 @@ assert _ags.graphics(win.orc.project.root)["rays"] is False and _ags.confirmed(w
 from haviton.core import rules as _rl  # noqa: E402
 assert _rl.own_rules(_rl.text(win.orc.project.root)) == ["Діалоги короткі", "Без насильства"], "правила записано"
 
+# --- видалення гри: у кошик, відкрита гра закривається ---
+from haviton.ui.delete_dialog import DeleteGameDialog as _Del  # noqa: E402
+from haviton.core.workspace import GameProject as _Gp  # noqa: E402
+
+_store = win.orc.connector("storage").value("folder")
+_keep = win.orc.project.root.name
+_bad = _Gp.create(_store, "Невдала гра").root
+win.orc.open_project(_bad.name)
+_dd = _Del(_store, win, _bad.name, win._release_game, print)
+_dd._confirm = lambda _titles: True
+assert not _dd.btn_delete.isEnabled(), "без вибору видаляти нічого"
+for _i in range(_dd.list.count()):
+    if _dd.list.item(_i).data(Qt.UserRole) == _bad.name:
+        _dd.list.item(_i).setSelected(True)
+shot(_dd, "2g_vydalyty_hru.png")
+_dd._delete()
+assert _dd.deleted == [_bad.name] and not _bad.exists(), "гру перенесено в кошик"
+assert win.orc.project is None and _keep in _Gp.list_projects(_store), "відкрита закрита, інші на місці"
+_dd.close()
+win.orc.open_project(_keep)
+win.refresh_all()
+
 # --- вікна вміщаються в екран ---
 from PySide6.QtCore import QRect as _QRect  # noqa: E402
 from PySide6.QtWidgets import QDialog as _QDialog  # noqa: E402

@@ -139,6 +139,12 @@ class Orchestrator:
         self.log(f"Відкрито проєкт гри «{self.project.name}» у {self.project.root}")
         return self.project
 
+    def close_project(self) -> None:
+        """Жодна гра не відкрита (наприклад, відкриту щойно видалили)."""
+        self.project = self.passport = self.sources = None
+        self.corridor = Corridor()
+        self.external_issues = []
+
     def refresh_sources(self) -> list[str]:
         """Автоматичне оновлення джерел задуму (посилання — раз на добу, файли — коли змінилися на диску)."""
         if not self.sources:
