@@ -136,3 +136,40 @@ def walls(objects: list[dict], inside: bool) -> list[dict]:
                 o = dict(o, size=[s[0], 2.6, s[2]], position=[p[0], 1.3, p[2]])
         out.append(o)
     return out
+
+
+def clear_spots(objects: list[dict], manual: set[str] = frozenset()) -> int:
+    """Відсуває тверді речі з місць героя, персонажів, цілі й предметів. Стіни, ворота, великі споруди
+    й те, що людина поставила сама, не чіпає. Повертає, скільки відсунуто."""
+    def box(o):
+        p, s = o.get("position"), o.get("size")
+        ok = isinstance(p, list) and isinstance(s, list) and len(p) == 3 and len(s) == 3
+        return (p, s) if ok else None
+
+    targets = [o for o in objects if o.get("role") in ("player", "npc", "goal", "item", "pickup")
+               and isinstance(o.get("position"), list) and len(o["position"]) == 3]
+    moved = set()
+    for _pass in range(3):
+        for o in objects:
+            b = box(o)
+            ident = str(o.get("id", "")).lower()
+            if (not b or o.get("role") != "obstacle" or o.get("requires") or o.get("id") in manual
+                    or o.get("shape") in ("gate", "fence", "path") or re.match(r"(stina|stiny|wall|стін)", ident)):
+                continue
+            p, s = b
+            if s[1] < 0.4 or max(s[0], s[2]) > 6:
+                continue
+            for t in targets:
+                tp = t["position"]
+                if t.get("role") in ("item", "pickup") and tp[1] >= p[1] + s[1] / 2 - 0.05:
+                    continue                       # лежить на речі (на столі) — так і треба
+                dx, dz = p[0] - tp[0], p[2] - tp[2]
+                ox, oz = s[0] / 2 + 0.6 - abs(dx), s[2] / 2 + 0.6 - abs(dz)
+                if ox > 0.01 and oz > 0.01:
+                    if ox <= oz:
+                        p = [round(p[0] + (ox if dx >= 0 else -ox), 2), p[1], p[2]]
+                    else:
+                        p = [p[0], p[1], round(p[2] + (oz if dz >= 0 else -oz), 2)]
+                    o["position"] = p
+                    moved.add(o.get("id"))
+    return len(moved)

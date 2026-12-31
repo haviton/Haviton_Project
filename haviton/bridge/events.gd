@@ -15,7 +15,7 @@ func setup(g, x, lv: Dictionary) -> void:
 	extras = x
 	for e in lv.get("events", []):
 		if typeof(e) == TYPE_DICTIONARY and str(e.get("act", "")) in ["grab", "leave", "appear", "approach"]:
-			list.append({"who": str(e.get("who", "")), "act": str(e.get("act")), "when": str(e.get("when", "near")),
+			list.append({"who": str(e.get("who", "")), "act": str(e.get("act")), "when": str(e.get("when", "near")), "step": int(e.get("step", 0)),
 				"text": str(e.get("text", "")), "i": list.size(), "node": null, "done": false})
 
 
@@ -57,7 +57,7 @@ func _process(delta: float) -> void:
 		if e["done"] or node == null or not is_instance_valid(node):
 			continue
 		var near: bool = node.global_position.distance_to(game.player.global_position) < (7.0 if e["act"] == "appear" else 4.0)
-		if (e["when"] == "talk" and talked == e["who"]) or (e["when"] != "talk" and near):
+		if (e["when"] == "talk" and talked == e["who"]) or (e["when"] != "talk" and near and game.quest_step >= int(e["step"])):
 			_play(e)
 			return
 

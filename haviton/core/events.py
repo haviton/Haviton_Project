@@ -48,7 +48,8 @@ def events(scenes: list[dict], objects: list[dict], quest_talk: list[str] | None
         used.add(actor)
         # хто йде геть, а з ним ще треба поговорити — піде після розмови
         when = "talk" if act == "leave" else "near"
-        out.append({"who": actor, "act": act, "when": when, "text": text[:140]})
+        step = next((i for i, n in enumerate(quest_talk or []) if same(n, actor)), 0)
+        out.append({"who": actor, "act": act, "when": when, "step": step, "text": text[:140]})
     return out[:4]
 
 
@@ -64,3 +65,11 @@ def missing(scenes: list[dict], objects: list[dict], made: list[dict], hero: str
         if act_of(text) and not any(e.get("text") == text[:140] for e in made):
             out.append(f"сцена {i}: дію «{text[:60]}» гра не розіграє")
     return list(dict.fromkeys(out))[:12]
+
+
+def missing_things(entries: list[dict], objects: list[dict]) -> list[str]:
+    """Речі й предмети з характеристики розділу, яких нема в жодному його рівні."""
+    have = [" ".join(str(o.get(k) or "") for k in ("name", "item", "id", "asset")).replace("_", " ").replace("/", " ")
+            for o in objects]
+    return [f"немає речі «{e['name']}»" for e in entries
+            if e.get("name") and not any(same(e["name"], h) or (e.get("en") and same(e["en"], h)) for h in have)]

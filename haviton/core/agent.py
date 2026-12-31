@@ -1198,6 +1198,9 @@ class Agent:
                "МОДЕЛІ з бібліотеки гри (поле \"asset\": назва теки моделі) — бери їх замість фігур для героя, ворогів і "
                "предметів, якщо назва підходить; size — бажані габарити в метрах, гра підгонить модель під них:\n")
             + f"{assets_txt}\n\n"
+            "МЕЖІ ТВОЄЇ СВОБОДИ. Не твоє: місця, персонажі, репліки й порядок подій (їх задає сценарій), кількість рівнів "
+            "(паспорт), речі, які людина поставила чи прибрала. Твоє: декор і кольори за твором, погода й музика, "
+            "де стоять куточки сцен, завдання «збери» й «переможи», звірята. Не додавай нових персонажів сюжету.\n\n"
             f"Дизайн-документ:\n{s['design_text'][:8000]}"
         )
 
@@ -2346,6 +2349,7 @@ class Agent:
         except (OSError, ValueError):
             appearance = {}
         mine_edits = {k.split("|", 1)[1]: v for k, v in manual.items() if k.split("|", 1)[0] == str(chapter)}
+        from . import bible
         base = self._build_prompt(s)
         if parts:                                    # вказівки не мають суперечити одна одній
             base = base.replace(places.ALL_CAST, places.HERE_CAST)
@@ -2523,11 +2527,14 @@ class Agent:
                 self._say(f"Будівництво · рівень {offset + li}: {made} об'єктів — власними фігурами за твором")
             if clean:
                 lvl["quest_steps"] = clean[:6]
+            pushed = places.clear_spots(lvl["objects"], casting.manual_ids(Path(s["root"])) | casting.moved_ids(Path(s["root"])))
+            if pushed:
+                self._say(f"Будівництво · рівень {offset + li}: відсунув {pushed} речей, що стояли на персонажах чи цілі")
             if spots:                       # кіно перед рівнем і поїздки — за сценами цього місця
                 from . import extras
                 lvl["shots"] = extras.shots(here)
                 from . import events
-                lvl["events"] = events.events(here, lvl["objects"])
+                lvl["events"] = events.events(here, lvl["objects"], [st.get("talk", "") for st in lvl.get("quest_steps", [])])
                 gaps = events.missing(here, lvl["objects"], lvl["events"], str(s.get("title", "")))
                 if gaps:
                     s.setdefault("_gaps", []).extend(f"рівень {li}, {g}" for g in gaps)
@@ -2584,6 +2591,13 @@ class Agent:
                f"{len(sounds) + sum(1 for x in levels if str(x.get('music', '')).startswith('res://'))}.{how}"
                f" {' '.join(notes)}").strip()
         log = [("ok", msg[:1500])] + fetch_log
+        from . import events as _ev
+        _b = bible.load(root) or {}
+        things = [e for k in ("objects", "items") for e in _b.get(k) or []
+                  if not e.get("chapters") or chapter in e["chapters"]]
+        lost = _ev.missing_things(things, [o for x in levels for o in x.get("objects", [])])
+        if lost:
+            s.setdefault("_gaps", []).extend(lost)
         if s.get("_gaps"):
             gaps = list(dict.fromkeys(s.pop("_gaps")))
             log.append(("info", "Звірка зі сценарієм — чого бракує: " + "; ".join(gaps[:8])))
@@ -2976,6 +2990,16 @@ class Agent:
                 tail = " ".join(out.strip().splitlines()[-3:])[:300]
                 detail = line.split("HAVITON_AUTOTEST_FAIL", 1)[-1].strip() if line else "гра не запустилася: " + tail
                 errors.append("автотест рівня: " + detail)
+        if errors and any("автотест" in e for e in errors):
+            from . import casting
+            mine_ids = casting.moved_ids(Path(s["root"])) | casting.manual_ids(Path(s["root"]))
+            from ..bridge.level_view import load_levels as _ll
+            held = [str(o.get("name") or o.get("id")) for x in _ll(godot_dir)
+                    if int(x.get("chapter", 1)) == int(s.get("chapter", 1))
+                    for o in x.get("objects", []) if o.get("id") in mine_ids and o.get("role") == "obstacle"]
+            if held:
+                log.append(("human", "Якщо рівень не проходиться, перевірте речі, які ви поставили самі: "
+                                     + ", ".join(dict.fromkeys(held[:6])) + " — агент їх не зрушує"))
         if errors:
             return StepResult("back_build", log + [("fail", "Перевірка знайшла помилки:\n" + "\n".join(errors[:8]))],
                               errors=errors[:10])

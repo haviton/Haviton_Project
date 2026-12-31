@@ -2059,6 +2059,16 @@ ok(_plc.time_of([{"action": "Вночі жаба краде дівчинку"}, 
    and _plc.time_of([{"action": "Ранок"}, {"action": "Грає"}, {"action": "Увечері спить"}]) == "day"
    and _plc.time_of([]) == "", "пору доби вирішує твір")
 
+_lay = [{"id": "p", "role": "player", "position": [0, 1, 0]}, {"id": "kamin", "role": "obstacle", "size": [1, 1, 1], "position": [0.2, 0.5, 0]},
+        {"id": "stil", "role": "obstacle", "size": [1, 0.75, 1], "position": [5, 0.4, 0]}, {"id": "k", "role": "item", "position": [5, 0.95, 0]}]
+ok(_plc.clear_spots(_lay) == 1 and abs(_lay[1]["position"][0]) >= 1.1 and _lay[2]["position"][0] == 5, "річ відсунуто з героя, стіл під предметом на місці")
+ok(_plc.clear_spots([_lay[0], dict(_lay[1], position=[0, 0.5, 0])], {"kamin"}) == 0, "поставлене людиною не рухаємо")
+from haviton.core import events as _evt
+ok(_evt.events([{"who": "Жаба", "action": "Жаба хапає дівчинку"}], [{"role": "npc", "name": "Жаба"}], ["Миша", "Жаба"])[0]["step"] == 1,
+   "подія чекає свого кроку")
+ok(_evt.missing_things([{"name": "Горщик", "en": "pot"}, {"name": "Свічка", "en": "candle"}], [{"id": "pot_1"}]) == ["немає речі «Свічка»"],
+   "речі з характеристики звіряються")
+
 # --- кіно й поїздки з твору ---
 from haviton.core import extras as _ex  # noqa: E402
 _o = [{"role": "player", "position": [0, 1, 0]}, {"role": "goal", "position": [0, 1, -20]}]
