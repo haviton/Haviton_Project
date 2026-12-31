@@ -2,6 +2,7 @@ extends Node
 ## Кіно перед рівнем, польоти й плавання, обхід перешкод, речі з фізикою та звуки в просторі.
 
 const House = preload("res://haviton/house.gd")
+const Models = preload("res://haviton/ride_models.gd")
 const SHOT := 4.0                 # секунд на один кадр
 const CELL := 0.5                 # клітинка сітки обходу
 
@@ -165,30 +166,10 @@ func make_ride(o: Dictionary, pos: Vector3) -> Node3D:
 	var area := Area3D.new()
 	var look := Node3D.new()
 	area.add_child(look)
-	var ball := SphereMesh.new()
-	ball.radius = 0.5
-	ball.height = 1.0
-	if bird:                                      # ластівка: тулуб, голова, крила, хвіст
-		var dark := Color(0.08, 0.1, 0.22)
-		_piece(look, ball, dark, Vector3(0, 0.45, 0), Vector3(0.7, 0.55, 1.5))
-		_piece(look, ball, Color(0.95, 0.93, 0.88), Vector3(0, 0.34, -0.1), Vector3(0.6, 0.4, 1.2))
-		_piece(look, ball, dark, Vector3(0, 0.7, -0.85), Vector3(0.45, 0.45, 0.45))
-		_piece(look, ball, Color(0.7, 0.2, 0.12), Vector3(0, 0.6, -1.0), Vector3(0.28, 0.2, 0.2))
-		var box := BoxMesh.new()
-		for s in [-1.0, 1.0]:
-			var wing := Node3D.new()
-			wing.name = "Wing" + ("L" if s < 0 else "R")
-			wing.position = Vector3(s * 0.3, 0.55, 0)
-			look.add_child(wing)
-			_piece(wing, box, dark, Vector3(s * 0.65, 0, 0.1), Vector3(1.3, 0.05, 0.45), Vector3(0, -s * 0.25, 0))
-			_piece(look, box, dark, Vector3(s * 0.18, 0.45, 1.0), Vector3(0.12, 0.04, 0.8), Vector3(0, s * 0.25, 0))
-	else:                                         # листок латаття
-		var leaf := CylinderMesh.new()
-		leaf.top_radius = 0.8
-		leaf.bottom_radius = 0.7
-		leaf.height = 0.1
-		_piece(look, leaf, Color(0.22, 0.55, 0.2), Vector3(0, 0.12, 0))
-		_piece(look, ball, Color(0.98, 0.75, 0.82), Vector3(0.5, 0.25, 0.4), Vector3(0.3, 0.2, 0.3))
+	if bird:
+		Models.swallow(look)
+	else:
+		Models.lily(look)
 	var cs := CollisionShape3D.new()
 	var sh := CylinderShape3D.new()
 	sh.radius = 0.9
