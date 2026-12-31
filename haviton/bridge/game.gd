@@ -47,6 +47,7 @@ const MOODS := {
 }
 const Props = preload("res://haviton/props.gd")
 const Dress = preload("res://haviton/dress.gd")
+const House = preload("res://haviton/house.gd")
 const World = preload("res://haviton/world.gd")
 const CAMERA_ONLY_LAYER := 2      # шар лише для камери: велика декорація, крізь яку можна ходити
 # ------------------------------------------------------------------ англійська мова гри
@@ -852,6 +853,7 @@ func _build_level() -> bool:
 		add_child(_world["node"])
 		if floor_mesh:
 			floor_mesh.visible = false
+	var walls_built := []
 	for o in objects:
 		var role := str(o.get("role", "obstacle"))
 		var pos := _pos(o)
@@ -1088,6 +1090,16 @@ func _build_level() -> bool:
 			lb.outline_size = 14
 			lb.modulate = Color(str(o.get("label_color", "#ffffff")))
 			node.add_child(lb)
+		if node and House.is_wall(o):
+			walls_built.append([node, o])
+	house = House.build(House.rect_of(lv.get("room", lv.get("floor_area", null))), objects, start)
+	if not house.is_empty():
+		add_child(house["node"])
+		var hr: Rect2 = house["rect"]
+		for w in walls_built:            # низькі стіни по краю замінює справжня стіна
+			var wp: Vector3 = (w[0] as Node3D).position
+			if minf(minf(wp.x - hr.position.x, hr.end.x - wp.x), minf(wp.z - hr.position.y, hr.end.y - wp.z)) < 0.6:
+				(w[0] as Node3D).queue_free()
 	_dress_level(lv, objects, farea)
 	var cp_key := "hv_cp_%d" % level_index
 	if player and Engine.has_meta(cp_key) and not autotest:     # «Спробувати знову» — з контрольної точки
@@ -1143,6 +1155,7 @@ func _open_view() -> void:
 	_update_camera(1.0)
 
 
+var house := {}                        # хата довкола дії в приміщенні (house.gd)
 var _world := {}                       # світ довкола рівня (world.gd): {"node", "plan"}; порожньо — дія в хаті
 
 
@@ -2944,6 +2957,8 @@ func _update_camera(delta: float) -> void:
 		var eye := player.global_position + Vector3(0, player_eye - 0.8, 0)
 		cam.global_position = eye
 		cam.look_at(eye + Basis(Vector3.UP, cam_yaw) * Vector3(0, -0.12, -1.0), Vector3.UP)
+		if not house.is_empty():
+			House.update(house, cam.global_position)
 		return
 	var small := player_vis != null and player_vis.has_meta("roll")       # Колобок маленький — камера нижче й ближче
 	var target := player.global_position + Vector3(0, 0.15 if small else 0.75, 0)
@@ -2972,8 +2987,15 @@ func _update_camera(delta: float) -> void:
 			var hit := space.intersect_ray(rq)
 			if hit:
 				want = (hit["position"] as Vector3) - (want - target).normalized() * 0.3
+	var indoors := not house.is_empty() and cam_mode == "third" and House.inside(house, player.global_position)
+	if indoors:
+		want = House.keep_in(house, want, player.global_position)
 	cam.global_position = cam.global_position.lerp(want, clamp(6.0 * delta, 0.0, 1.0))
+	if indoors:
+		cam.global_position = House.keep_in(house, cam.global_position, player.global_position)
 	cam.look_at(target, Vector3.UP)
+	if not house.is_empty():
+		House.update(house, cam.global_position)
 
 
 # ------------------------------------------------------------------ меню й екрани
