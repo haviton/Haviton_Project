@@ -922,7 +922,8 @@ if godot_exe:
             if cur == n:
                 return True
             press("back" if cur < n else "forward", 150)
-            for _ in range(16):
+            # без відеокарти гра відповідає з великою затримкою: натиснути вдруге = проскочити пункт
+            for _ in range(100 if os.environ.get("CI") else 16):
                 if selected()[0] > count:
                     break
                 QTest.qWait(200)
@@ -930,11 +931,15 @@ if godot_exe:
 
     def choose(n, screen_name):
         # стрілками до пункту n, потім Enter — і чекаємо потрібний екран
-        goto(n)
+        start = screens()[-1]
         for _ in range(5):
+            goto(n)
             press("accept", 300)
             if wait_screen(screen_name, 4000):
                 return True
+            if screens()[-1] != start:          # відкрився не той екран — назад і ще раз
+                press("pause")
+                wait_screen(start)
         return False
 
     for _ in range(20):                            # попередження й заставка → головне меню
