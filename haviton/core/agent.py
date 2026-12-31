@@ -2294,7 +2294,7 @@ class Agent:
             plan = plan[:per]
         chapter = int(s.get("chapter", 1))
         from . import bible as _bb, places
-        spots = places.places(_bb.scenes_of(_bb.load(root), chapter))   # дім і надвір — різні рівні
+        spots = places.places(_bb.scenes_of(_bb.load(root), chapter), per)   # дім і надвір — різні рівні, але не понад паспорт
         split = len(spots) > 1
         if split:
             plan = [places.describe(*sp) for sp in spots]
@@ -2334,6 +2334,8 @@ class Agent:
             appearance = {}
         mine_edits = {k.split("|", 1)[1]: v for k, v in manual.items() if k.split("|", 1)[0] == str(chapter)}
         base = self._build_prompt(s)
+        if split:                                    # вказівки не мають суперечити одна одній
+            base = base.replace(places.ALL_CAST, places.HERE_CAST)
         look_tokens = [0, 0]
         if s.get("lookup"):                          # спершу побачити місце дії: твір, статті, світлини
             from . import lore
@@ -2480,7 +2482,7 @@ class Agent:
             _book = {"scenes": spots[li - 1][1]} if split else _bq.load(Path(s["root"]))
             _scen = _bq.quest_from_scenes(_book, chapter, _pn, _npc)
             if _scen:
-                clean = [{"text": st["text"], "talk": st["talk"]} for st in _scen]
+                clean = places.keep_steps([{"text": st["text"], "talk": st["talk"]} for st in _scen], clean, objects)
                 inside = bool(spots) and spots[li - 1 if split else 0][0]
                 # у домі сцени поруч: розставляти їх за 24 м одна від одної — значить вивести за стіни
                 _zn = [] if inside else _zone_layout(objects, _scen, manual, chapter)

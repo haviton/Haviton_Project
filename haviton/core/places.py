@@ -32,8 +32,10 @@ def indoor(scene: dict) -> bool:
     return False
 
 
-def places(scenes: list[dict]) -> list[tuple[bool, list[dict]]]:
-    """Сцени по порядку → [(у приміщенні?, сцени цього місця)], не більше MAX_PLACES."""
+def places(scenes: list[dict], limit: int = 0) -> list[tuple[bool, list[dict]]]:
+    """Сцени по порядку → [(у приміщенні?, сцени цього місця)], не більше limit (типово MAX_PLACES).
+    limit — це «Масштаб» паспорта: що задала людина, те головніше за поділ на дім і надвір."""
+    limit = min(limit or MAX_PLACES, MAX_PLACES)
     runs: list[list] = []
     for sc in scenes:
         kind = indoor(sc)
@@ -41,11 +43,11 @@ def places(scenes: list[dict]) -> list[tuple[bool, list[dict]]]:
             runs[-1][1].append(sc)
         else:
             runs.append([kind, [sc]])
-    while len(runs) > MAX_PLACES:               # найкоротший уривок приєднуємо до сусіда
+    while len(runs) > limit:               # найкоротший уривок приєднуємо до сусіда
         i = min(range(len(runs)), key=lambda k: len(runs[k][1]))
         j = i - 1 if i and (i == len(runs) - 1 or len(runs[i - 1][1]) <= len(runs[i + 1][1])) else i + 1
         a, b = sorted((i, j))
-        runs[a] = [runs[j][0], runs[a][1] + runs[b][1]]
+        runs[a] = [runs[j][0], runs[a][1] + runs[b][1]]      # вид місця — за довшим уривком
         del runs[b]
         k = 1
         while k < len(runs):                    # сусіди одного виду — одне місце
@@ -55,6 +57,20 @@ def places(scenes: list[dict]) -> list[tuple[bool, list[dict]]]:
             else:
                 k += 1
     return [(k, s) for k, s in runs]
+
+
+ALL_CAST = ("ПОСЛІДОВНІСТЬ ТВОРУ: постав КОЖНОГО персонажа сцен цього розділу")
+HERE_CAST = ("ПОСЛІДОВНІСТЬ ТВОРУ: постав КОЖНОГО персонажа сцен САМЕ ЦЬОГО РІВНЯ (список нижче)")
+
+
+def keep_steps(scene_steps: list[dict], agent_steps: list[dict], objects: list[dict]) -> list[dict]:
+    """Кроки зі сцен — головні; кроки агента «збери» й «переможи» їх доповнюють, а не губляться."""
+    items = [str(o.get("item") or o.get("name") or "") for o in objects if o.get("role") == "item"]
+    foes = [str(o.get("name") or "") for o in objects if o.get("role") in ("enemy", "boss")]
+    extra = [s for s in agent_steps
+             if ("item" in s and items.count(s["item"]) >= s.get("count", 1)) or s.get("defeat") in foes and s.get("defeat")]
+    extra = extra[:max(0, 6 - len(scene_steps))]
+    return (scene_steps[:-1] + extra + scene_steps[-1:])[:6]
 
 
 def describe(inside: bool, scenes: list[dict]) -> str:

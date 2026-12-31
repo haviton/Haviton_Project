@@ -2047,6 +2047,12 @@ ok(len(_plc.places(_sc + [{"place": "Ліс"}, {"place": "Кімната"}, {"pl
 _w = [{"id": "stina_liva", "role": "obstacle", "size": [0.3, 1.0, 6], "position": [-3, 0.5, 0]}]
 ok(_plc.walls(_w, False) == [] and _plc.walls(_w, True)[0]["size"][1] == 2.6, "надворі стін нема, у домі — повні")
 
+ok([len(v) for _k, v in _plc.places(_sc, 1)] == [5] and len(_plc.places(_sc, 2)) <= 2, "«Масштаб» паспорта головніший за поділ на місця")
+ok(_plc.ALL_CAST in ag._build_prompt(dict(st2, assets=[], sounds=[], design_text="")), "вказівку про персонажів можна звузити")
+_st = _plc.keep_steps([{"talk": "Жаба"}, {"talk": "Миша"}], [{"item": "Зерно", "count": 1}, {"talk": "Х"}, {"item": "Нема", "count": 1}],
+                      [{"role": "item", "item": "Зерно"}])
+ok([s.get("talk") or s.get("item") for s in _st] == ["Жаба", "Зерно", "Миша"], "кроки агента доповнюють кроки сцен")
+
 # --- кіно й поїздки з твору ---
 from haviton.core import extras as _ex  # noqa: E402
 _o = [{"role": "player", "position": [0, 1, 0]}, {"role": "goal", "position": [0, 1, -20]}]
