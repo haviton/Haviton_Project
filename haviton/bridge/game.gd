@@ -1115,6 +1115,7 @@ func _build_level() -> bool:
 			if minf(minf(wp.x - hr.position.x, hr.end.x - wp.x), minf(wp.z - hr.position.y, hr.end.y - wp.z)) < 0.6:
 				(w[0] as Node3D).queue_free()
 	extras.build_grid(objects)
+	extras.events.bind()
 	for n in npcs:
 		extras.voice_for(n["node"], {"name": n["name"]})
 	for c in critters:
@@ -2174,6 +2175,7 @@ func _end_dialog() -> void:
 		voice.stop()
 	if extras:
 		extras.hush()
+		extras.events.talked = str(_dialog.get("name", ""))
 	_quest_check({"talk": str(_dialog.get("name", ""))})
 	dialog_panel.visible = false
 	_dialog = {}

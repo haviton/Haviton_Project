@@ -4,6 +4,7 @@ extends Node
 const House = preload("res://haviton/house.gd")
 const Models = preload("res://haviton/ride_models.gd")
 const Director = preload("res://haviton/director.gd")
+const Events = preload("res://haviton/events.gd")
 const SHOT := 4.0                 # секунд на один кадр
 const CELL := 0.5                 # клітинка сітки обходу
 
@@ -21,11 +22,15 @@ var _t := 0.0
 var _i := 0
 var _grid: AStarGrid2D
 var _sounds := []                 # [{player, wait}]
+var events                        # події за сценарієм (events.gd)
 
 
 func setup(g, lv: Dictionary) -> void:
 	game = g
 	process_priority = 900
+	events = Events.new()
+	add_child(events)
+	events.setup(g, self, lv)
 	var src = lv.get("shots", [])
 	if typeof(src) != TYPE_ARRAY or (src as Array).is_empty():     # стара гра: кадри з кроків завдання
 		src = []
@@ -40,6 +45,8 @@ func setup(g, lv: Dictionary) -> void:
 # ------------------------------------------------------------------ кіно
 func _wanted() -> bool:
 	if shots.is_empty() or game.autotest or game.state != "play" or game.screen != "" or game.player == null:
+		return false
+	if OS.get_environment("HAVITON_NO_CINEMA") != "":     # перевірка меню натискає клавіші сама
 		return false
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--haviton-shot="):
@@ -98,7 +105,7 @@ func speak(line: String, who: String = "") -> void:
 	## Озвучення голосом самої системи (Windows/macOS). Нема потрібної мови — тиша, текст на екрані лишається.
 	if game.autotest or line.strip_edges() in ["", "…"]:
 		return
-	if not ProjectSettings.get_setting("audio/general/text_to_speech", false):
+	if not ProjectSettings.get_setting("audio/general/text_to_speech", false) or not DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
 		return
 	var lang := "uk" if RegEx.create_from_string("[а-яіїєґА-ЯІЇЄҐ]").search(line) else "en"
 	var voices := DisplayServer.tts_get_voices_for_language(lang)
@@ -119,7 +126,7 @@ func speak(line: String, who: String = "") -> void:
 
 
 func hush() -> void:
-	if ProjectSettings.get_setting("audio/general/text_to_speech", false):
+	if ProjectSettings.get_setting("audio/general/text_to_speech", false) and DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
 		DisplayServer.tts_stop()
 
 
@@ -292,6 +299,11 @@ func build_grid(objects: Array) -> void:
 		_block(Rect2(p.x - s.x * 0.5, p.z - s.z * 0.5, s.x, s.z).grow(0.3))
 
 
+func free_at(p: Vector3) -> bool:
+	var c := Vector2i((Vector2(p.x, p.z) / CELL).round())
+	return _grid == null or not _grid.is_in_boundsv(c) or not _grid.is_point_solid(c)
+
+
 func _block(r: Rect2) -> void:
 	var a := Vector2i((r.position / CELL).round())
 	var b := Vector2i((r.end / CELL).round())
@@ -342,7 +354,15 @@ func movable(o: Dictionary) -> bool:
 func make_thing(o: Dictionary, pos: Vector3) -> RigidBody3D:
 	var body := RigidBody3D.new()
 	body.mass = 1.5
-	body.add_child(game._mesh_for(o))
+	var plain: bool = str(o.get("shape", "box")) in ["box", "cylinder", "sphere"] and not o.has("asset")
+	if plain and _named(o, BREAKS):                  # горщик — горщиком, а не трубою
+		body.add_child(game._mesh_for(o.merged({"shape": "jug"}, true)))
+	elif plain and _named(o, ["гарбуз", "harbuz", "garbuz"]):
+		var look := Node3D.new()
+		Models.pumpkin(look, game._size(o))
+		body.add_child(look)
+	else:
+		body.add_child(game._mesh_for(o))
 	body.add_child(game._collision_for(o))
 	body.set_meta("breaks", _named(o, BREAKS))
 	game.add_child(body)

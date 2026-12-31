@@ -2505,6 +2505,11 @@ class Agent:
                 from . import extras
                 here = spots[li - 1][1] if split else _bb.scenes_of(_bb.load(root), chapter)
                 lvl["shots"] = extras.shots(here)
+                from . import events
+                lvl["events"] = events.events(here, lvl["objects"])
+                gaps = events.missing(here, lvl["objects"], lvl["events"], str(s.get("title", "")))
+                if gaps:
+                    s.setdefault("_gaps", []).extend(f"рівень {li}, {g}" for g in gaps)
                 if not spots[li - 1 if split else 0][0]:
                     lvl["objects"] += extras.rides(here, lvl["objects"])
             if isinstance(data.get("hearts"), (int, float)) and 1 <= int(data["hearts"]) <= 10:
@@ -2558,6 +2563,9 @@ class Agent:
                f"{len(sounds) + sum(1 for x in levels if str(x.get('music', '')).startswith('res://'))}.{how}"
                f" {' '.join(notes)}").strip()
         log = [("ok", msg[:1500])] + fetch_log
+        if s.get("_gaps"):
+            gaps = list(dict.fromkeys(s.pop("_gaps")))
+            log.append(("info", "Звірка зі сценарієм — чого бракує: " + "; ".join(gaps[:8])))
         if s.get("_sculpted"):
             log.append(("ok", "Скульптор зліпив сам: " + ", ".join(dict.fromkeys(s["_sculpted"]))))
         if painted:
@@ -2956,7 +2964,7 @@ class Agent:
             from ..bridge.level_view import load_levels
             mine = [i for i, x in enumerate(load_levels(godot_dir), 1)
                     if int(x.get("chapter", 1)) == int(s.get("chapter", 1))]
-            vis_log, vis_tokens = self._visual_review(s, exe, godot_dir, mine[:2] or [1])
+            vis_log, vis_tokens = self._visual_review(s, exe, godot_dir, mine[:3] or [1])
         return StepResult("next", [("ok", note)] + log + vis_log, tokens=vis_tokens)
 
     def _visual_review(self, s: dict, exe: str, godot_dir: Path, levels: list[int]):
@@ -2988,8 +2996,13 @@ class Agent:
                   "щось перекриває камеру, ворог стоїть у стіні. Не вигадуй того, чого не видно. Відповідай ЛИШЕ JSON: "
                   '{"ok": true|false, "problems": ["коротко й конкретно"], "good": "що вдалося"}')
         from ..bridge.level_view import load_levels
-        from . import palette
+        from . import bible, palette
         every = load_levels(godot_dir)
+        told = [f"{sc.get('place', '')}: {sc.get('who', '')} — {sc.get('action', '')}"
+                for sc in bible.scenes_of(bible.load(root), int(s.get("chapter", 1)))]
+        if told:                       # звіряємо картинку з твором, а не лише шукаємо вади
+            prompt += ("\n\nЗВІР ЗІ СЦЕНАМИ ТВОРУ: якщо на знімках не видно місця, персонажа чи важливої речі зі сцени — "
+                       "додай це в problems (назви сцену):\n" + "\n".join(told[:12]))
         if 0 < levels[0] <= len(every):               # знімки першого з рівнів: чи не підкрутити прийоми картинки
             prompt += palette.review_rule(every[levels[0] - 1], palette.allowed_for(root))
         r = ask_images(s["provider"], s["model"], s["api_key"], "Ти уважний тестувальник ігор. Пиши українською.",

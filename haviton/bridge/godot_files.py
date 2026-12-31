@@ -78,6 +78,7 @@ def ensure_viewer(godot_dir: Path, game_name: str) -> Path:
     (hv / "props.gd").write_text((HERE / "props.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "world.gd").write_text((HERE / "world.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "dress.gd").write_text((HERE / "dress.gd").read_text(encoding="utf-8"), encoding="utf-8")
+    (hv / "events.gd").write_text((HERE / "events.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "director.gd").write_text((HERE / "director.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "ride_models.gd").write_text((HERE / "ride_models.gd").read_text(encoding="utf-8"), encoding="utf-8")
     (hv / "extras.gd").write_text((HERE / "extras.gd").read_text(encoding="utf-8"), encoding="utf-8")

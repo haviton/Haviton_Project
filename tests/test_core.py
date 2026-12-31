@@ -2055,6 +2055,18 @@ ok([o["role"] for o in _ex.rides([{"action": "Листок пливе річко
 ok(not _ex.rides([{"action": "Жінка садить зерно, а на столі плита"}], _o), "без польоту й плавання — без поїздки")
 ok(_ex.shots([{"action": "Жаба краде", "who": ["Жаба"]}]) == [{"text": "Жаба краде", "who": "Жаба"}], "кадр зі сцени")
 
+# --- події за сценарієм і звірка ---
+from haviton.core import demo as _dm, events as _ev  # noqa: E402
+_eo = [{"role": "npc", "name": "Жаба"}, {"role": "npc", "name": "Миша"}]
+_es = [{"who": "Жаба, Дюймовочка", "action": "Жаба краде дівчинку"}, {"who": "Миша", "action": "Миша тікає в нору"},
+       {"who": "Кріт", "action": "Кріт приходить у гості"}]
+_em = _ev.events(_es, _eo)
+ok([(e["who"], e["act"], e["when"]) for e in _em] == [("Жаба", "grab", "near"), ("Миша", "leave", "talk")], "дії зі сцен")
+_gap = _ev.missing(_es, _eo, _em, "Дюймовочка")
+ok(any("Кріт" in g for g in _gap) and not any("Дюймовочка" in g for g in _gap), "звірка: немає крота, героїню не рахуємо")
+ok(len(_dm.level()["levels"]) == 2 and all(any(o["role"] == "goal" for o in l["objects"]) for l in _dm.level()["levels"]),
+   "демо: два рівні з ціллю")
+
 # --- паспорт: за замовчуванням детальний режим ---
 from haviton.core.passport import Passport as _PP
 ok(_PP().mode == "detailed", "новий паспорт — детальний режим за замовчуванням")

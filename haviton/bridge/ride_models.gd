@@ -141,3 +141,36 @@ static func lily(root: Node3D) -> void:
 		_tri(f, Vector3(0, 0.03, 0), Color(0.95, 0.65, 0.1), Vector3(cos(a) * 0.035, 0.2, sin(a) * 0.035), Color(1, 0.86, 0.2),
 			Vector3(cos(a + 0.3) * 0.085, 0.14, sin(a + 0.3) * 0.085), Color(1, 0.86, 0.2))
 	_finish(root, f, Vector3(0.52, 0.16, 0.42))
+
+
+static func pumpkin(root: Node3D, size: Vector3) -> void:
+	# ребристий гарбуз із хвостиком; центр — у центрі об'єкта
+	const N := 40
+	const R := 10
+	var orange := Color(0.93, 0.47, 0.06)
+	var deep := Color(0.66, 0.28, 0.03)
+	var point := func(i: int, j: int) -> Vector3:
+		var v := PI * i / R - PI * 0.5
+		var a := TAU * j / N
+		var rib := 1.0 - 0.14 * pow(1.0 - absf(sin(a * 5.0)), 2.0)
+		return Vector3(cos(v) * cos(a) * size.x * 0.5 * rib, sin(v) * size.y * 0.4 * rib - size.y * 0.1, cos(v) * sin(a) * size.z * 0.5 * rib)
+	var color := func(j: int) -> Color:
+		return deep.lerp(orange, clampf(absf(sin(TAU * j / N * 5.0)) * 2.0, 0.0, 1.0))
+	var st := _begin()
+	for i in R:
+		for j in N:
+			_tri(st, point.call(i, j), color.call(j), point.call(i + 1, j), color.call(j + 1 - 1), point.call(i + 1, j + 1), color.call(j + 1))
+			_tri(st, point.call(i, j), color.call(j), point.call(i + 1, j + 1), color.call(j + 1), point.call(i, j + 1), color.call(j + 1))
+	_finish(root, st)
+	var stem := _begin()
+	var top := size.y * 0.27
+	for j in 8:
+		var a := TAU * j / 8.0
+		var b := TAU * (j + 1) / 8.0
+		var p := Vector3(cos(a), 0, sin(a)) * size.x * 0.07
+		var q := Vector3(cos(b), 0, sin(b)) * size.x * 0.07
+		var up := Vector3(size.x * 0.06, size.y * 0.2, 0)
+		var green := Color(0.25, 0.42, 0.1)
+		_tri(stem, p + Vector3(0, top, 0), green, p * 0.6 + up + Vector3(0, top, 0), green, q * 0.6 + up + Vector3(0, top, 0), green)
+		_tri(stem, p + Vector3(0, top, 0), green, q * 0.6 + up + Vector3(0, top, 0), green, q + Vector3(0, top, 0), green)
+	_finish(root, stem)

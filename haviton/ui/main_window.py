@@ -385,6 +385,7 @@ class MainWindow(QMainWindow):
         game = bar.addMenu("Гра")
         act(game, "Нова гра…", self._new_project, "Ctrl+N")
         act(game, "🗑 Видалити гру…", self.delete_games)
+        act(game, "✨ Демо нових можливостей (без ШІ)", self.open_demo)
         game.addSeparator()
         act(game, "Джерела задуму…", self._open_sources, "Ctrl+D")
         act(game, "Паспорт гри…", self._open_passport, "Ctrl+P")
@@ -1255,6 +1256,20 @@ class MainWindow(QMainWindow):
         name, ok = QInputDialog.getText(self, "Нова гра", "Назва гри:")
         if ok and name.strip():
             self._open_project(name.strip())
+
+    def open_demo(self):
+        """Готова маленька гра з усіма новинками — перевірити без генерації й витрат."""
+        busy = self._busy_reason()
+        if busy:
+            self.statusBar().showMessage(busy, 6000)
+            return
+        from ..core import demo
+        self.game_link.stop()
+        self.orc.open_project(demo.NAME)
+        demo.write(self.orc.project.root / "godot")
+        self.refresh_all()
+        self.tabs.setCurrentWidget(self.game_tab)
+        self.game_link.start(hidden=False)
 
     def delete_games(self):
         from .delete_dialog import DeleteGameDialog
