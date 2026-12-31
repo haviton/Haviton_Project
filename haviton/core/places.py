@@ -73,6 +73,32 @@ def keep_steps(scene_steps: list[dict], agent_steps: list[dict], objects: list[d
     return (scene_steps[:-1] + extra + scene_steps[-1:])[:6]
 
 
+def share(spots: list, levels: int) -> list:
+    """Кілька рівнів в одному місці — кожному своя частина сцен по порядку, без повторів."""
+    if len(spots) != 1 or levels < 2 or len(spots[0][1]) < levels:
+        return []
+    inside, scenes = spots[0]
+    cut = [round(i * len(scenes) / levels) for i in range(levels + 1)]
+    return [(inside, scenes[cut[i]:cut[i + 1]]) for i in range(levels)]
+
+
+_TIMES = (("night", ("ніч", "ночі", "вночі", "уночі", "місяц", "місяч", "зорі", "зірк", "темряв", "night")),
+          ("evening", ("вечір", "вечор", "увечер", "ввечер", "присмерк", "сутін", "захід", "evening", "sunset")),
+          ("day", ("ранок", "ранк", "вранці", "зранку", "вдень", "удень", "полуд", "сонячн", "morning", "noon")))
+
+
+def time_of(scenes: list[dict]) -> str:
+    """Пора доби рівня за твором: темна — коли нею починається рівень або вона в половині сцен і більше."""
+    marks = []
+    for s in scenes:
+        words = [w.lower() for k in ("place", "action", "look") for w in _WORD.findall(str(s.get(k) or ""))]
+        marks.append(next((t for t, stems in _TIMES if any(w.startswith(stems) for w in words)), ""))
+    dark = [m for m in marks if m in ("night", "evening")]
+    if dark and (marks[0] in ("night", "evening") or len(dark) * 2 >= len(marks)):
+        return marks[0] if marks[0] in ("night", "evening") else dark[0]
+    return "day" if marks else ""
+
+
 def describe(inside: bool, scenes: list[dict]) -> str:
     """Рядок плану рівня."""
     names = [str(s.get("place") or "").strip() for s in scenes]

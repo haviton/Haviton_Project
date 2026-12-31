@@ -2299,6 +2299,7 @@ class Agent:
         if split:
             plan = [places.describe(*sp) for sp in spots]
             self._say(f"Будівництво · за сценарієм — {len(plan)} окремі місця (у домі й надворі)")
+        parts = spots if split else places.share(spots, len(plan))   # які сцени має кожен рівень
         everything = load_levels(godot_dir)            # уся гра: рівні всіх розділів
         before = [x for x in everything if int(x.get("chapter", 1)) < chapter]   # готові розділи — не чіпаємо
         after = [x for x in everything if int(x.get("chapter", 1)) > chapter]
@@ -2334,7 +2335,7 @@ class Agent:
             appearance = {}
         mine_edits = {k.split("|", 1)[1]: v for k, v in manual.items() if k.split("|", 1)[0] == str(chapter)}
         base = self._build_prompt(s)
-        if split:                                    # вказівки не мають суперечити одна одній
+        if parts:                                    # вказівки не мають суперечити одна одній
             base = base.replace(places.ALL_CAST, places.HERE_CAST)
         look_tokens = [0, 0]
         if s.get("lookup"):                          # спершу побачити місце дії: твір, статті, світлини
@@ -2385,8 +2386,8 @@ class Agent:
             if len(plan) > 1:   # кожен рівень — окремий запит: відповіді коротші, а помилка одного не губить інші
                 prompt += (f"\n\n[[level:{li}]] Зараз будуємо РІВЕНЬ {li} з {len(plan)}: {desc}\n"
                            "Інші рівні будуються окремими запитами — тут лише цей. Кожен рівень має свого player і goal.")
-                if split:
-                    prompt += places.brief(*spots[li - 1])
+                if parts:
+                    prompt += places.brief(*parts[li - 1])
             known = sorted(set(existing) | set(scripts))
             if known:
                 prompt += "\nУже написані скрипти (можна підключати, не переписуючи): " + ", ".join(known)
@@ -2431,6 +2432,12 @@ class Agent:
             lvl = {"title": str(data.get("title") or (old or {}).get("title") or level_name(desc, li))[:60],
                    "chapter": chapter, "chapter_title": s.get("version_title", ""), "stamp": stamp, "objects": objects}
             sky_raw = str(data.get("sky", "") or (old or {}).get("sky", ""))
+            here = parts[li - 1][1] if parts else _bb.scenes_of(_bb.load(root), chapter)
+            hour = places.time_of(here)
+            if hour:                                  # пору доби вирішує твір; режисер у грі вже не чіпає
+                lvl["sky_set"] = True
+                if hour != "day" and sky_raw.lower() in ("", "day"):
+                    sky_raw = hour
             note_sky = (s.get("sky_note") or {}).get("folder", "")
             if note_sky and sky_raw.lower() in ("", "day"):      # день чи нічого — справжнє небо з бібліотеки
                 sky_raw = note_sky
@@ -2479,7 +2486,7 @@ class Agent:
             from . import bible as _bq       # сценарій головний: кроки = події казки по порядку
             _pn = next((o.get("name", "") for o in objects if str(o.get("role")) == "player"), "")
             _npc = {_bq._key(o.get("name")) for o in objects if str(o.get("role")) == "npc" and o.get("name")}
-            _book = {"scenes": spots[li - 1][1]} if split else _bq.load(Path(s["root"]))
+            _book = {"scenes": here} if parts else _bq.load(Path(s["root"]))
             _scen = _bq.quest_from_scenes(_book, chapter, _pn, _npc)
             if _scen:
                 clean = places.keep_steps([{"text": st["text"], "talk": st["talk"]} for st in _scen], clean, objects)
@@ -2505,7 +2512,6 @@ class Agent:
                 lvl["quest_steps"] = clean[:6]
             if spots:                       # кіно перед рівнем і поїздки — за сценами цього місця
                 from . import extras
-                here = spots[li - 1][1] if split else _bb.scenes_of(_bb.load(root), chapter)
                 lvl["shots"] = extras.shots(here)
                 from . import events
                 lvl["events"] = events.events(here, lvl["objects"])

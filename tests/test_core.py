@@ -2053,6 +2053,12 @@ _st = _plc.keep_steps([{"talk": "Жаба"}, {"talk": "Миша"}], [{"item": "�
                       [{"role": "item", "item": "Зерно"}])
 ok([s.get("talk") or s.get("item") for s in _st] == ["Жаба", "Зерно", "Миша"], "кроки агента доповнюють кроки сцен")
 
+_sh = _plc.share([(False, _sc)], 2)
+ok([len(v) for _k, v in _sh] == [2, 3] and _sh[0][1] + _sh[1][1] == _sc and _plc.share(_sp, 2) == [], "сцени діляться між рівнями без повторів")
+ok(_plc.time_of([{"action": "Вночі жаба краде дівчинку"}, {"action": "Пливе"}, {"action": "Плаче"}]) == "night"
+   and _plc.time_of([{"action": "Ранок"}, {"action": "Грає"}, {"action": "Увечері спить"}]) == "day"
+   and _plc.time_of([]) == "", "пору доби вирішує твір")
+
 # --- кіно й поїздки з твору ---
 from haviton.core import extras as _ex  # noqa: E402
 _o = [{"role": "player", "position": [0, 1, 0]}, {"role": "goal", "position": [0, 1, -20]}]

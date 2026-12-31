@@ -39,7 +39,7 @@ static func plan(lv: Dictionary) -> Dictionary:
 	var t := text_of(lv)
 	var indoors := typeof(lv.get("room", lv.get("floor_area", null))) == TYPE_ARRAY
 	var out := {}
-	if float(lv.get("day_cycle", 0)) <= 0.0 and str(lv.get("sky", "day")) in ["", "day"]:
+	if float(lv.get("day_cycle", 0)) <= 0.0 and str(lv.get("sky", "day")) in ["", "day"] and not lv.get("sky_set", false):
 		for k in ["night", "evening"]:
 			if has(t, k):
 				out["sky"] = k
