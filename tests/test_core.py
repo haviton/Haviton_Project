@@ -1938,6 +1938,9 @@ ok("ДОСЛІВНИМ" in _sp and '"scenes"' in _sp and "Жили дід та �
 ok("scenes" in _bsc.JSON_SHAPE and "lines" in _bsc.JSON_SHAPE and "cite" in _bsc.JSON_SHAPE, "формат чернетки містить сцени з діалогом")
 _dp = _bsc.draft_prompt("", "паспорт", "3–8 розділів", "ПОВНА КАЗКА ТУТ")
 ok("ПОВНА КАЗКА ТУТ" in _dp and "ДОСЛІВНІ репліки" in _dp, "чернетка характеристики отримує повну казку")
+for _w in ("колоб", "казк"):
+    ok(_w not in (_bsc.draft_prompt("", "", "3 розділи") + _bsc.scenario_prompt("", "") + _bsc.scenario_review_prompt("x")).lower(),
+       f"запити не прив'язані до одного твору: {_w}")
 
 # --- крок Б (ланка 1): дослівні репліки сценарію → діалоги NPC у грі ---
 _bL = {"scenes": [{"chapter": 1, "lines": [{"who": "Заєць", "text": "Колобок, я тебе з'їм!"},

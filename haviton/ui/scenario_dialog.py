@@ -124,7 +124,7 @@ class ScenarioDialog(QDialog):
         self.b_check.setText("⏳ перевіряю…")
 
         def job():
-            return ask(prov, model, key, "Ти режисер гри за казкою. Пиши українською. Суворо тримай формат JSON.",
+            return ask(prov, model, key, "Ти режисер гри за літературним твором. Пиши українською. Суворо тримай формат JSON.",
                        [{"role": "user", "content": prompt}], max_tokens=8000, timeout=400)
 
         def done(reply, err):
