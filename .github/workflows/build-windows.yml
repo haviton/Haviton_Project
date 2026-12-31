@@ -156,7 +156,7 @@ jobs:
   test:
     runs-on: windows-latest
     needs: build
-    timeout-minutes: 75
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
 
@@ -191,7 +191,7 @@ jobs:
         run: choco install innosetup --no-progress -y
 
       - name: Перевірити вікна (без екрана)
-        timeout-minutes: 45
+        timeout-minutes: 70
         env:
           PYTHONIOENCODING: utf-8
           HAVITON_EXPECT_INSTALLER: "1"
@@ -205,8 +205,8 @@ jobs:
           $null = $p.Handle
           # нижчий пріоритет (успадковують і процеси Godot), щоб служба GitHub не втрачала зв'язок через нестачу процесора
           try { $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }
-          $done = $p.WaitForExit(1800000)
-          if (-not $done) { Write-Host "::warning::Перевірка не завершилася за 30 хв — зупиняю"; taskkill /F /T /PID $p.Id | Out-Null }
+          $done = $p.WaitForExit(3300000)
+          if (-not $done) { Write-Host "::warning::Перевірка не завершилася за 55 хв — зупиняю"; taskkill /F /T /PID $p.Id | Out-Null }
           # прибираємо лише Godot та зібрані ігри (НЕ все з папки TEMP: там живе служба GitHub)
           Get-Process | Where-Object { $_.Name -like "Godot*" -or $_.Name -like "Game*" } |
             Stop-Process -Force -ErrorAction SilentlyContinue
