@@ -31,7 +31,7 @@ const BIND_ACTIONS := [["hv_forward", "Вперед"], ["hv_back", "Назад"]
 	["hv_right", "Праворуч"], ["hv_jump", "Стрибок"], ["hv_attack", "Удар"], ["hv_interact", "Поговорити"],
 	["hv_cam_left", "Камера ліворуч"], ["hv_cam_right", "Камера праворуч"]]
 const QUALITY := ["низька", "середня", "висока"]
-const CONTROLS_HINT := "WASD/стрілки — рух · пробіл — стрибок · J/клік — удар · F — поговорити · Q/E — камера · Esc — меню"
+const CONTROLS_HINT := "W/S — вперед/назад · A/D чи стрілки — поворот · пробіл — стрибок · J/клік — удар · F — поговорити · Esc — меню"
 const FB_TAGS := ["Легко", "Важко", "Цікаво", "Нудно", "Є помилки"]
 const ACCENT := Color(0.91, 0.47, 0.17)
 const SPEED := 5.5
@@ -109,7 +109,7 @@ const EN := {
 	"Камера ліворуч": "Camera left",
 	"Камера праворуч": "Camera right",
 	"Enter / F — далі · Esc — закінчити": "Enter / F — next · Esc — end",
-	"WASD/стрілки — рух · пробіл — стрибок · J/клік — удар · F — поговорити · Q/E — камера · Esc — меню": "WASD/arrows — move · Space — jump · J/click — attack · F — talk · Q/E — camera · Esc — menu",
+	"W/S — вперед/назад · A/D чи стрілки — поворот · пробіл — стрибок · J/клік — удар · F — поговорити · Esc — меню": "W/S — forward/back · A/D or arrows — turn · Space — jump · J/click — attack · F — talk · Esc — menu",
 	"Стрілки й Enter — оцінка та позначки; коментар — клацніть і пишіть": "Arrows and Enter — rating and tags; comment — click and type",
 	"Коментар (необов'язково): що сподобалось, що ні": "Comment (optional): what you liked and didn't",
 	"Відгук передано в Haviton — агент врахує його в наступному колі.": "Feedback sent to Haviton — the agent will use it next round.",
@@ -702,6 +702,14 @@ func _pos(o: Dictionary) -> Vector3:
 	return Vector3(float(p[0]), float(p[1]), float(p[2]))
 
 
+func _on_feet(o: Dictionary, pos: Vector3) -> Vector3:
+	## Персонаж із висотою центру «0» стояв по пояс у підлозі: ставимо ногами на землю (у воді — як задано).
+	var half := _size(o).y * 0.5
+	if water_depth == 0 and not bool(o.get("afloat", false)) and pos.y > -0.3 and pos.y < half - 0.15:
+		pos.y = half
+	return pos
+
+
 func _collision_for(o: Dictionary) -> CollisionShape3D:
 	var col := CollisionShape3D.new()
 	var size := _size(o)
@@ -897,6 +905,7 @@ func _build_level() -> bool:
 				area.add_child(evis)
 				area.add_child(_collision_for(o))
 				add_child(area)
+				pos = _on_feet(o, pos)
 				area.position = pos
 				var pv = o.get("patrol", [2, 0, 0])
 				var b := pos + Vector3(float(pv[0]), float(pv[1]), float(pv[2]))
@@ -926,7 +935,7 @@ func _build_level() -> bool:
 				nb.add_child(nvis)
 				nb.add_child(_collision_for(no))
 				add_child(nb)
-				nb.position = pos
+				nb.position = _on_feet(o, pos)
 				var who := str(o.get("name", "Персонаж"))
 				var tag := Label3D.new()             # ім'я над головою
 				tag.text = who
@@ -2776,13 +2785,18 @@ func _physics_process(delta: float) -> void:
 			player.velocity.y = JUMP * (0.6 if swim else 1.0)
 			play_sound("jump")
 		_jump_tap = false
-	var dir := (Basis(Vector3.UP, cam_yaw) * Vector3(input.x, 0, input.y)).normalized()
+	var turns := _turns() and not autotest           # A/D повертають героя (камера за ним), а не ведуть боком
+	if turns:
+		input.x = 0.0
+	var dir := (Basis(Vector3.UP, _move_yaw()) * Vector3(input.x, 0, input.y)).normalized()
 	var spd := SPEED * (0.55 if swim else 1.0)       # у воді герой пливе повільніше
 	player.velocity.x = dir.x * spd + _knock.x
 	player.velocity.z = dir.z * spd + _knock.z
 	_knock = _knock.lerp(Vector3.ZERO, minf(6.0 * delta, 1.0))
 	if dir.length() > 0.1:
 		player.rotation.y = lerp_angle(player.rotation.y, atan2(-dir.x, -dir.z), 10 * delta)
+	elif turns and absf(Input.get_axis("hv_left", "hv_right")) > 0.1:
+		player.rotation.y = lerp_angle(player.rotation.y, cam_yaw, 10 * delta)     # стоїть і обертається на місці
 	player.move_and_slide()
 	_update_near_npc()
 	_update_menace(delta)
@@ -2896,12 +2910,24 @@ func _handle_process(delta: float) -> void:
 		cam_yaw += 1.8 * delta
 	if Input.is_action_pressed("hv_cam_right"):
 		cam_yaw -= 1.8 * delta
+	if player and _turns() and not autotest and state == "play" and screen == "":
+		cam_yaw -= Input.get_axis("hv_left", "hv_right") * 2.4 * delta
 	if player and cam:
 		_update_camera(delta)
 	if autotest:
 		_autotest_step(delta)
 		return
 	_bridge(delta)
+
+
+func _turns() -> bool:
+	## Від третьої й першої особи A/D повертають; вид згори, збоку й ізометрія — ходять по екрану.
+	return not cam_mode in ["top", "side", "iso"]
+
+
+func _move_yaw() -> float:
+	## «Вперед» — це від камери вглиб екрана; у видах збоку й ізометрії камера стоїть під кутом.
+	return cam_yaw + (PI * 0.5 if cam_mode == "side" else PI * 0.25 if cam_mode == "iso" else 0.0)
 
 
 func _cam_blocked(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3) -> bool:
@@ -3906,7 +3932,7 @@ func _bot_input() -> Vector2:
 				if (p as Vector2).distance_to(g2) < me.distance_to(g2) - 1.2 and dm > 1.0 and dm < best:
 					best = dm
 					aim = Vector3(p.x, aim.y, p.y)
-	var d: Vector3 = Basis(Vector3.UP, -cam_yaw) * (aim - player.global_position)
+	var d: Vector3 = Basis(Vector3.UP, -_move_yaw()) * (aim - player.global_position)
 	if player.is_on_wall() and (player.is_on_floor() or water_depth > 0):
 		player.velocity.y = JUMP
 		play_sound("jump")

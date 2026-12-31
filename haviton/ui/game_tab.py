@@ -132,7 +132,7 @@ class GameTab(QWidget):
         il = QHBoxLayout(info)
         il.setContentsMargins(10, 0, 10, 5)
         il.setSpacing(12)
-        hint = QLabel("Клацніть по картинці гри, тоді: стрілки й Enter — меню; WASD / стрілки — рух, пробіл — стрибок, "
+        hint = QLabel("Клацніть по картинці гри, тоді: стрілки й Enter — меню; W/S — вперед і назад, A/D чи стрілки — поворот, пробіл — стрибок, "
                       "Q/E — камера, R — заново, Esc — пауза")
         hint.setObjectName("muted")
         for lab in (self.state, hint):
