@@ -685,6 +685,7 @@ class OverviewView(QScrollArea):
         corridor.setObjectName("card")
         cl = QHBoxLayout(corridor)
         cl.setContentsMargins(16, 12, 16, 12)
+        self._corridor_row = cl
         self.stepper = CycleView()
         cl.addWidget(self.stepper, 0, Qt.AlignTop)
         right = QVBoxLayout()
@@ -724,3 +725,10 @@ class OverviewView(QScrollArea):
         lay.addLayout(grid)
         lay.addStretch()
         self.setWidget(body)
+
+    def resizeEvent(self, event):  # noqa: N802
+        """Вузько (планшет з відкритим асистентом) — коло вгорі, рішення й події під ним на всю ширину, а не обрізані."""
+        super().resizeEvent(event)
+        want = QHBoxLayout.TopToBottom if self.viewport().width() < 760 else QHBoxLayout.LeftToRight
+        if self._corridor_row.direction() != want:
+            self._corridor_row.setDirection(want)

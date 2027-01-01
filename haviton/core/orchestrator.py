@@ -250,7 +250,8 @@ class Orchestrator:
         q_done, q_total = self.passport.quick_progress()
         a_done, a_total = self.passport.filled_total()
         state = "✓ затверджено" if self.passport.approved else "не затверджено"
-        return f"Паспорт: обов'язкові {q_done}/{q_total} · усього {a_done}/{a_total} · {state}"
+        need = "" if q_done >= q_total else f" · обов'язкові {q_done}/{q_total}"
+        return f"Паспорт: {state}{need} · полів {a_done}/{a_total}"
 
     # --- помилки й попередження --------------------------------------------
     def add_issue(self, issue: Issue) -> None:

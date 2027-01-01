@@ -748,7 +748,7 @@ class Agent:
             "skies": sorted(p.relative_to(root).as_posix() for p in (root / "assets" / "textures" / "sky").rglob("*")
                             if p.suffix.lower() in (".hdr", ".exr")) if (root / "assets" / "textures" / "sky").exists()
             else [], "root": str(root), "title": orc.project.name,
-            "godot_exe": godot.value("godot_path"), "godot_connected": self._godot_connected(),
+            "godot_exe": godot.value("godot_path"), "godot_driver": godot.value("render_driver").strip(), "godot_connected": self._godot_connected(),
             "last_scripts": list(getattr(self, "last_scripts", [])),
             "source_texts": [(x.title, str(orc.sources.text_path(x.id))) for x in orc.sources.ready()]
             if orc.sources else [],
@@ -3068,7 +3068,8 @@ class Agent:
                 Path(str(base) + suf).unlink(missing_ok=True)
             self._say(f"Перевірка · агент дивиться на рівень {n}")
             with self._busy("godot"):             # 🔵 Godot знімає рівень
-                proc.run([exe, "--path", str(godot_dir), "--resolution", "960x540", "--position", "-4000,-4000",
+                proc.run([exe, *(["--rendering-driver", s["godot_driver"]] if s.get("godot_driver") else []),
+                          "--path", str(godot_dir), "--resolution", "960x540", "--position", "-4000,-4000",
                           GAME_SCENE, "--", f"--haviton-shot={base.as_posix()}", f"--haviton-level={n}"], timeout=120)
             images += [p for p in (Path(str(base) + "_hero.png"), Path(str(base) + "_top.png")) if p.is_file()]
         if not images:

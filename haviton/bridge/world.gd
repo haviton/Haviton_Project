@@ -2457,14 +2457,17 @@ static func build(lv: Dictionary, objects: Array, quality: int, detail: Texture2
 	if pl["kind"] == "sea":
 		root.add_child(_sea(pl))
 	if (pl["room"] as Rect2).has_area():
-		root.add_child(_room_floor(pl["room"], pl["kind"]))
+		root.add_child(_room_floor(pl["room"], pl["kind"], str(lv.get("room_kind", ""))))
 	var wind := fx_num(pl["look"], "wind", 0.35)
 	_gale(root, 0.35 + wind * 1.85 if wind > 0.0 else 0.0)
 	return {"node": root, "plan": pl}
 
 
-static func _room_floor(r: Rect2, kind := "village") -> MeshInstance3D:
-	## Підлога: у хаті — дошки й доріжка, у замку й печері — кам'яні плити, на станції — метал.
+static func _room_floor(r: Rect2, kind := "village", room_kind := "") -> MeshInstance3D:
+	## Підлога: у хаті — дошки й доріжка, у замку, печері й на арені — кам'яні плити, на станції — метал.
+	## Яке приміщення, важливіше за світ довкола: арена в місті — не хата з килимом.
+	kind = str({"arena": "castle", "castle": "castle", "space": "space", "modern": "desert", "cave": "cave"}.get(room_kind, kind if room_kind == "" else "village"))
+	var dim := 0.45 if room_kind == "arena" else 0.0
 	var b := Builder.new()
 	if kind in ["castle", "cave", "space", "underwater", "desert"]:
 		var nx := maxi(2, int(r.size.x / 1.1))
@@ -2472,7 +2475,7 @@ static func _room_floor(r: Rect2, kind := "village") -> MeshInstance3D:
 		for i in nx:
 			for j in nz:
 				b.box("metal" if kind in ["space", "underwater"] else ("plaster" if kind == "desert" else "stone"), Vector3(r.position.x + (i + 0.5) * r.size.x / nx, 0.0, r.position.y + (j + 0.5) * r.size.y / nz),
-					Vector3(r.size.x / nx - 0.03, 0.05, r.size.y / nz - 0.03), Color.WHITE.darkened(0.07 * float((i * 3 + j * 5) % 4)))
+					Vector3(r.size.x / nx - 0.03, 0.05, r.size.y / nz - 0.03), Color.WHITE.darkened(dim + 0.07 * float((i * 3 + j * 5) % 4)))
 		var fm := MeshInstance3D.new()
 		fm.mesh = b.done()
 		return fm
@@ -2482,8 +2485,10 @@ static func _room_floor(r: Rect2, kind := "village") -> MeshInstance3D:
 		b.box("wood", Vector3(r.position.x + (i + 0.5) * w, 0.0, r.get_center().y), Vector3(w - 0.012, 0.05, r.size.y), Color(1.35, 1.30, 1.22).darkened(0.05 * float((i * 7) % 5)))
 	var c := r.get_center()
 	var ln := minf(r.size.y * 0.6, 4.6)
-	b.box("paint", Vector3(c.x, 0.03, c.y), Vector3(1.3, 0.012, ln), Color(0.72, 0.16, 0.15))
-	for k in 7:
+	var rug := room_kind in ["", "house"]           # у каюті килима немає
+	if rug:
+		b.box("paint", Vector3(c.x, 0.03, c.y), Vector3(1.3, 0.012, ln), Color(0.72, 0.16, 0.15))
+	for k in (7 if rug else 0):
 		b.box("paint", Vector3(c.x, 0.033, c.y + (k - 3) * ln / 7.2), Vector3(1.3, 0.012, 0.10), [Color(0.95, 0.90, 0.78), Color(0.16, 0.18, 0.24), Color(0.90, 0.68, 0.22)][k % 3])
 	var mi := MeshInstance3D.new()
 	mi.name = "RoomFloor"

@@ -53,7 +53,9 @@ PEOPLE = ("дід", "баб", "мати", "мама", "матір", "матус"
           "сестр", "брат", "дядьк", "тітк", "капітан", "коваль", "мельник", "козак", "козач", "богатир", "стражник", "солдат", "вчител", "грандма",
           "людин", "гусар", "конюх", "котляр", "кобзар", "чумак", "рибалк", "рибак", "матрос", "моряк", "пірат", "воєвод", "отаман", "гетьман", "лицар", "воїн", "вояк",
           "чарівник", "чарівниц", "чаклун", "учен", "студент", "лікар", "доктор", "детектив", "барон", "генерал", "офіцер", "кухар", "швець", "гончар", "бджоляр",
-          "тесляр", "сторож", "слуга", "служниц", "розбійник", "злодій", "лісник", "пекар", "купець", "астроном", "вершник", "свинар", "ведмежатник", "музик", "бандурист",
+          "тесляр", "боєць", "бійц", "гладіатор", "рефері", "чемпіон", "суперник", "супротивник", "охорон", "тренер", "найман", "глядач", "бармен", "ведуч", "командир", "сержант",
+          "космонавт", "астронавт", "пілот", "інопланет", "прибул", "андроїд", "кіборг", "fighter", "gladiator", "referee", "champion", "soldier", "pilot", "alien",
+          "сторож", "слуга", "служниц", "розбійник", "злодій", "лісник", "пекар", "купець", "астроном", "вершник", "свинар", "ведмежатник", "музик", "бандурист",
           "man", "woman", "boy", "girl", "grandm", "grandp", "granny", "king", "queen", "prince", "witch", "hunter", "farmer", "mother", "father")
 HOUSE = ("хат", "будин", "будиноч", "khat", "hata", "hatk", "khyzh", "хиж", "cottage", "house", "izba", "cabin", "hut", "budyn", "дім", "dim")
 SHED = ("курник", "kurnyk", "хлів", "khliv", "hliv", "сара", "sarai", "saraj", "комор", "komor", "стайн", "stain", "barn", "shed", "coop")
@@ -178,7 +180,11 @@ COSTUMES = [(("пірат", "корсар", "розбійник", "pirat", "сі
             (("гном", "ельф", "gnome", "elf", "dwarf"), {"outfit": "gnome", "hat": "wizard_hat"})]
 
 
-def people_features(o: dict, extra: str = "", world: str = "village", culture: str = "ua") -> dict:
+# у космосі й сучасному місті капітан — не пірат, а охоронець — не лицар у латах
+_NOW = {"space": {"outfit": "space"}, "city": {"outfit": "modern"}}
+
+
+def people_features(o: dict, extra: str = "", world: str = "village", culture: str = "ua", indoors: bool = False) -> dict:
     ws = words(o)
     text = " ".join(ws)
     feat = human.features(text, extra, str(o.get("role", "")))
@@ -187,6 +193,8 @@ def people_features(o: dict, extra: str = "", world: str = "village", culture: s
         feat.update(own)
     for keys, add in COSTUMES:
         if any(w == k or (len(k) >= 4 and w.startswith(k)) for w in ws for k in keys):
+            if world in _NOW and add["outfit"] in ("pirate", "knight") and not has(ws, ("пірат", "pirat", "лицар", "рицар", "knight", "lytsar")):
+                add = _NOW[world]
             feat = {**feat, **{k: v for k, v in add.items() if not (k == "beard" and feat.get("sex") == "f")}, **(own if isinstance(own, dict) else {})}
             feat["outfit"] = add["outfit"]
             if feat.get("hat") != "kerchief":
@@ -195,7 +203,7 @@ def people_features(o: dict, extra: str = "", world: str = "village", culture: s
     if "outfit" not in feat:
         feat["outfit"] = "folk" if culture == "ua" else {"city": "modern", "space": "space", "castle": "royal" if has(ws, ("корол", "цар", "принц", "king", "queen", "prince")) else "plain",
                                                          "sea": "sailor", "desert": "east"}.get(world, "plain")
-        if feat["outfit"] == "space":
+        if feat["outfit"] == "space" and not indoors:      # у приміщенні шолом ні до чого: видно обличчя
             feat.setdefault("hat", "space_helmet")
         if feat["outfit"] in ("modern", "space"):
             feat.pop("kerchief", None)
@@ -306,7 +314,7 @@ def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None =
                     n += 1
                 continue
             if (is_person(o) and not (kind and animal_leads(o))) or (shape in ("character", "capsule") and role != "decor"):
-                feat = people_features(o, "", world, culture)
+                feat = people_features(o, "", world, culture, room)
                 if shape != "character" or o.get("human") != feat or o.get("asset"):
                     _use(o, shape="character", human=feat)
                     if role != "player" and p[1] - z[1] * 0.5 < _support(o, objs) - 0.12:

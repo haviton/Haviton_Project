@@ -57,7 +57,8 @@ const STYLES := {
 	"castle": [Color(0.56, 0.54, 0.51), Color(0.30, 0.25, 0.21), Color(0.95, 0.78, 0.48), Color(0.45, 0.42, 0.40), Color(0.36, 0.38, 0.43), false, Color(1.0, 0.76, 0.48)],
 	"ship": [Color(0.52, 0.34, 0.20), Color(0.34, 0.21, 0.12), Color(0.55, 0.78, 0.90), Color(0.47, 0.31, 0.18), Color(0.55, 0.40, 0.25), false, Color(1.0, 0.80, 0.52)],
 	"modern": [Color(0.86, 0.87, 0.84), Color(0.55, 0.42, 0.30), Color(0.66, 0.84, 0.98), Color(0.95, 0.95, 0.94), Color(0.50, 0.52, 0.55), false, Color(1.0, 0.96, 0.90)],
-	"space": [Color(0.66, 0.71, 0.77), Color(0.34, 0.40, 0.48), Color(0.35, 0.75, 1.0), Color(0.78, 0.82, 0.87), Color(0.50, 0.55, 0.62), false, Color(0.85, 0.94, 1.0)]}
+	"space": [Color(0.66, 0.71, 0.77), Color(0.34, 0.40, 0.48), Color(0.35, 0.75, 1.0), Color(0.78, 0.82, 0.87), Color(0.50, 0.55, 0.62), false, Color(0.85, 0.94, 1.0)],
+	"arena": [Color(0.34, 0.34, 0.36), Color(0.20, 0.21, 0.24), Color(0.95, 0.45, 0.20), Color(0.20, 0.20, 0.22), Color(0.28, 0.29, 0.31), false, Color(1.0, 0.88, 0.70)]}
 
 
 static func style_of(lv: Dictionary) -> String:
@@ -112,7 +113,7 @@ static func build(r: Rect2, objects: Array, start: Vector3, style := "house") ->
 		var sd: Dictionary = sides[i]
 		var wall := Node3D.new()
 		root.add_child(wall)
-		_wall(wall, sd, open.has(i), i == door_side or open.has(i), plaster, wood, glass)
+		_wall(wall, sd, open.has(i), i == door_side or open.has(i), plaster, wood, glass, style != "arena")
 		walls.append({"node": wall, "mid": sd["mid"], "in": sd["in"]})
 	var ceil := Node3D.new()
 	root.add_child(ceil)
@@ -142,7 +143,7 @@ static func build(r: Rect2, objects: Array, start: Vector3, style := "house") ->
 	return {"node": root, "rect": r, "walls": walls, "ceil": ceil, "roof": roof}
 
 
-static func _wall(wall: Node3D, sd: Dictionary, open: bool, door: bool, plaster: Material, wood: Material, glass: Material) -> void:
+static func _wall(wall: Node3D, sd: Dictionary, open: bool, door: bool, plaster: Material, wood: Material, glass: Material, windows := true) -> void:
 	var length: float = sd["len"]
 	var along: Vector3 = sd["along"]
 	var mid: Vector3 = sd["mid"]
@@ -152,7 +153,7 @@ static func _wall(wall: Node3D, sd: Dictionary, open: bool, door: bool, plaster:
 	if door:
 		holes.append([0.0, DOOR, true])
 	var x := -length * 0.5 + 1.3
-	while x <= length * 0.5 - 1.3:
+	while windows and x <= length * 0.5 - 1.3:      # підпільна арена — без вікон
 		if not door or absf(x) > (DOOR + WINDOW) * 0.5 + 0.3:
 			holes.append([x, WINDOW, false])
 		x += 2.4

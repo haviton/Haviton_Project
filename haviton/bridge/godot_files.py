@@ -21,6 +21,12 @@ GAME_TSCN = VIEWER_TSCN.replace("viewer.gd", "game.gd").replace("1_viewer", "1_g
     "HavitonViewer", "HavitonGame")
 
 
+# Голос системи: у Windows Godot 4.7 падає ще на старті (winrt::hresult_error, код 3), якщо голосова служба
+# комп'ютера відповідає помилкою, — і не відкриваються ні сцена, ні готова гра. Тому лише на Mac;
+# у Windows звучать згенеровані файли озвучення.
+TTS = "general/text_to_speech=false\ngeneral/text_to_speech.macos=true"
+
+
 def project_godot(name: str) -> str:
     safe = name.replace('"', "'")
     return f"""; Godot-проєкт гри, створений станцією Haviton.
@@ -51,7 +57,7 @@ anti_aliasing/quality/screen_space_aa=1
 
 [audio]
 
-general/text_to_speech=true
+{TTS}
 """
 
 
@@ -97,8 +103,10 @@ def ensure_viewer(godot_dir: Path, game_name: str) -> Path:
             "[application]\n", '[application]\n\nrun/main_scene="res://haviton/game.tscn"\n', 1)
         proj.write_text(text, encoding="utf-8")
     text = proj.read_text(encoding="utf-8")
-    if "general/text_to_speech" not in text:        # озвучення реплік голосом системи — і в старих іграх
-        line = "general/text_to_speech=true\n"
+    if "general/text_to_speech=true" in text:       # ігри версій 129–132: через це Godot падав у Windows
+        proj.write_text(text.replace("general/text_to_speech=true", TTS), encoding="utf-8")
+    elif "general/text_to_speech" not in text:
+        line = TTS + "\n"
         text = (text.replace("[audio]\n", "[audio]\n\n" + line, 1) if "[audio]\n" in text
                 else text.rstrip("\n") + "\n\n[audio]\n\n" + line)
         proj.write_text(text, encoding="utf-8")

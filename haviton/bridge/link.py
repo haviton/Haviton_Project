@@ -49,6 +49,9 @@ class GodotLink(QObject):
         self.fps = 0.0
         self._frames: list[float] = []
         self._restarts = 0
+        self._simple = False                  # простий режим графіки (OpenGL): повний на цій відеокарті не пішов
+        self._was_connected = False
+        self._since = 0.0
         self._stopping = False
         self._pending_issue: tuple[str, str] | None = None
         self._buf = ""
@@ -97,6 +100,8 @@ class GodotLink(QObject):
         driver = godot.value("render_driver").strip()
         if driver:
             args += ["--rendering-driver", driver]
+        elif self._simple:
+            args += ["--rendering-method", "gl_compatibility"]
         if self.mode == "game" and not (orc.project.root / "godot" / "haviton" / "level.json").exists():
             self.server.close()
             self._set_state("помилка: рівня ще немає — запустіть агента (▶ Старт), він збудує рівень")
@@ -110,6 +115,7 @@ class GodotLink(QObject):
         if hide:
             args.append("--haviton-hidden")
 
+        self._was_connected = False
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self._read_output)
@@ -186,8 +192,14 @@ class GodotLink(QObject):
         t = msg.get("type")
         if t == "hello":
             self._watchdog.stop()
-            self._restarts = 0
+            self._was_connected = True
+            self._since = time.monotonic()
             self.godot_version = msg.get("godot", "")
+            if self._simple and not self.orc.connector("godot").value("render_driver").strip():
+                # простий режим спрацював — запам'ятовуємо, щоб знімки, гра й наступний запуск не падали
+                self.orc.connector("godot").values["render_driver"] = "opengl3"
+                self.orc.save_settings()
+                self.log_line.emit("✓ Простий режим працює — записано в роз'єм «Рушій Godot» (драйвер графіки: opengl3)", False)
             self._set_state("на зв'язку")
             self.log_line.emit(f"✓ Godot {self.godot_version} на зв'язку", False)
             if self.mode == "game":
@@ -283,16 +295,40 @@ class GodotLink(QObject):
             self.socket = None
         if self._stopping:
             return
-        if self._restarts < 2:
+        if self._was_connected and time.monotonic() - self._since > 300:      # довго працював — збій випадковий
+            self._restarts = 0
+        if self._restarts < 3:
             self._restarts += 1
+            if code != 0 and self._restarts >= 2 and not self._simple:      # двічі впав — пробуємо без Vulkan
+                self._use_simple()
             self.log_line.emit("↻ Перезапускаю Godot…", False)
-            QTimer.singleShot(1000, self.start)
+            QTimer.singleShot(1000, self._again)
         else:
             self._set_state(f"помилка: Godot зупинився (код {code})")
 
     def _connect_timeout(self):
-        if self.state == "запуск…":
-            self._set_state("помилка: Godot не вийшов на зв'язок за 60 с")
+        if self.state != "запуск…":
+            return
+        if not self._simple and not self._was_connected:      # завис на старті — ще раз у простому режимі
+            self._use_simple()
+            self._again()
+            return
+        self._set_state("помилка: Godot не вийшов на зв'язок за 60 с")
+
+    def _use_simple(self):
+        self._simple = True
+        self.log_line.emit("⚠ Повна графіка Godot на цьому комп'ютері не запускається — пробую простий режим (OpenGL)", True)
+
+    def _again(self):
+        if self.state != "зупинено" and self.orc.project:      # поки чекали, гру могли закрити
+            self.start()
+
+    def revive(self) -> bool:
+        """Підняти Godot після помилки: з кнопки вгорі або коли агент переходить до будівництва."""
+        if self.connected or self.state == "запуск…":
+            return False
+        self._restarts = 0
+        return self.start()
 
     # ------------------------------------------------------------------ сцена
     def spawn_model(self, path: Path) -> bool:

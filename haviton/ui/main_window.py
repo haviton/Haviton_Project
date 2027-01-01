@@ -34,6 +34,7 @@ from .chat_panel import ChatPanel
 from .library_dialog import LibraryDialog
 from .code_view import CodeView
 from .connector_dialog import ConnectorDialog
+from .elided_label import ElidedLabel
 from .issues_view import IssuesView
 from .passport_dialog import PassportDialog
 from .game_tab import GameTab
@@ -212,6 +213,7 @@ class MainWindow(QMainWindow):
         tb.addWidget(self.theme_switch)
 
         self.chip_godot = QLabel()
+        self.chip_godot.linkActivated.connect(lambda _h: self._revive_godot())
         self.chip_ai = QLabel()
         self.chip_budget = QLabel()
         for c in (self.chip_godot, self.chip_ai, self.chip_budget):
@@ -344,10 +346,10 @@ class MainWindow(QMainWindow):
 
     def _build_statusbar(self):
         sb = self.statusBar()
-        self.project_label = QLabel("Гра не вибрана")
-        self.passport_label = QLabel()
-        self.sources_label = QLabel()
-        self.stage_label = QLabel()
+        self.project_label = ElidedLabel("Гра не вибрана")
+        self.passport_label = ElidedLabel()
+        self.sources_label = ElidedLabel()
+        self.stage_label = ElidedLabel()
         sb.addWidget(self.project_label, 1)
         self.issues_button = QPushButton()
         self.issues_button.setObjectName("flat")
@@ -359,17 +361,15 @@ class MainWindow(QMainWindow):
         self.ready_button.setToolTip("Чи вистачить роз'ємів для якісної гри — відкрити перевірку")
         self.ready_button.clicked.connect(self.open_readiness)
         sb.addPermanentWidget(self.ready_button)
-        sb.addPermanentWidget(self.sources_label)
-        sb.addPermanentWidget(self.passport_label)
-        sb.addPermanentWidget(self.stage_label)
+        sb.addPermanentWidget(self.sources_label, 1)
+        sb.addPermanentWidget(self.passport_label, 2)
+        sb.addPermanentWidget(self.stage_label, 4)      # що робить агент — найважливіше
         sb.addPermanentWidget(QLabel(version_label()))
-        # на вузькому екрані (планшет) написи рядка стану стискаються, а не розпирають вікно за край;
-        # повний текст — у підказці
-        for w in (self.project_label, self.passport_label, self.sources_label, self.stage_label,
-                  self.ready_button, self.issues_button):
+        # на вузькому екрані (планшет) написи рядка стану коротшають із «…», а не розпирають вікно за край;
+        # повний текст — у підказці. Кнопки короткі й не стискаються — інакше їхній напис обривався з обох боків
+        for w in (self.project_label, self.passport_label, self.sources_label, self.stage_label):
             w.setMinimumWidth(36)
-            w.setSizePolicy(QSizePolicy.Ignored if w is self.project_label else QSizePolicy.Preferred,
-                            QSizePolicy.Preferred)
+            w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
 
     def _build_menu(self):
         bar = self.menuBar()
@@ -592,8 +592,8 @@ class MainWindow(QMainWindow):
             self.chip_godot.setText(f"{_dot(theme.OK)} Godot · на зв'язку")
             self.chip_godot.setToolTip(f"Godot {self.godot.godot_version}: живий зв'язок працює")
         elif self.godot.state.startswith("помилка"):
-            self.chip_godot.setText(f"{_dot(theme.ERR)} Godot")
-            self.chip_godot.setToolTip(self.godot.state)
+            self.chip_godot.setText(f"{_dot(theme.ERR)} <a href='godot' style='color:{theme.ERR}'>Godot · запустити</a>")
+            self.chip_godot.setToolTip(self.godot.state + ". Натисніть, щоб запустити ще раз")
         else:
             self.chip_godot.setText(f"{_dot(DOT[godot.status])} Godot")
             self.chip_godot.setToolTip(godot.message)
@@ -715,6 +715,8 @@ class MainWindow(QMainWindow):
         stage = orc.corridor.current()
         self.stage_label.setText(f"{orc.corridor.label()} · {stage.title if stage else '—'} · агент: {orc.corridor.status}"
                                  if has_project else "Гра не вибрана")
+        if has_project and self.agent.busy:
+            self.stage_label.setText(self._live_text())
 
     def _node_key(self, it):
         return it.data(0, Qt.UserRole) if it is not None else None
@@ -1072,6 +1074,7 @@ class MainWindow(QMainWindow):
             self._paint_conn_dots()            # фінальний «післясвіт» після завершення
             return
         self._live_was = True
+        self._godot_for_stage()
         self._paint_conn_dots()                # поки агент працює — оновлюємо сині індикатори щосекунди
         t = self._live_text()
         self.stage_label.setText(t)
@@ -1082,6 +1085,8 @@ class MainWindow(QMainWindow):
             f"<span style='color:{color}'>●</span> Агент: <b>{run.status}</b>"
             + (f" · етап «{stage.title}»" if stage else "")
             + (f" · спроба {run.attempts + 1} з 3" if run.attempts else "") + self._live_html())
+        if not run.events:
+            self.overview.events.setText(self._no_events_html())
 
     def _resume(self):
         self._resume_dismissed = False
@@ -1293,6 +1298,23 @@ class MainWindow(QMainWindow):
         self.refresh_all()
         return True
 
+    def _revive_godot(self):
+        self._append_log(f"Godot: {self.godot.state} — запускаю ще раз")
+        self.dock_console.show()
+        self.console.setCurrentWidget(self.godot_log)       # причина, якщо знову не піде, — тут
+        self.godot.revive()
+
+    def _godot_for_stage(self):
+        """Агент дійшов до етапу, де потрібен Godot, а зв'язок обірвався, — піднімаємо раз на етап."""
+        stage = self.orc.corridor.current()
+        key = (self.orc.corridor.version, self.orc.corridor.lap, stage.id if stage else "")
+        if not self.agent.busy or not stage or "godot" not in stage.needs or getattr(self, "_godot_tried", None) == key:
+            return
+        self._godot_tried = key
+        if self.godot.state.startswith("помилка"):
+            self._append_log(f"Godot: {self.godot.state} — запускаю ще раз для етапу «{stage.title}»")
+            self.godot.revive()
+
     def _project_chosen(self, index: int):
         if index >= 0:
             self._open_project(self.project_combo.itemData(index) or self.project_combo.itemText(index))
@@ -1459,8 +1481,8 @@ class MainWindow(QMainWindow):
         from ..core import readiness
         from .readiness_dialog import COLORS
         self._readiness = rep
-        word = {readiness.GREEN: "Готово до якісної роботи", readiness.YELLOW: "Мінімум є — можна покращити",
-                readiness.RED: "Не готово до побудови гри"}[rep.level]
+        word = {readiness.GREEN: "Готово", readiness.YELLOW: "Можна покращити",
+                readiness.RED: "Не готово"}[rep.level]
         self.ready_button.setText(f"● {word}")
         self.ready_button.setStyleSheet(f"color: {COLORS[rep.level]}; font-weight: 600;")
 
@@ -1551,18 +1573,25 @@ class MainWindow(QMainWindow):
                                 + (f" · етап «{stage.title}»" if stage else "")
                                 + (f" · спроба {run.attempts + 1} з 3" if run.attempts else "")
                                 + self._live_html())
-        icons = {"ok": "✓", "fail": "×", "back": "↺", "human": "👤", "ai": "◆", "info": "·", "scope": "⚠"}
-        cols = {"ok": theme.OK, "fail": theme.ERR, "back": theme.WARN, "human": theme.BLUE, "scope": theme.WARN}
+        icons = {"ok": "✓", "fail": "×", "back": "↺", "human": "👤", "ai": "◆", "info": "·", "scope": "⚠", "warn": "⚠"}
+        cols = {"ok": theme.OK, "fail": theme.ERR, "back": theme.WARN, "human": theme.BLUE, "scope": theme.WARN, "warn": theme.WARN}
         lines = []
         for e in run.events[-7:]:
             col = cols.get(e.kind, theme.C["muted"])
             text = e.text.replace("<", "&lt;").split("\n")[0]
             lines.append(f"<span style='color:{col}'>{icons.get(e.kind, '·')}</span> "
                          f"<span style='color:{theme.C['muted']}'>р{e.version + 1}·к{e.lap}·{e.stage}</span> {text}")
-        ov.events.setText("<br>".join(lines) or "<span style='color:gray'>Натисніть «▶ Старт» — агент почне з «Задуму».</span>")
+        ov.events.setText("<br>".join(lines) or self._no_events_html())
         ov.decision.show_for(run, len(self.orc.feedback.new()) if self.orc.project else 0,
                              resume=not self.agent.busy and not self._resume_dismissed)
         self._maybe_design_gate(run)
+
+    def _no_events_html(self) -> str:
+        """Подій ще нема: або агент саме робить перший крок, або на нього ще не натискали «Старт»."""
+        stage = self.orc.corridor.current()
+        text = (f"Агент почав етап «{stage.title}». Перший результат з'явиться тут, щойно крок завершиться." if self.agent.busy and stage
+                else "Натисніть «▶ Старт» — агент почне з «Задуму».")
+        return f"<span style='color:gray'>{text}</span>"
 
     def _maybe_design_gate(self, run):
         """Чотири зупинки спливають самі (якщо увімкнено): Характеристика → Сценарій → Персонажі → Карта."""

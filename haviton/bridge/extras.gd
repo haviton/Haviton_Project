@@ -105,7 +105,7 @@ func speak(line: String, who: String = "") -> void:
 	## Озвучення голосом самої системи (Windows/macOS). Нема потрібної мови — тиша, текст на екрані лишається.
 	if game.autotest or line.strip_edges() in ["", "…"]:
 		return
-	if not ProjectSettings.get_setting("audio/general/text_to_speech", false) or not DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
+	if not ProjectSettings.get_setting_with_override("audio/general/text_to_speech") or not DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
 		return
 	var lang := "uk" if RegEx.create_from_string("[а-яіїєґА-ЯІЇЄҐ]").search(line) else "en"
 	var voices := DisplayServer.tts_get_voices_for_language(lang)
@@ -126,7 +126,7 @@ func speak(line: String, who: String = "") -> void:
 
 
 func hush() -> void:
-	if ProjectSettings.get_setting("audio/general/text_to_speech", false) and DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
+	if ProjectSettings.get_setting_with_override("audio/general/text_to_speech") and DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
 		DisplayServer.tts_stop()
 
 

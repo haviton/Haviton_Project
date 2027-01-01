@@ -2475,4 +2475,37 @@ with _tf.TemporaryDirectory() as _d:
     ok(not _pl.adjust_file(_r / "godot", 1, {"haze": 0.1}), "вибір людини агент не чіпає")
     ok(_as.confirmed(_r) and _as.save(_r, _as.recommended()) == 1 and _get()["fx"]["waves"] == 0.6, "усе дозволено — хвилі повернулися")
 
+# --- арени, клуби, зорельоти: складніші книги ---
+from haviton.core import places as _pz  # noqa: E402
+
+for _n, _in, _kd in (("Підпільна арена", True, "arena"), ("Підземна арена", True, "arena"), ("Арена під землею", True, "arena"), ("Ринг", True, "arena"),
+                     ("Нічний клуб", True, "modern"), ("Роздягальня бійців", True, "modern"), ("Ангар", True, "modern"), ("Зореліт", True, "space"),
+                     ("Палуба зорельота", True, "space"), ("Арена космічної станції", True, "space"), ("Камера в'язниці", True, "castle"), ("Підземна станція метро", True, None),
+                     ("Арена Колізею", False, None), ("Біля арени", False, None), ("Чужа планета", False, None), ("Стадіон", False, None), ("Підземелля замку", False, "cave"),
+                     ("Підземне озеро", False, "cave"), ("Палуба корабля", False, None), ("Дах хмарочоса", False, None), ("Хата діда", True, "house")):
+    ok(_pz.indoor({"place": _n}) is _in and (_kd is None or _pz.room_kind([{"place": _n}]) == _kd), f"місце: {_n}")
+_fight = [{"place": "Підпільна арена", "who": "Кай, Гром", "action": "Кай виходить на бій проти Грома"}]
+ok(_pz.duel(_fight) and "ПОЄДИНОК" in _pz.brief(True, _fight) and "не більше двох" not in _pz.brief(True, _fight), "поєдинок: суперник навпроти героя")
+ok(not _pz.duel([{"place": "Ліс", "action": "Колобок боїться вовка"}]) and "не більше двох" in _pz.brief(False, [{"place": "Ліс"}]), "звичайна сцена — без бою")
+for _n in ("Гладіатор", "Рефері", "Охоронець", "Прибулець", "Андроїд", "Боєць"):
+    ok(_cs.is_person({"name": _n}), f"людина: {_n}")
+ok(_cs.people_features({"name": "Капітан"}, world="space")["outfit"] == "space" and _cs.people_features({"name": "Капітан"}, world="sea")["outfit"] == "pirate", "капітан — за світом")
+ok(_cs.people_features({"name": "Охоронець"}, world="city")["outfit"] == "modern" and _cs.people_features({"name": "Лицар"}, world="city")["outfit"] == "knight", "охоронець — за світом")
+ok("hat" not in _cs.people_features({"name": "Кай"}, world="space", culture="", indoors=True) and _cs.people_features({"name": "Кай"}, world="space", culture="")["hat"] == "space_helmet", "шолом — лише надворі")
+
+from haviton.core import events as _evz  # noqa: E402
+
+_got = _evz.missing_things([{"name": "Дерев'яні балки"}, {"name": "Кам'яні стіни"}, {"name": "Срібна чаша"}], [{"id": "balka_1"}, {"id": "stina_pivnich"}])
+ok(_got == ["немає речі «Срібна чаша»"], f"звірка речей без хибних тривог: {_got}")
+
+from haviton.bridge import godot_files as _gfz  # noqa: E402
+
+with _tf.TemporaryDirectory() as _d:                 # голос Windows валив Godot на старті (код 3)
+    _g = _gfz.ensure_viewer(_P(_d) / "godot", "Нова")
+    _t = (_g / "project.godot").read_text("utf-8")
+    ok("text_to_speech=false" in _t and "text_to_speech.macos=true" in _t, "нова гра: голос системи у Windows вимкнено")
+    (_g / "project.godot").write_text(_t.replace(_gfz.TTS, "general/text_to_speech=true"), "utf-8")
+    _t = (_gfz.ensure_viewer(_g, "Нова") / "project.godot").read_text("utf-8")
+    ok("text_to_speech=true" not in _t and _t.count("text_to_speech=false") == 1, "давня гра: виправлено")
+
 print(f"ЯДРО OK: перевірок {checks}")

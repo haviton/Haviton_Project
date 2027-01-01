@@ -13,6 +13,9 @@ from .bg import run_bg
 from .scene_gate import SceneGateDialog
 
 
+ROLE = {"player": "герой", "boss": "головний суперник", "enemy": "суперник", "npc": "персонаж", "critter": "тварина"}
+
+
 class CharactersDialog(SceneGateDialog):
     def __init__(self, orc, agent, parent=None, log=None):
         self.agent = agent
@@ -49,7 +52,7 @@ class CharactersDialog(SceneGateDialog):
     def _fill_chars(self):
         self.chars.clear()
         for ch in char_edit.characters(self.orc.project.root) if self.orc.project else []:
-            it = QListWidgetItem(f"{ch['name']} · {ch['role']}")
+            it = QListWidgetItem(f"{ch['name']} · {ROLE.get(ch['role'], ch['role'])}")
             it.setData(256, ch)
             self.chars.addItem(it)
         if self.chars.count():
@@ -64,8 +67,8 @@ class CharactersDialog(SceneGateDialog):
         ch = item.data(256) if item else {}
         if not ch:
             return
-        bits = [x for x in (ch.get("shape"), ch.get("kind"), ch.get("color")) if x]
-        self.who.setText(f"<b>{ch['name']}</b> ({ch['role']})" + (f"<br>{', '.join(bits)}" if bits else ""))
+        bits = [x for x in (ch.get("kind"), ch.get("color")) if x]
+        self.who.setText(f"<b>{ch['name']}</b> ({ROLE.get(ch['role'], ch['role'])})" + (f"<br>{', '.join(bits)}" if bits else ""))
         self._show_one(ch["id"])
 
     def _show_one(self, oid: str):

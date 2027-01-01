@@ -134,10 +134,22 @@ def _latin(name: str) -> str:
     return "".join(_LATIN.get(c, c) for c in name.lower())
 
 
+_ADJ_WORD = re.compile(r".*(н|ов|ев|ськ|цьк)(ий|ій|а|я|е|є|і|их|ої)")
+
+
+def _noun(name: str) -> str:
+    """Головне слово назви латинкою: «Дерев'яні балки» → balk (у рівні це balka_1)."""
+    ws = re.findall(r"[\w'ʼ’]{3,}", name.lower())
+    while len(ws) > 1 and _ADJ_WORD.fullmatch(ws[0]):
+        ws = ws[1:]
+    return _latin(ws[0].replace("ʼ", "'").replace("’", "'"))[:4] if ws else ""
+
+
 def missing_things(entries: list[dict], objects: list[dict]) -> list[str]:
     """Речі й предмети з характеристики розділу, яких нема в жодному його рівні."""
     have = [" ".join(str(o.get(k) or "") for k in ("name", "item", "id", "asset")).replace("_", " ").replace("/", " ")
             for o in objects]
     return [f"немає речі «{e['name']}»" for e in entries
             if e.get("name") and not any(same(e["name"], h) or (e.get("en") and same(e["en"], h))
-                                               or _stem(_latin(e["name"]))[:6] in h.lower() for h in have)]
+                                               or _stem(_latin(e["name"]))[:6] in h.lower()
+                                               or (len(_noun(e["name"])) > 3 and re.search(r"\b" + re.escape(_noun(e["name"])), h.lower())) for h in have)]

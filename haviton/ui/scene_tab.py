@@ -129,7 +129,7 @@ class SceneTab(QWidget):
         if self.link.state in ("на зв'язку", "запуск…"):
             self.link.stop()
         else:
-            self.link.start()
+            self.link.revive()
 
     def _add(self):
         path = self.models.currentData()

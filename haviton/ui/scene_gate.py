@@ -100,7 +100,10 @@ class SceneGateDialog(QDialog):
             self._on_state(self.link.state)
             self._show_level()
         else:
-            self.status.setText("Godot не на зв'язку — натисніть «▶ Запустити Godot», щоб побачити сцену.")
+            if self.link is not None and self.link.state.startswith(("помилка", "зупинено")):
+                self.link.revive()               # без Godot тут нема на що дивитися — піднімаємо самі
+            self.status.setText(f"{self.link.state if self.link else 'Godot не на зв’язку'} — персонажів і сцену малює Godot, "
+                                "вони з'являться, щойно він вийде на зв'язок")
 
     def _show_level(self):
         if self.link is None or not self.orc.project:
@@ -117,7 +120,7 @@ class SceneGateDialog(QDialog):
         if self.link.state in ("на зв'язку", "запуск…"):
             self.link.stop()
         else:
-            self.link.start()
+            self.link.revive()
 
     def _send(self, cmd: dict):
         if self.link is not None:
@@ -151,7 +154,7 @@ class SceneGateDialog(QDialog):
             self.status.setText("● Godot на зв'язку")
             QTimer.singleShot(300, self._show_level)
         else:
-            self.status.setText(state)
+            self.status.setText(state + (". Персонажів і сцену малює Godot — без нього їх не видно" if state.startswith("помилка") else ""))
 
     def _on_message(self, msg: dict):
         if not self._alive or not isinstance(msg, dict):
