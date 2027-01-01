@@ -2576,4 +2576,51 @@ with _tf.TemporaryDirectory() as _d:
     ok("ринг" in _got and "ПРИМІЩЕННЯ" in _seen[0] and "як боксерська" in _seen[0] and "природа" not in _seen[0], "запит — про інтер'єр і побажання")
     ok("fight crowd" in _seen[1] and "помост із канатами" in _seen[2] and "12–18 речей" in _seen[2], "вебпошук потрапляє в план обстановки")
 
+# --- другий тунель: Unity ---
+import re as _reu  # noqa: E402
+
+from haviton.bridge import unity_project as _up  # noqa: E402
+from haviton.connectors import unity as _un  # noqa: E402
+from haviton.core.connector import Status as _Stu  # noqa: E402
+from haviton.core.workspace import GameProject as _GPu  # noqa: E402
+
+ok([_up.latin(x) for x in ("Рідне село", "Червона Шапочка: шлях!", "☺", "Їжак-2")] == ["ridne_selo", "chervona_shapochka_shliakh", "game", "izhak_2"], "назва папки Unity — латинкою")
+with _tf.TemporaryDirectory() as _d:
+    _g = _GPu.create(_d, "Проба")
+    ok(_g.engine == "godot", "стара й нова гра — на Godot, доки людина не вибрала інше")
+    _g.set_engine("unity")
+    ok(_GPu.create(_d, "Проба").engine == "unity" and _GPu.display_name(_d, _g.root.name) == "Проба", "вибір рушія зберігся, назва на місці")
+    _r = _up.create(_g.root, "Проба", "", _P(_d) / "u", "2022.3.61f1")
+    ok(not _r["ok"] and "Рівня ще немає" in _r["report"] and not (_P(_d) / "u").exists(), "без рівнів проєкт Unity не створюється")
+    (_g.root / "godot" / "haviton").mkdir(parents=True, exist_ok=True)
+    (_g.root / "godot" / "haviton" / "level.json").write_text('{"levels": [{"title": "А", "objects": []}]}', encoding="utf-8")
+    ok("Рушій Godot" in _up.create(_g.root, "Проба", "", _P(_d) / "u", "")["report"], "без генератора — зрозуміла порада")
+    _one = _P(_d) / "u" / "proba"
+    (_one / "Assets").mkdir(parents=True)
+    _up._remember(_g.root, _one)
+    _up._remember(_g.root, _P(_d) / "u" / "nema")
+    ok(_up.projects(_g.root) == [_one] and _up._free(_P(_d) / "u", "proba").name == "proba_2" and _g.engine == "unity", "наявний проєкт не переписується")
+    _ext = "Unity.app/Contents/MacOS/Unity" if sys.platform == "darwin" else "Editor/Unity.exe"
+    for _v in ("2022.3.9f1", "2022.3.61f1", "6000.0.5f1", "2021.3.1f1"):
+        _f = _P(_d) / "ed" / _v / _ext
+        _f.parent.mkdir(parents=True)
+        _f.write_text("", encoding="utf-8")
+    _es = [_un.version_of(x) for x in _un.editors([_P(_d) / "ed"])]
+    ok(_es == ["6000.0.5f1", "2022.3.61f1", "2022.3.9f1", "2021.3.1f1"], f"редактори Unity — найновіший перший: {_es}")
+    _u = _un.UnityConnector()
+    _u.values["unity_path"] = str(_P(_d) / "ed" / "2022.3.61f1" / _ext)
+    ok(_u.check().status == _Stu.READY and _u.version() == "2022.3.61f1" and not _u.enabled and not _u.core, "роз'єм Unity: готовий, але не обов'язковий")
+    _u.values["unity_path"] = str(_P(_d) / "ed" / "2021.3.1f1" / _ext)
+    ok(_u.check().status == _Stu.ERROR and "застара" in _u.check().message, "стара Unity — пояснення")
+_hvu = _up.TEMPLATE / "Assets" / "Haviton"
+_gdx = (_up.TEMPLATE / "export_unity.gd").read_text(encoding="utf-8")
+_csb = (_hvu / "Editor" / "HvBuild.cs").read_text(encoding="utf-8")
+_kinds = set(_reu.findall(r'"kind": "(\w+)"', _gdx))
+ok(_kinds >= {"ground", "grass", "leaf", "stuff", "figure", "glow", "water", "plain"} and all(f'case "{k}"' in _csb for k in _kinds - {"plain"}), f"Unity знає всі матеріали генератора: {_kinds}")
+_need = set(_reu.findall(r'"(Haviton/\w+)"', _csb))
+_have = set(_reu.findall(r'Shader "(Haviton/\w+)"', "".join(f.read_text(encoding="utf-8") for f in (_hvu / "Shaders").glob("*.shader"))))
+ok(_need <= _have, f"шейдери на місці: {_need - _have}")
+ok(all(f"class {f.stem}" in f.read_text(encoding="utf-8") for f in (_hvu / "Scripts").glob("*.cs")), "назва файла C# = назва компонента")
+ok(all(t in (_up.HERE / "world.gd").read_text(encoding="utf-8") for t in ("GROUND_SHADER", "GRASS_SHADER", "LEAF_SHADER", "STUFF_SHADER")) and "postprocessing" in _up._manifest(), "генератор і переносник говорять однаковими назвами")
+
 print(f"ЯДРО OK: перевірок {checks}")

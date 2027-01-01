@@ -29,6 +29,7 @@ from . import theme
 from ..bridge.link import GodotLink
 from .agent_runner import AgentRunner
 from .build_runner import BuildRunner
+from .unity_runner import UnityRunner
 from .catalog_dialog import CatalogDialog
 from .chat_panel import ChatPanel
 from .library_dialog import LibraryDialog
@@ -131,6 +132,7 @@ class MainWindow(QMainWindow):
         self.orc.godot_link = self.godot
         self.agent = AgentRunner(self.orc, self)
         self.builder = BuildRunner(self.orc, self)
+        self.unity = UnityRunner(self.orc, self)
 
         self._build_toolbar()
         self._build_center()
@@ -188,6 +190,12 @@ class MainWindow(QMainWindow):
         self.btn_version.setToolTip("Зберегти версію гри (Git)")
         self.btn_version.clicked.connect(self.save_version)
         tb.addWidget(self.btn_version)
+        self.btn_unity = QToolButton()
+        self.btn_unity.setText("◧ Відкрити в Unity")
+        self.btn_unity.setToolTip("Підготувати з цієї гри проєкт Unity й відкрити його")
+        self.btn_unity.clicked.connect(self.open_unity)
+        self.act_unity_tb = tb.addWidget(self.btn_unity)
+        self.act_unity_tb.setVisible(False)
 
         tb.addWidget(self._spacer())
         self.btn_play = QToolButton()
@@ -334,6 +342,8 @@ class MainWindow(QMainWindow):
         self.builder.line.connect(self.godot_log.appendPlainText)
         self.builder.line.connect(self.agent_log.appendPlainText)
         self.builder.finished.connect(self._build_finished)
+        self.unity.line.connect(self._append_log)
+        self.unity.finished.connect(self._unity_done)
         from .build_dialog import BuildDialog
         self.build_dialog = BuildDialog(self)
         self.builder.line.connect(self.build_dialog.add_line)
@@ -386,6 +396,19 @@ class MainWindow(QMainWindow):
         act(game, "Нова гра…", self._new_project, "Ctrl+N")
         act(game, "🗑 Видалити гру…", self.delete_games)
         act(game, "✨ Демо нових можливостей (без ШІ)", self.open_demo)
+        from PySide6.QtGui import QActionGroup
+        from ..core.workspace import ENGINES
+        self.engine_menu = game.addMenu("Рушій гри")
+        self._engine_actions = {}
+        engines = QActionGroup(self)
+        for key, title in ENGINES.items():
+            a = QAction(title, self, checkable=True)
+            a.triggered.connect(lambda _=False, k=key: self.set_engine(k))
+            engines.addAction(a)
+            self.engine_menu.addAction(a)
+            self._engine_actions[key] = a
+        self.engine_menu.addSeparator()
+        act(self.engine_menu, "◧ Відкрити гру в Unity…", self.open_unity, "Ctrl+U")
         game.addSeparator()
         act(game, "Джерела задуму…", self._open_sources, "Ctrl+D")
         act(game, "Паспорт гри…", self._open_passport, "Ctrl+P")
@@ -395,7 +418,6 @@ class MainWindow(QMainWindow):
         act(game, "Бібліотека ресурсів…", lambda: self.open_library("polyhaven"), "Ctrl+L")
         res_menu = game.addMenu("🎨 Ресурси гри (текстури, моделі, музика)")
         self._res_mode_actions = {}
-        from PySide6.QtGui import QActionGroup
         group = QActionGroup(self)
         from ..core import resources as _res
         for key, title in _res.MODES.items():
@@ -542,6 +564,8 @@ class MainWindow(QMainWindow):
             busy.append("агент працює над кроком (запит до ШІ вже оплачується)")
         if self.builder.busy:
             busy.append("збирається гра")
+        if self.unity.busy:
+            busy.append("гра переноситься в Unity")
         if busy and not getattr(self, "_force_close", False):
             box = QMessageBox(QMessageBox.Warning, APP_NAME,
                               "Зараз " + " і ".join(busy) + ".\n\nЯкщо закрити, поточний крок буде перервано, "
@@ -585,6 +609,12 @@ class MainWindow(QMainWindow):
             self.project_combo.setCurrentIndex(self.project_combo.findData(orc.project.root.name))
         self.project_combo.blockSignals(False)
 
+        engine = orc.project.engine if has_project else ""
+        self.act_unity_tb.setVisible(engine == "unity")
+        self.btn_unity.setEnabled(not self.unity.busy)
+        self.engine_menu.setEnabled(has_project)
+        for key, a in self._engine_actions.items():
+            a.setChecked(key == (engine or "godot"))
         godot = orc.connector("godot").check()
         ai = orc.connector("ai_model")
         ai_check = ai.check()
@@ -1003,6 +1033,8 @@ class MainWindow(QMainWindow):
             return "агент працює над кроком"
         if self.builder.busy:
             return "збирається гра"
+        if self.unity.busy:
+            return "гра переноситься в Unity"
         return ""
 
     def open_versions(self):
@@ -1258,9 +1290,104 @@ class MainWindow(QMainWindow):
         self.log_view.appendPlainText(text)
 
     def _new_project(self):
-        name, ok = QInputDialog.getText(self, "Нова гра", "Назва гри:")
-        if ok and name.strip():
-            self._open_project(name.strip())
+        from .new_game_dialog import NewGameDialog
+        busy = self._busy_reason()
+        if busy:
+            QMessageBox.information(self, APP_NAME, f"Зараз {busy} — нову гру можна створити після цього.")
+            return
+        dlg = NewGameDialog(self.orc, self, self._edit_connector_id)
+        if not dlg.exec() or not dlg.name.text().strip():
+            return
+        self._new_engine = dlg.engine()
+        try:
+            self._open_project(dlg.name.text().strip())
+        finally:
+            self._new_engine = ""
+
+    # ---------------------------------------------------------------- рушій гри: Godot або Unity
+    def set_engine(self, engine: str) -> None:
+        """Людина вибрала рушій у меню. Самі рівні не змінюються: вхідні дані в обох тунелів спільні."""
+        p = self.orc.project
+        if not p or p.engine == engine:
+            self.refresh_all()
+            return
+        unity = self.orc.connector("unity")
+        if engine == "unity" and unity.check().status != Status.READY:
+            QMessageBox.information(self, APP_NAME, f"Спершу підключіть роз'єм «{unity.name}»: {unity.check().message}.")
+            self._edit_connector_id("unity")
+            if unity.check().status != Status.READY:
+                self.refresh_all()
+                return
+        p.set_engine(engine)
+        self._after_engine()
+        self.refresh_all()
+
+    def _after_engine(self) -> None:
+        engine = self.orc.project.engine
+        if engine == "unity" and not self.orc.connector("unity").enabled:
+            self.orc.connector("unity").set_enabled(True)
+            self.orc.save_settings()
+        if self.orc.passport is not None and self.orc.passport.values.get("engine"):
+            self.orc.save_passport(self.orc.passport)
+        from ..core.workspace import ENGINES
+        text = f"Рушій гри: {ENGINES[engine]}"
+        self._append_log(("◧ " if engine == "unity" else "🎮 ") + text)
+        self.statusBar().showMessage(text, 6000)
+
+    def open_unity(self) -> None:
+        """Готує проєкт Unity з гри й відкриває його. Наявні проєкти (з ручними правками) не чіпає."""
+        if not self.orc.project:
+            QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
+            return
+        busy = self._busy_reason()
+        if busy:
+            QMessageBox.information(self, APP_NAME, f"Зараз {busy}. Відкрити в Unity можна після цього.")
+            return
+        unity = self.orc.connector("unity")
+        r = unity.check()
+        if r.status != Status.READY:
+            QMessageBox.information(self, APP_NAME, f"Роз'єм «{unity.name}»: {r.message}.")
+            self._edit_connector_id("unity")
+            if unity.check().status != Status.READY:
+                return
+        from ..bridge import unity_project
+        old = unity_project.projects(self.orc.project.root)
+        if old:
+            box = QMessageBox(QMessageBox.Question, APP_NAME, "Проєкт Unity цієї гри вже є:\n" + str(old[0])
+                              + "\n\nВідкрити його чи зробити новий з теперішньої гри? Старий лишиться на місці.", parent=self)
+            b_open = box.addButton("Відкрити цей", QMessageBox.AcceptRole)
+            b_new = box.addButton("Зробити новий", QMessageBox.ActionRole)
+            box.addButton("Скасувати", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is b_open:
+                self._launch_unity(str(old[0]))
+                return
+            if box.clickedButton() is not b_new:
+                return
+        self._append_log("◧ Готую проєкт Unity: світ гри переноситься у форми, які читає Unity…")
+        self.statusBar().showMessage("◧ Готую проєкт Unity…")
+        if self.unity.start():
+            self.refresh_all()
+
+    def _unity_done(self, res: dict) -> None:
+        self.orc.corridor.log("ok" if res.get("ok") else "fail", "◧ " + res.get("report", ""))
+        self.statusBar().showMessage(res.get("report", ""), 12000)
+        if res.get("ok"):
+            self._launch_unity(res["folder"])
+        else:
+            QMessageBox.warning(self, APP_NAME, res.get("report", ""))
+        self.refresh_all()
+
+    def _launch_unity(self, folder: str) -> None:
+        try:
+            self.orc.connector("unity").launch(folder)
+        except OSError as exc:
+            QMessageBox.warning(self, APP_NAME, f"Не вдалося запустити Unity: {exc}\n\nПроєкт тут:\n{folder}")
+            return
+        self._append_log(f"◧ Відкриваю в Unity: {folder}")
+        QMessageBox.information(self, APP_NAME, "Unity відкривається. Перше відкриття триває кілька хвилин, потрібен інтернет.\n\n"
+                                "Рівні складуться самі. Тоді натисніть Play. Меню «Haviton» у Unity: скласти рівні наново, "
+                                "зібрати гру (.exe).\n\nПапка проєкту:\n" + folder)
 
     def open_demo(self):
         """Готова маленька гра з усіма новинками — перевірити без генерації й витрат."""
@@ -1331,6 +1458,9 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, APP_NAME, f"Не вдалося створити папку гри:\n{exc}")
             return
+        if getattr(self, "_new_engine", "") == "unity" and self.orc.project.engine != "unity":
+            self.orc.project.set_engine("unity")
+            self._after_engine()
         if self.godot.state != "зупинено":
             self.godot.stop()
         if self.game_link.state != "зупинено":
@@ -1849,6 +1979,13 @@ class MainWindow(QMainWindow):
     def build_game(self):
         if not self.orc.project:
             QMessageBox.information(self, APP_NAME, "Спершу створіть або відкрийте гру.")
+            return
+        if self.unity.busy:
+            self.statusBar().showMessage("◧ Гра саме переноситься в Unity — зберіть її за хвилину", 6000)
+            return
+        if self.orc.project.engine == "unity" and not getattr(self, "_quiet_build", False) and QMessageBox.question(
+                self, APP_NAME, "Рушій цієї гри — Unity. Її .exe збирає сама Unity: «◧ Відкрити в Unity», тоді в Unity меню "
+                "«Haviton → Зібрати гру (.exe)».\n\nЗібрати зараз версію на Godot?") != QMessageBox.Yes:
             return
         stage = self.agent.run.current() if self.agent.busy else None
         if stage is not None and stage.id == "build":

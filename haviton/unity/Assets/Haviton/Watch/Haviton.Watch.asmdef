@@ -1,0 +1,7 @@
+{
+  "name": "Haviton.Watch",
+  "rootNamespace": "Haviton",
+  "references": [],
+  "includePlatforms": ["Editor"],
+  "autoReferenced": false
+}

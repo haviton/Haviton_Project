@@ -9,6 +9,7 @@ from .free_libs import free_library_connectors
 from .library import FreesoundConnector, PolyHavenConnector
 from .makers import maker_connectors
 from .storage import StorageConnector
+from .unity import UnityConnector
 from .versions import GitConnector
 
 
@@ -16,6 +17,7 @@ def default_connectors():
     return [
         AIModelConnector(),
         GodotConnector(),
+        UnityConnector(),
         StorageConnector(),
         PolyHavenConnector(),
         FreesoundConnector(),

@@ -142,6 +142,14 @@ def _godot(orc) -> Item:
                 "Встановіть Godot 4 (godotengine.org) і вкажіть шлях у роз'ємі Godot", "godot")
 
 
+def _unity(orc) -> Item:
+    r = orc.connector("unity").check()
+    if r.status == Status.READY:
+        return Item(GREEN, "Рушій Unity", r.message)
+    return Item(YELLOW, "Рушій Unity", f"{r.message} — рівні будуються, але відкрити гру в Unity не вийде",
+                "Встановіть Unity через Unity Hub, увійдіть там у свій акаунт і перевірте роз'єм Unity", "unity")
+
+
 def _storage(orc) -> tuple[Item, Item | None]:
     s = orc.connector("storage")
     r = s.check()
@@ -265,6 +273,8 @@ def assess(orc) -> Report:
     rep = Report()
     rep.items.append(_ai(orc))
     rep.items.append(_godot(orc))
+    if getattr(getattr(orc, "project", None), "engine", "") == "unity":
+        rep.items.append(_unity(orc))
     store, disk = _storage(orc)
     rep.items.append(store)
     if disk:

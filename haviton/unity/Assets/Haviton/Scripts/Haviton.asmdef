@@ -1,0 +1,7 @@
+{
+  "name": "Haviton",
+  "rootNamespace": "Haviton",
+  "references": ["Unity.Postprocessing.Runtime"],
+  "autoReferenced": true,
+  "versionDefines": [{"name": "com.unity.postprocessing", "expression": "3.0.0", "define": "HAVITON_PP"}]
+}

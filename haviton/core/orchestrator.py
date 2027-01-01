@@ -198,7 +198,7 @@ class Orchestrator:
     def auto_values(self) -> dict[str, str]:
         ai = self.connector("ai_model")
         return {
-            "engine": "Godot 4",
+            "engine": "Unity" if self.project and self.project.engine == "unity" else "Godot 4",
             "platform": "Windows 64-bit",
             "ai_model": f"{ai.value('provider')} · {ai.value('model')}",
             "budget": ai.value("budget_usd"),
@@ -224,6 +224,14 @@ class Orchestrator:
             "made_with": "Haviton",
             "camera": (v.get("camera") or "").strip(),          # вид з паспорта: від першої особи, згори…
         }
+
+    def unity_project(self, log=lambda _t: None) -> dict:
+        """Готує проєкт Unity з поточної гри (нова папка; наявні проєкти не чіпає)."""
+        from ..bridge import unity_project
+        u = self.connector("unity")
+        self.write_game_info()
+        return unity_project.create(self.project.root, self.game_info()["title"], self.connector("godot").value("godot_path"),
+                                    u.projects_dir(), u.version(), log)
 
     def write_game_info(self) -> None:
         """Переносить дані власника в гру (godot/haviton/game_info.json) — гра читає їх під час запуску."""

@@ -1,0 +1,8 @@
+{
+  "name": "Haviton.Editor",
+  "rootNamespace": "Haviton",
+  "references": ["Haviton", "Unity.Postprocessing.Runtime"],
+  "includePlatforms": ["Editor"],
+  "autoReferenced": true,
+  "versionDefines": [{"name": "com.unity.postprocessing", "expression": "3.0.0", "define": "HAVITON_PP"}]
+}

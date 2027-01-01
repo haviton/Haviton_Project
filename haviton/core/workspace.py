@@ -8,6 +8,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import safe_io
+
+ENGINES = {"godot": "Godot", "unity": "Unity"}      # два тунелі; у гри завжди вибрано один
 SUBFOLDERS = ["design", "godot", "assets/models", "assets/sounds", "assets/textures", "builds", "logs"]
 
 
@@ -61,6 +64,22 @@ class GameProject:
             return meta.get("name") or folder_name
         except (OSError, ValueError):
             return folder_name
+
+    @property
+    def engine(self) -> str:
+        """Рушій гри: godot або unity. Працює одне з двох; у старих ігор — godot."""
+        meta, _n = safe_io.read_json(self.root / "haviton.json", default=None)
+        value = (meta or {}).get("engine") if isinstance(meta, dict) else ""
+        return value if value in ENGINES else "godot"
+
+    def set_engine(self, engine: str) -> None:
+        if engine not in ENGINES:
+            raise ValueError(engine)
+        path = self.root / "haviton.json"
+        meta, _n = safe_io.read_json(path, default=None)
+        meta = meta if isinstance(meta, dict) else {}
+        meta["engine"] = engine
+        safe_io.write_json(path, meta, backup=True)
 
     def log(self, text: str) -> None:
         stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
