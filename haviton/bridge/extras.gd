@@ -320,7 +320,7 @@ func steer(who: Dictionary, from: Vector3, to: Vector3) -> Vector3:
 	direct = direct.normalized()
 	if _grid == null:
 		return direct
-	var now := Time.get_ticks_msec()
+	var now := Engine.get_physics_frames() * 1000 / Engine.physics_ticks_per_second + 1000      # час гри: на повільному планшеті — той самий
 	if now - int(who.get("path_at", 0)) > 300:
 		var a := Vector2i((Vector2(from.x, from.z) / CELL).round())
 		var b := Vector2i((Vector2(to.x, to.z) / CELL).round())

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
@@ -15,6 +17,20 @@ KEYS = {
     Qt.Key_F: "interact", Qt.Key_J: "attack", Qt.Key_K: "attack", Qt.Key_I: "inventory", Qt.Key_Tab: "inventory",
     Qt.Key_M: "map",
 }
+# та сама клавіша в українській (і російській) розкладці: Qt віддає літеру, а не місце клавіші, тож J ставала «О» і мовчала
+CYRILLIC = dict(zip("ЙЦУКЕНГШЩЗФІЫВАПРОЛДЯЧСМИТЬ", "QWERTYUIOPASSDFGHJKLZXCVBNM", strict=True))
+
+
+def key_of(e) -> int:
+    """Клавіша за її місцем на клавіатурі — у будь-якій розкладці."""
+    k = int(e.key())
+    if 0x400 <= k < 0x530:
+        return ord(CYRILLIC.get(chr(k).upper(), " "))
+    if k > 127 and k < 0x01000000 and sys.platform == "win32" and 0x41 <= e.nativeVirtualKey() <= 0x5A:
+        return e.nativeVirtualKey()                 # інші розкладки: код клавіші Windows збігається з латинською літерою
+    return k
+
+
 SCREENS = {"menu": "головне меню", "pause": "пауза", "settings": "налаштування", "credits": "титри",
            "levels": "вибір рівня", "keys": "клавіші", "feedback": "відгук", "thanks": "відгук надіслано",
            "dialog": "розмова · Enter — далі", "inventory": "предмети й завдання", "chapter": "новий розділ"}
@@ -43,7 +59,15 @@ class GamePlayView(SceneView):
         self.send_size()
 
     def mousePressEvent(self, e):
+        if self.hasFocus() and e.button() == Qt.LeftButton and not self.text_mode:      # перший клік — увійти в гру, далі — удар
+            self._down.add("attack")
+            self.link.key("attack", True)
         self.setFocus()
+
+    def mouseReleaseEvent(self, e):
+        if "attack" in self._down:
+            self._down.discard("attack")
+            self.link.key("attack", False)
 
     def mouseMoveEvent(self, e):
         pass
@@ -62,10 +86,10 @@ class GamePlayView(SceneView):
             return
         if e.isAutoRepeat():
             return
-        if e.key() == Qt.Key_R:
+        if key_of(e) == Qt.Key_R:
             self.link.restart_level()
             return
-        action = KEYS.get(e.key())
+        action = KEYS.get(key_of(e))
         if action:
             self._down.add(action)
             self.link.key(action, True)
@@ -75,7 +99,7 @@ class GamePlayView(SceneView):
     def keyReleaseEvent(self, e):
         if e.isAutoRepeat():
             return
-        action = KEYS.get(e.key())
+        action = KEYS.get(key_of(e))
         if action:
             self._down.discard(action)
             self.link.key(action, False)
@@ -132,7 +156,7 @@ class GameTab(QWidget):
         il = QHBoxLayout(info)
         il.setContentsMargins(10, 0, 10, 5)
         il.setSpacing(12)
-        hint = QLabel("Клацніть по картинці гри, тоді: стрілки й Enter — меню; W/S — вперед і назад, A/D чи стрілки — поворот, пробіл — стрибок, "
+        hint = QLabel("Клацніть по картинці гри, тоді: стрілки й Enter — меню; W/S — вперед і назад, A/D чи стрілки — поворот, J чи клік — удар, F — поговорити, пробіл — стрибок, "
                       "Q/E — камера, R — заново, Esc — пауза")
         hint.setObjectName("muted")
         for lab in (self.state, hint):

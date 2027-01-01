@@ -135,7 +135,9 @@ const EN_PREFIX := {
 	"Предмети: ": "Items: ",
 	"Завдання: ": "Quest: ",
 	"F / X — поговорити: ": "F / X — talk to ",
-	"Вас схопив ": "Caught by ",
+	"Вас дістав ворог!": "An enemy got you!",
+	"J — удар": "J — attack",
+	"J чи клік — удар · суперник замахнувся — відійдіть": "J or click — attack · when the foe winds up, step back",
 	"Відгук збережено у файлі:": "Feedback saved to file:",
 	"Монети: ": "Coins: "
 }
@@ -147,6 +149,7 @@ const EN_SUBS := [
 	[" пройдено!", " complete!"],
 	["Усі права захищено.", "All rights reserved."],
 	["бос!", "the boss!"],
+	[" влучив", " hits you"],
 	["ворог!", "an enemy!"],
 	["Боса «", "Boss «"],
 	["» переможено!", "» defeated!"],
@@ -937,7 +940,7 @@ func _build_level() -> bool:
 				enemies.append({"node": area, "a": pos, "b": b, "t": randf(), "speed": float(o.get("speed", 0.35)),
 					"chase": str(o.get("behavior", "patrol")) == "chase", "sight": clampf(float(o.get("sight", 6.0)), 1.0, 30.0),
 					"mode": "patrol", "lost": 0.0, "alert": alert, "home": pos, "boss": is_boss,
-					"hp": clampi(int(o.get("hp", 5 if is_boss else 1)), 1, 50), "max_hp": clampi(int(o.get("hp", 5 if is_boss else 1)), 1, 50),
+					"hp": _fair_hp(o, is_boss), "max_hp": _fair_hp(o, is_boss), "act": "", "act_t": 1.5, "broken": 0,
 					"name": str(o.get("name", "Бос" if is_boss else "Ворог"))})
 				node = area
 				_register_rig(evis, area, "enemy")
@@ -1551,6 +1554,16 @@ func _animate_rigs(delta: float) -> void:
 			if r["kind"] == "player" and is_instance_valid(r["rig"]) and r["rig"].has_meta("arm_r"):
 				var arm: Node3D = r["rig"].get_meta("arm_r")
 				arm.rotation.x = -2.4 * (_swing / 0.25)
+	for e in enemies:                     # бос: рука піднімається на замаху й падає з ударом
+		if not e["boss"] or not str(e["act"]) in ["wind", "rest"]:
+			continue
+		for r in rigs:
+			if is_same(r["body"], e["node"]) and is_instance_valid(r["rig"]) and r["rig"].has_meta("arm_r"):
+				var hand: Node3D = r["rig"].get_meta("arm_r")
+				if str(e["act"]) == "wind":
+					hand.rotation.x = lerpf(hand.rotation.x, -2.7, minf(9.0 * delta, 1.0))
+				elif float(e["act_t"]) > 1.0:
+					hand.rotation.x = -0.9
 
 
 class Late extends Node:
@@ -2070,6 +2083,9 @@ func _update_near_npc() -> void:
 		if d < best_d:
 			best_d = d
 			best = n
+	for e in enemies:
+		if e["boss"] and e["mode"] == "duel":      # посеред бою не до розмов
+			best = {}
 	if best != _near_npc:
 		_near_npc = best
 		if hint:
@@ -2604,9 +2620,65 @@ func _fall() -> void:
 		_hurt("Ви впали!", player.global_position, true)
 
 
+func _fair_hp(o: Dictionary, boss: bool) -> int:
+	## Здоров'я суперника посильне: бос витримує щонайбільше два удари на кожне серце героя.
+	var hp := clampi(int(o.get("hp", 5 if boss else 1)), 1, 50)
+	return mini(hp, maxi(3, clampi(int(level_doc.get("hearts", 3)), 1, 10) * 2)) if boss else hp
+
+
+func _duel(e: Dictionary, n: Area3D, delta: float) -> void:
+	## Поєдинок із босом: підходить → замахується (можна відійти) → б'є → на мить відкритий (бийте!).
+	var to: Vector3 = player.global_position - n.global_position
+	to.y = 0.0
+	var d := to.length()
+	e["act_t"] = float(e["act_t"]) - delta
+	var left: float = e["act_t"]
+	var mark: Label3D = e["alert"]
+	match str(e["act"]):
+		"wind":
+			if left <= 0.0:
+				e["act"] = "rest"
+				e["act_t"] = 1.3
+				play_sound("jump", 0.7)
+				if d < 1.95 and (e.get("aim", to) as Vector3).dot(to.normalized()) > 0.35:      # б'є туди, куди замахнувся: можна обійти збоку
+					_hurt("%s влучив" % str(e["name"]), n.global_position, false)
+		"rest":
+			if left <= 0.0:
+				e["act"] = ""
+				e["act_t"] = 0.0
+		_:
+			if left > 0.0:                    # на початку бою герой має мить роздивитися
+				pass
+			elif d < 1.6:
+				e["act"] = "wind"
+				e["aim"] = to.normalized()
+				e["act_t"] = 0.9
+			else:
+				n.position += extras.steer(e, n.position, player.global_position) * 2.3 * delta
+	if d < 1.0 and d > 0.01:                 # не заходить у героя
+		n.position -= to.normalized() * (1.0 - d)
+	mark.text = "!" if str(e["act"]) == "wind" else (T("J — удар") if str(e["act"]) == "rest" or d < 3.0 else "")
+	mark.font_size = 120 if str(e["act"]) == "wind" else 56
+	mark.modulate = Color(1, 0.3, 0.2) if str(e["act"]) == "wind" else Color(1, 0.95, 0.6)
+	mark.visible = mark.text != ""
+
+
+func _face_foe() -> void:
+	## Удар сам повертає героя до найближчого суперника: цілитися клавішами повороту важко.
+	var best := 3.2
+	for e in enemies:
+		if is_instance_valid(e["node"]):
+			var d: Vector3 = (e["node"] as Node3D).global_position - player.global_position
+			d.y = 0.0
+			if d.length() < best and d.length() > 0.05:
+				best = d.length()
+				player.rotation.y = atan2(-d.x, -d.z)
+
+
 func _attack() -> void:
 	if _attack_cd > 0.0 or player == null:
 		return
+	_face_foe()
 	_attack_cd = 0.45
 	_swing = 0.25
 	play_sound("jump", 1.7)
@@ -2630,6 +2702,13 @@ func _damage_enemy(e: Dictionary, dir: Vector3) -> void:
 	e["hp"] = int(e["hp"]) - 1
 	play_sound("hit", 1.3)
 	n.position += dir * (0.6 if e["boss"] else 1.2)
+	if e["boss"]:                          # влучний удар збиває замах, але не тричі поспіль
+		if str(e["act"]) == "wind" and int(e["broken"]) < 2:
+			e["act"] = "rest"
+			e["act_t"] = 0.6
+			e["broken"] = int(e["broken"]) + 1
+		elif str(e["act"]) == "wind":
+			e["broken"] = 0
 	if e["chase"]:
 		e["mode"] = "chase"
 	var tw := create_tween()             # спалах: ворог на мить стискається
@@ -2804,8 +2883,18 @@ func _physics_process(delta: float) -> void:
 		if not is_instance_valid(e["node"]):
 			continue
 		var n: Area3D = e["node"]
+		if e["boss"] and e["chase"] and player:
+			if e["mode"] != "duel" and (_sees(n, float(e["sight"])) or n.global_position.distance_to(player.global_position) < 8.0):
+				e["mode"] = "duel"
+				play_sound("hit", 1.5)
+				_hint("J чи клік — удар · суперник замахнувся — відійдіть", 4.0)
+			if e["mode"] == "duel":
+				_duel(e, n, delta)
+			else:
+				_patrol(e, n, delta)
+			continue
 		if player and n.overlaps_body(player):          # ворог дістав героя — мінус серце
-			_hurt("Вас схопив " + ("бос!" if e["boss"] else "ворог!"), n.global_position, false)
+			_hurt("Вас дістав ворог!", n.global_position, false)
 		if e["chase"] and player:            # розумний вартовий: бачить героя — женеться, загубив — повертається
 			if _sees(n, float(e["sight"])):
 				if e["mode"] != "chase":
