@@ -238,6 +238,13 @@ func _ready():
 		print("HAVITON_EXPORT_FAIL у рівні немає героя")
 		get_tree().quit(3)
 		return
+	if not write(gm):
+		get_tree().quit(4)
+		return
+	get_tree().quit()
+
+
+func write(gm) -> bool:
 	if gm.player_vis: gm.player_vis.visible = true
 	var room := {}
 	if not gm.house.is_empty():                            # хата: у файл ідуть усі стіни, стеля й дах
@@ -249,8 +256,7 @@ func _ready():
 	walk(gm, -1, gm)
 	if blind:
 		print("HAVITON_EXPORT_FAIL Godot запустився без відеокарти — ліс і траву не перенести")
-		get_tree().quit(4)
-		return
+		return false
 	var env: Environment
 	var sun: DirectionalLight3D
 	for c in gm.get_children():
@@ -266,10 +272,13 @@ func _ready():
 		var im: Image = sky.panorama.get_image()
 		if im.is_compressed(): im.decompress()
 		if im.get_width() > 2048: im.resize(2048, 1024)
-		for y in im.get_height():
-			for x in im.get_width(): im.set_pixel(x, y, im.get_pixel(x, y).linear_to_srgb().clamp())
-		im.convert(Image.FORMAT_RGB8)
-		im.save_png(OUT + "panorama.png")
+		if im.has_method("save_panorama"):                       # без Godot
+			im.save_panorama(OUT + "panorama.png")
+		else:
+			for y in im.get_height():
+				for x in im.get_width(): im.set_pixel(x, y, im.get_pixel(x, y).linear_to_srgb().clamp())
+			im.convert(Image.FORMAT_RGB8)
+			im.save_png(OUT + "panorama.png")
 		s["pano"] = "panorama"
 	var cs: CollisionShape3D
 	for c in gm.player.get_children():
@@ -282,4 +291,4 @@ func _ready():
 	f.store_buffer(blob.data_array)
 	f.close()
 	print("HAVITON_EXPORT_OK meshes=%d mats=%d nodes=%d insts=%d cols=%d" % [meshes.size(), mats.size(), nodes.size(), insts.size(), cols.size()])
-	get_tree().quit()
+	return true

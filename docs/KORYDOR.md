@@ -51,6 +51,9 @@
 ## Два рушії: Godot і Unity
 - Рушій записано в `haviton.json` гри (`engine`), завжди один; міняє його лише людина (меню «Гра → Рушій гри»).
 - Спільне: задум, дизайн, будівництво, перевірка, `godot/haviton/level.json` і генератор світу (world.gd).
-- Тунель Unity: `haviton/unity/export_unity.gd` переносить збудований рівень у `world.json + world.bytes`, `bridge/unity_project.py` складає проєкт, `HvBuild.cs` у Unity робить сцени.
+- Тунель Unity НЕ запускає Godot. `haviton/worldgen` виконує ті самі `bridge/*.gd` усередині станції: `gdscript.py` перекладає їх на Python, `engine.py` дає вектори, вузли, сітки, шум і випадкові числа (ті самі, що в Godot), `gltf.py` читає моделі з роз'ємів.
+- Далі `haviton/unity/export_unity.gd` (так само перекладений) пише `world.json + world.bytes`, `bridge/unity_project.py` складає проєкт, `HvBuild.cs` у Unity робить сцени.
+- Новий клас чи метод Godot у генераторі → додати його в `worldgen/engine.py`; тест складає два рівні й упаде, якщо чогось бракує.
+- Етапи «Будівництво» й «Перевірка» для Unity не вимагають Godot (`Orchestrator.stage_needs`). Якщо Godot є, він лишається помічником: бот, знімки, жива сцена.
 - Новий матеріал чи вузол у генераторі → додати його в `export_unity.gd` і `HvBuild.cs` (тест звіряє назви).
 - Координати: вісь Z у Unity має інший знак, порядок вершин той самий.

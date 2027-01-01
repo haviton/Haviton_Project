@@ -2590,11 +2590,12 @@ with _tf.TemporaryDirectory() as _d:
     ok(_g.engine == "godot", "стара й нова гра — на Godot, доки людина не вибрала інше")
     _g.set_engine("unity")
     ok(_GPu.create(_d, "Проба").engine == "unity" and _GPu.display_name(_d, _g.root.name) == "Проба", "вибір рушія зберігся, назва на місці")
-    _r = _up.create(_g.root, "Проба", "", _P(_d) / "u", "2022.3.61f1")
+    _r = _up.create(_g.root, "Проба", _P(_d) / "u", "2022.3.61f1")
     ok(not _r["ok"] and "Рівня ще немає" in _r["report"] and not (_P(_d) / "u").exists(), "без рівнів проєкт Unity не створюється")
     (_g.root / "godot" / "haviton").mkdir(parents=True, exist_ok=True)
     (_g.root / "godot" / "haviton" / "level.json").write_text('{"levels": [{"title": "А", "objects": []}]}', encoding="utf-8")
-    ok("Рушій Godot" in _up.create(_g.root, "Проба", "", _P(_d) / "u", "")["report"], "без генератора — зрозуміла порада")
+    _r = _up.create(_g.root, "Проба", _P(_d) / "u", "")
+    ok(not _r["ok"] and "немає героя" in _r["report"] and not any((_P(_d) / "u").iterdir()), f"порожній рівень — зрозуміла причина, сміття не лишається: {_r}")
     _one = _P(_d) / "u" / "proba"
     (_one / "Assets").mkdir(parents=True)
     _up._remember(_g.root, _one)
@@ -2622,5 +2623,70 @@ _have = set(_reu.findall(r'Shader "(Haviton/\w+)"', "".join(f.read_text(encoding
 ok(_need <= _have, f"шейдери на місці: {_need - _have}")
 ok(all(f"class {f.stem}" in f.read_text(encoding="utf-8") for f in (_hvu / "Scripts").glob("*.cs")), "назва файла C# = назва компонента")
 ok(all(t in (_up.HERE / "world.gd").read_text(encoding="utf-8") for t in ("GROUND_SHADER", "GRASS_SHADER", "LEAF_SHADER", "STUFF_SHADER")) and "postprocessing" in _up._manifest(), "генератор і переносник говорять однаковими назвами")
+
+# --- тунель Unity без Godot: генератор світу виконує сама станція ---
+from haviton import worldgen as _wg  # noqa: E402
+from haviton.worldgen import engine as _G  # noqa: E402
+
+_rg = _G.RandomNumberGenerator()
+_rg.seed = 5
+ok([round(_rg.randf(), 6) for _ in range(4)] == [0.560776, 0.835052, 0.281092, 0.980703] and [_rg.randi_range(0, 9) for _ in range(5)] == [9, 7, 3, 5, 8]
+   and _rg.randi() == 1336421663, "випадкові числа ті самі, що в Godot")
+_ns = _G.FastNoiseLite()
+_ns.seed, _ns.frequency, _ns.fractal_octaves = 18, 0.011, 3
+ok([round(_ns.get_noise_2d(*q), 5) for q in ((0, 0), (12.3, -40), (300, 77), (-55, -91.5))] == [0.0, 0.42733, -0.0177, 0.43438], "шум рельєфу той самий, що в Godot")
+_eu = _G.Basis(_G.Vector3(0.1, 0.9, 0.3).normalized(), 0.7).scaled(_G.Vector3(1, 2, 3)).get_euler()
+ok(max(abs(a - b) for a, b in zip((_eu.x, _eu.y, _eu.z), (-0.004479, 0.254695, 0.227821))) < 1e-5 and _G.STR["hash"]("колобок") == 2442809855, "повороти й хеш рядка ті самі, що в Godot")
+ok(_G.path("res://../../x").name == "_" and isinstance(_G.load_script("res://scripts/x.gd"), _G.Stub), "рівень не читає чужих файлів і не виконує код гри в станції")
+with _tf.TemporaryDirectory() as _d:
+    _g = _GPu.create(_d, "Казка")
+    _g.set_engine("unity")
+    (_g.root / "godot" / "haviton").mkdir(parents=True, exist_ok=True)
+    _obj = [{"id": "hero", "role": "player", "shape": "character", "position": [0, 1, 3], "size": [0.6, 1.6, 0.6], "color": "#3a6ea5"},
+            {"id": "khata", "role": "obstacle", "shape": "house", "position": [6, 2, -4], "size": [5, 4, 5], "color": "#eeeeee"},
+            {"id": "lys", "role": "npc", "shape": "animal", "animal": "fox", "position": [-2, 0.5, -3], "size": [0.6, 0.7, 1.2], "script": "scripts/x.gd"},
+            {"id": "dub", "role": "decor", "shape": "tree", "position": [-6, 2, -8], "size": [2, 4, 2]},
+            {"id": "kin", "role": "goal", "shape": "cylinder", "position": [0, 1, -16], "size": [1.5, 2, 1.5]}]
+    (_g.root / "godot" / "haviton" / "level.json").write_text(json.dumps({"levels": [{"title": w, "objects": _obj, "look": {"world": w}} for w in ("village", "winter")]}), encoding="utf-8")
+    _before = [o["id"] for o in _obj]
+    _before0 = sorted(str(f.relative_to(_g.root / "godot")) for f in (_g.root / "godot").rglob("*"))
+    _lines = []
+    _r = _up.create(_g.root, "Казка", _P(_d) / "u", "2022.3.61f1", _lines.append)
+    _dat = _P(_r.get("folder", _d)) / "Assets" / "Haviton" / "Data"
+    ok(_r["ok"] and len(_lines) == 2 and (_dat / "level_2" / "world.bytes").stat().st_size > 1e6 and (_dat / "noise.png").is_file(), f"проєкт Unity зібрано без Godot: {_r['report']}")
+    _new = {str(f.relative_to(_g.root / "godot")) for f in (_g.root / "godot").rglob("*") if f.is_file() and "sculpt" not in str(f)} - set(_before0)
+    _ids = [[o.get("id") for o in x["objects"]] for x in json.loads((_g.root / "godot" / "haviton" / "level.json").read_text(encoding="utf-8"))["levels"]]
+    ok(not any(f.endswith(".gd") for f in _new) and all(set(_before) <= set(x) for x in _ids), f"тунель Unity не кладе в гру файлів Godot, об'єкти на місці: {_new}")
+    _w1 = _wg.read_level(_dat / "level_1")
+    _nm = {n["name"] for n in _w1["nodes"]}
+    ok({"Player", "GroundMesh", "Rig"} <= _nm and len(_w1["insts"]) > 10 and len(_w1["cols"]) > 20 and _w1["hero"]["pos"][2] == 3.0, "у світі є земля, герой, ліс і перешкоди")
+    _sz = (_dat / "level_1" / "world.bytes").stat().st_size
+    ok(all(s[k][0] + s[k][1] <= _sz and s[k][0] % 4 == 0 for q in _w1["meshes"] for s in q["subs"] for k in ("v", "nn", "u", "c", "i") if k in s), "усі форми лежать у файлі цілими")
+    ok(all(0 <= n["p"] < i or n["p"] == -1 for i, n in enumerate(_w1["nodes"])) and all(n.get("mesh", 0) < len(_w1["meshes"]) for n in _w1["nodes"]), "вузли й форми посилаються на наявне")
+    ok("x.gd" in (_g.root / "logs" / "unity_level_1.txt").read_text(encoding="utf-8"), "скрипт Godot у грі на Unity — пояснення в журналі, а не збій")
+
+    class _OrU:
+        project = _g
+    from haviton.core.corridor import default_stages as _dst
+    from haviton.core.orchestrator import Orchestrator as _Orx
+    ok([_Orx.stage_needs(_OrU, x) for x in _dst() if x.id in ("build", "check")] == [["ai_model"], []], "гра на Unity не вимагає Godot")
+    _g.set_engine("godot")
+    ok([_Orx.stage_needs(_OrU, x) for x in _dst() if x.id in ("build", "check")] == [["ai_model", "godot"], ["godot"]], "гра на Godot — як раніше")
+    # модель із бібліотеки (.glb): трикутник із кольором
+    import struct as _st
+    _bin = _st.pack("<9f3H2x", 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 2)
+    _doc = json.dumps({"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": "T", "mesh": 0, "translation": [0, 2, 0]}],
+                       "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}], "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}],
+                       "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}, {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"}],
+                       "bufferViews": [{"buffer": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 6}], "buffers": [{"byteLength": len(_bin)}]}).encode()
+    _doc += b" " * (-len(_doc) % 4)
+    (_P(_d) / "t.glb").write_bytes(_st.pack("<4sII", b"glTF", 2, 28 + len(_doc) + len(_bin)) + _st.pack("<II", len(_doc), 0x4E4F534A) + _doc + _st.pack("<II", len(_bin), 0x004E4942) + _bin)
+    from haviton.worldgen import gltf as _gl
+    _sc = _gl.load(_P(_d) / "t.glb", _G)
+    _ms = _sc.get_child(0)
+    ok(_ms.mesh.get_aabb().size == _G.Vector3(1, 1, 0) and _ms.global_position.y == 2.0 and list(_ms.mesh.surface_get_arrays(0)[12]) == [0, 2, 1]
+       and _ms.mesh.surface_get_material(0).albedo_color.to_html(False) == "ff0000", "модель .glb із бібліотеки читається без Godot")
+    (_P(_d) / "bad.glb").write_bytes(b"glTF" + b"\x02" * 40)
+    ok(_gl.load(_P(_d) / "bad.glb", _G) is None, "зіпсована модель не зупиняє будівництво")
 
 print(f"ЯДРО OK: перевірок {checks}")

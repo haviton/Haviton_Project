@@ -48,6 +48,8 @@ jobs:
           foreach ($f in "viewer.gd", "game.gd", "props.gd", "world.gd", "dress.gd", "figures.bin", "stars.bin", "noise.bin", "leaf.bin", "hv_blender.py", "export_unity.gd", "HvBuild.cs", "HvWater.shader") {
             if (-not (Get-ChildItem dist\Haviton -Recurse -Filter $f)) { Write-Host "::error::У збірці немає $f"; exit 1 }
           }
+          $w = Start-Process dist\Haviton\Haviton.exe -ArgumentList "--worldtest" -PassThru -Wait
+          if ($w.ExitCode -ne 0) { Write-Host "::error::Haviton.exe не складає світ для Unity (код $($w.ExitCode))"; exit 1 }
 
       - name: Підписати Haviton.exe (якщо в сховищі є сертифікат)
         if: ${{ env.CERT_PFX != '' }}
@@ -140,6 +142,7 @@ jobs:
           HAVITON_SELFTEST: "1"
         run: |
           ./dist/Haviton.app/Contents/MacOS/Haviton --selftest || { echo "::error::Haviton.app не запустився"; exit 1; }
+          ./dist/Haviton.app/Contents/MacOS/Haviton --worldtest || { echo "::error::Haviton.app не складає світ для Unity"; exit 1; }
 
       - name: Зібрати Haviton.dmg
         run: |

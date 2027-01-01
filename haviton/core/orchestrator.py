@@ -109,19 +109,24 @@ class Orchestrator:
             self.log(f"Роз'єм «{c.name}»: {r.status.value} — {r.message}")
         return result
 
+    def stage_needs(self, stage) -> list[str]:
+        """Роз'єми, без яких етап не піде. Гра на Unity обходиться без Godot."""
+        unity = self.project is not None and self.project.engine == "unity"
+        return [cid for cid in stage.needs if not (unity and cid == "godot")]
+
     def missing_for_stage(self, stage_id: str | None = None) -> list[str]:
         """Яких роз'ємів бракує для етапу (за замовчуванням — поточного)."""
         stage = next((st for st in self.corridor.stages if st.id == stage_id), None) if stage_id else self.corridor.current()
         if not stage:
             return []
-        return [self.connector(cid).name for cid in stage.needs
+        return [self.connector(cid).name for cid in self.stage_needs(stage)
                 if self.connector(cid).check().status != Status.READY]
 
     def missing_for_current_stage(self) -> list[str]:
         stage = self.corridor.current()
         if not stage:
             return []
-        return [self.connector(cid).name for cid in stage.needs
+        return [self.connector(cid).name for cid in self.stage_needs(stage)
                 if self.connector(cid).check().status != Status.READY]
 
     # --- проєкт гри -----------------------------------------------------
@@ -230,8 +235,7 @@ class Orchestrator:
         from ..bridge import unity_project
         u = self.connector("unity")
         self.write_game_info()
-        return unity_project.create(self.project.root, self.game_info()["title"], self.connector("godot").value("godot_path"),
-                                    u.projects_dir(), u.version(), log)
+        return unity_project.create(self.project.root, self.game_info()["title"], u.projects_dir(), u.version(), log)
 
     def write_game_info(self) -> None:
         """Переносить дані власника в гру (godot/haviton/game_info.json) — гра читає їх під час запуску."""

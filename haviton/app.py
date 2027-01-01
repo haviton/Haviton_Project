@@ -64,8 +64,26 @@ def install_crash_handlers() -> None:
         pass
 
 
+def world_test() -> int:
+    """Перевірка збірки: чи складає програма світ для Unity сама, без Godot (код виходу 0 — так)."""
+    import tempfile
+
+    from . import worldgen
+    from .core import demo
+    with tempfile.TemporaryDirectory() as tmp:
+        game = Path(tmp) / "g" / "godot"
+        demo.write(game)
+        r = worldgen.build(game, 1, Path(tmp) / "out")
+        size = (Path(tmp) / "out" / "world.bytes").stat().st_size if r["ok"] else 0
+    if sys.stdout:
+        print("HAVITON_WORLDTEST", "OK" if size > 1_000_000 else "FAIL", size, r["why"], flush=True)
+    return 0 if size > 1_000_000 else 5
+
+
 def main() -> int:
     install_crash_handlers()
+    if "--worldtest" in sys.argv:
+        return world_test()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     icon_path = Path(__file__).resolve().parent / "ui" / "haviton.png"

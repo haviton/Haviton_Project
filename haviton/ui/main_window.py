@@ -618,7 +618,11 @@ class MainWindow(QMainWindow):
         godot = orc.connector("godot").check()
         ai = orc.connector("ai_model")
         ai_check = ai.check()
-        if self.godot.connected:
+        if engine == "unity":
+            u = orc.connector("unity").check()
+            self.chip_godot.setText(f"{_dot(DOT[u.status])} Unity")
+            self.chip_godot.setToolTip(u.message)
+        elif self.godot.connected:
             self.chip_godot.setText(f"{_dot(theme.OK)} Godot · на зв'язку")
             self.chip_godot.setToolTip(f"Godot {self.godot.godot_version}: живий зв'язок працює")
         elif self.godot.state.startswith("помилка"):
@@ -912,7 +916,7 @@ class MainWindow(QMainWindow):
                                      [("Додати або переглянути", self._open_sources, True)])
         elif kind == "stage":
             st = orc.corridor.stages[data[1]]
-            needs = ", ".join(orc.connector(c).name for c in st.needs)
+            needs = ", ".join(orc.connector(c).name for c in orc.stage_needs(st))
             self.inspector.show_item(f"{data[1] + 1}. {st.title}", st.goal,
                                      [("Стан", st.state.value), ("Перевірка", st.check), ("Потрібні роз'єми", needs)])
         elif kind in ("scene", "scene_item"):
@@ -1435,7 +1439,7 @@ class MainWindow(QMainWindow):
         """Агент дійшов до етапу, де потрібен Godot, а зв'язок обірвався, — піднімаємо раз на етап."""
         stage = self.orc.corridor.current()
         key = (self.orc.corridor.version, self.orc.corridor.lap, stage.id if stage else "")
-        if not self.agent.busy or not stage or "godot" not in stage.needs or getattr(self, "_godot_tried", None) == key:
+        if not self.agent.busy or not stage or "godot" not in self.orc.stage_needs(stage) or getattr(self, "_godot_tried", None) == key:
             return
         self._godot_tried = key
         if self.godot.state.startswith("помилка"):
@@ -1466,7 +1470,7 @@ class MainWindow(QMainWindow):
         if self.game_link.state != "зупинено":
             self.game_link.stop()
         self.refresh_all()
-        if self.orc.connector("godot").check().status == Status.READY:
+        if self.orc.connector("godot").check().status == Status.READY:      # у грі на Unity це лише помічник: жива сцена
             self.godot.start()      # Godot стартує разом з грою — живий зв'язок одразу
         from ..core import idea_source
         if idea_source.needed(self.orc) or (not self.orc.passport.approved and not self.orc.passport.values.get("idea")):

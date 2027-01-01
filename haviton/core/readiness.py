@@ -142,6 +142,15 @@ def _godot(orc) -> Item:
                 "Встановіть Godot 4 (godotengine.org) і вкажіть шлях у роз'ємі Godot", "godot")
 
 
+def _godot_helper(orc) -> Item:
+    """Гра на Unity: Godot не обов'язковий, але без нього дещо поки недоступне."""
+    if orc.connector("godot").check().status == Status.READY:
+        return Item(GREEN, "Помічник Godot", "є — бот пройде рівні, агент подивиться на знімки, у станції видно живу сцену")
+    return Item(YELLOW, "Помічник Godot", "не підключено. Гра в Unity збереться й без нього, але поки що без знімків для агента, "
+                "без проходження рівнів ботом і без живої сцени в станції",
+                "Не обов'язково. Щоб мати ці перевірки, встановіть Godot 4 і вкажіть шлях у роз'ємі Godot", "godot")
+
+
 def _unity(orc) -> Item:
     r = orc.connector("unity").check()
     if r.status == Status.READY:
@@ -272,9 +281,10 @@ def assess(orc) -> Report:
     """Повна перевірка готовності (без мережі; Claude Code питаємо лише про версію)."""
     rep = Report()
     rep.items.append(_ai(orc))
-    rep.items.append(_godot(orc))
     if getattr(getattr(orc, "project", None), "engine", "") == "unity":
-        rep.items.append(_unity(orc))
+        rep.items += [_unity(orc), _godot_helper(orc)]
+    else:
+        rep.items.append(_godot(orc))
     store, disk = _storage(orc)
     rep.items.append(store)
     if disk:

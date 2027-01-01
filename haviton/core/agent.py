@@ -748,6 +748,7 @@ class Agent:
             "skies": sorted(p.relative_to(root).as_posix() for p in (root / "assets" / "textures" / "sky").rglob("*")
                             if p.suffix.lower() in (".hdr", ".exr")) if (root / "assets" / "textures" / "sky").exists()
             else [], "root": str(root), "title": orc.project.name,
+            "engine": getattr(orc.project, "engine", "godot"),
             "godot_exe": godot.value("godot_path"), "godot_driver": godot.value("render_driver").strip(), "godot_connected": self._godot_connected(),
             "last_scripts": list(getattr(self, "last_scripts", [])),
             "source_texts": [(x.title, str(orc.sources.text_path(x.id))) for x in orc.sources.ready()]
@@ -1588,7 +1589,7 @@ class Agent:
             if not images and not why:
                 why = "Godot не зміг зняти (немає відеокарти чи вікна)"
         else:
-            why = "роз'єм Godot не налаштовано"
+            why = "гра на Unity, а кадр знімає помічник Godot, якого немає" if s.get("engine") == "unity" else "роз'єм Godot не налаштовано"
         return {"n": n, "images": images, "items": items, "why": why, "time": time.strftime("%d.%m %H:%M")}
 
     def _preview_feedback(self, s: dict, text: str) -> tuple[list[tuple[str, str]], tuple[int, int]]:
@@ -2388,6 +2389,9 @@ class Agent:
         mine_edits = {k.split("|", 1)[1]: v for k, v in manual.items() if k.split("|", 1)[0] == str(chapter)}
         from . import bible
         base = self._build_prompt(s)
+        if s.get("engine") == "unity":
+            base += ("\n\nЦЯ ГРА ЗБИРАЄТЬСЯ В UNITY: скрипти GDScript там не діють. Поле \"scripts\" лиши порожнім [], поле \"script\" "
+                     "в об'єктах не став; усе, що рухається й діє, описуй готовими ролями, квестами, сценами й предметами.")
         if parts:                                    # вказівки не мають суперечити одна одній
             base = base.replace(places.ALL_CAST, places.HERE_CAST)
         look_tokens = [0, 0]
@@ -2470,6 +2474,11 @@ class Agent:
                 kept.append(li)
                 self._count_roles(old.get("objects", []), roles_total)
                 continue
+            if s.get("engine") == "unity":                # код Godot у Unity не діє — не збираємо його зовсім
+                data["scripts"] = []
+                for o in data.get("objects") or []:
+                    if isinstance(o, dict):
+                        o.pop("script", None)
             new_scripts, blocked = self._write_scripts(godot_dir, data)
             if blocked:
                 # рівні, збудовані досі, зберігаємо: наступна спроба переробить лише цей
@@ -2670,7 +2679,7 @@ class Agent:
         big = scope.on_build(count, len(set(existing) | set(scripts)), len(levels))
         if big:
             log.append(("scope", big))
-        if not s["godot_connected"]:
+        if not s["godot_connected"] and s.get("engine") != "unity":
             log.append(("info", "Godot не на зв'язку — сцену покажу, щойно він запуститься"))
         from . import config as _cfg
         c = _cfg.load()
@@ -2994,6 +3003,10 @@ class Agent:
         scripts = list(s["last_scripts"])
         if not scripts and (godot_dir / "scripts").exists():
             scripts = [str(p.relative_to(godot_dir)).replace("\\", "/") for p in (godot_dir / "scripts").rglob("*.gd")]
+        if s.get("engine") == "unity" and (not exe or not Path(exe).is_file()):
+            return self._check_unity(s, godot_dir)
+        if s.get("engine") == "unity":
+            scripts = []                          # скрипти GDScript у Unity не працюють — перевіряти нічого
         if not exe or not Path(exe).is_file():
             return StepResult("stuck", [("fail", "Для перевірки потрібен Godot — вкажіть шлях у роз'ємі «Рушій Godot»")])
         for i, rel in enumerate(scripts, 1):
@@ -3057,7 +3070,7 @@ class Agent:
         if errors:
             return StepResult("back_build", log + [("fail", "Перевірка знайшла помилки:\n" + "\n".join(errors[:8]))],
                               errors=errors[:10])
-        note = f"Код перевірено Godot ({len(scripts)} скрипт(и)) — помилок немає"
+        note = f"Код перевірено Godot ({len(scripts)} скрипт(и)) — помилок немає" if scripts or s.get("engine") != "unity" else "Рівні перевірено"
         vis_log, vis_tokens = [], (0, 0)
         if s.get("vision") and s.get("look_at_game", True):
             from ..bridge.level_view import load_levels
@@ -3065,6 +3078,30 @@ class Agent:
                     if int(x.get("chapter", 1)) == int(s.get("chapter", 1))]
             vis_log, vis_tokens = self._visual_review(s, exe, godot_dir, mine[:3] or [1])
         return StepResult("next", [("ok", note)] + log + vis_log, tokens=vis_tokens)
+
+    def _check_unity(self, s: dict, godot_dir: Path) -> StepResult:
+        """Гра на Unity без Godot: станція сама складає світ рівнів розділу й шукає, чого бракує."""
+        import tempfile
+
+        from .. import worldgen
+        from ..bridge.level_view import load_levels
+        from . import casting
+        casting.recast_file(godot_dir)
+        every = load_levels(godot_dir)
+        mine = [i for i, x in enumerate(every, 1) if int(x.get("chapter", 1)) == int(s.get("chapter", 1))] or list(range(1, len(every) + 1))
+        errors = [] if every else ["рівня немає: level.json порожній"]
+        for n in mine:
+            self._say(f"Перевірка · станція складає світ рівня {n} для Unity")
+            if not any(o.get("role") == "goal" for o in every[n - 1].get("objects", [])):
+                errors.append(f"рівень {n}: немає цілі (role: goal)")
+            with tempfile.TemporaryDirectory(prefix="hv_check_") as tmp:
+                r = worldgen.build(godot_dir, n, Path(tmp))
+            if not r["ok"]:
+                errors.append(f"рівень {n}: {r['why']}")
+        if errors:
+            return StepResult("back_build", [("fail", "Перевірка знайшла помилки:\n" + "\n".join(errors[:8]))], errors=errors[:10])
+        return StepResult("next", [("ok", f"Світ рівнів складається для Unity без помилок ({len(mine)}). Без Godot бот рівні не проходить, "
+                                          "і знімків немає — пройдіть гру самі в Unity")])
 
     def _visual_review(self, s: dict, exe: str, godot_dir: Path, levels: list[int]):
         """Агент дивиться на гру: Godot знімає рівні (очима героя й згори), ШІ шукає видимі проблеми.

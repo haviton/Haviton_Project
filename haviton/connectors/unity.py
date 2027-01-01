@@ -59,7 +59,7 @@ class UnityConnector(Connector):
     id: str = "unity"
     name: str = "Рушій Unity"
     kind: Kind = Kind.ENGINE
-    description: str = ("Другий рушій поруч із Godot: готує з вашої гри проєкт Unity, де її можна відкрити, побачити "
+    description: str = ("Другий рушій, працює без Godot: готує з вашої гри проєкт Unity, де її можна відкрити, побачити "
                         "й доробити руками. Unity встановіть через Unity Hub і ввійдіть там у свій акаунт.")
     capabilities: list[str] = field(default_factory=lambda: ["3D-сцена", "проєкт для доробки"])
     icon: str = "◧"

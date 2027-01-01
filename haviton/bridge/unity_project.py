@@ -1,7 +1,7 @@
 """Тунель Unity: переносить гру Haviton у звичайний проєкт Unity.
 
-Вхід спільний з Godot — godot/haviton/level.json. Світ будує той самий генератор (Godot), а форми,
-кольори й світло йдуть у файл world.json + world.bytes. Проєкт Unity складає з них сцени сам, коли його відкрити.
+Godot для цього не потрібен. Вхід спільний для обох тунелів — godot/haviton/level.json. Світ будує той самий генератор
+(bridge/*.gd), але виконує його сама станція (haviton/worldgen), а форми, кольори й світло йдуть у world.json + world.bytes. Проєкт Unity складає з них сцени сам, коли його відкрити.
 Гру в папці godot цей модуль не змінює. Наявний проєкт Unity ніколи не переписується: щоразу — нова папка.
 """
 
@@ -14,13 +14,11 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from ..core import proc, safe_io
-from .godot_files import HERE, VIEWER_TSCN, ensure_viewer
+from ..core import safe_io
+from .godot_files import HERE
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "unity"
 DATA = Path("Assets") / "Haviton" / "Data"
-SCENE = "res://haviton/export_unity.tscn"
-LIMIT = 240                       # секунд на один рівень
 MODULES = ("animation", "assetbundle", "audio", "imageconversion", "imgui", "jsonserialize", "particlesystem",
            "physics", "screencapture", "ui", "uielements", "xr")
 _LAT = dict(zip("абвгґдеєжзиіїйклмнопрстуфхцчшщьюя",
@@ -61,59 +59,35 @@ def _manifest() -> str:
     return json.dumps({"dependencies": deps}, indent=2)
 
 
-def _level(exe: str, godot_dir: Path, number: int, out: Path) -> str:
-    """Переносить один рівень. Повертає причину невдачі або порожній рядок.
-
-    Вікно Godot потрібне (ховаємо за краєм екрана): у режимі --headless місця дерев і трави не зчитуються.
-    """
-    out.mkdir(parents=True, exist_ok=True)
-    code, text = proc.run([exe, "--path", str(godot_dir), "--resolution", "320x180", "--position", "-4000,-4000", SCENE, "--", f"--haviton-level={number}",
-                           "--haviton-weak=0", f"--haviton-out={out.as_posix()}"], timeout=LIMIT)
-    if "HAVITON_EXPORT_OK" in text and (out / "world.json").is_file() and (out / "world.bytes").is_file():
-        return ""
-    bad = next((ln for ln in text.splitlines() if "HAVITON_EXPORT_FAIL" in ln or "SCRIPT ERROR" in ln), "")
-    return (bad or ("час вичерпано" if code == 124 else " ".join(text.split()[-25:]) or f"код {code}"))[:300]
-
-
-def create(root: Path, title: str, godot_exe: str, base: Path, version: str, log=lambda _t: None) -> dict:
+def create(root: Path, title: str, base: Path, version: str, log=lambda _t: None) -> dict:
     """Створює проєкт Unity з гри. Повертає {"ok", "folder", "report", "levels"}."""
-    from ..core.world_preview import godot_binary
+    from .. import worldgen
+    from ..core import casting
     root, base = Path(root), Path(base)
-    godot_dir, exe = root / "godot", godot_binary(godot_exe)
+    godot_dir = root / "godot"
     src = godot_dir / "haviton" / "level.json"
     doc, _n = safe_io.read_json(src, default=None)
     levels = (doc or {}).get("levels") or []
     if not levels:
         return {"ok": False, "report": "Рівня ще немає — спершу агент має збудувати гру"}
-    if not exe or not Path(exe).is_file():
-        return {"ok": False, "report": "Світ будує генератор на Godot — вкажіть шлях у роз'ємі «Рушій Godot»"}
     if not (TEMPLATE / "Assets").is_dir():
         return {"ok": False, "report": "У Haviton бракує файлів для Unity — перевстановіть програму"}
-    ensure_viewer(godot_dir, title)
+    casting.recast_file(godot_dir)                     # постаті й довкілля — за твором, як і перед показом у Godot
     try:
         base.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         return {"ok": False, "report": f"Не вдалося створити папку {base}: {exc}"}
 
-    helper = [godot_dir / "haviton" / "export_unity.gd", godot_dir / "haviton" / "export_unity.tscn"]
     with tempfile.TemporaryDirectory(prefix="hv_unity_", dir=str(base)) as tmp_name:    # доки не готове — папки гри немає
         tmp = Path(tmp_name) / "p"
         data = tmp / DATA
         shutil.copytree(TEMPLATE / "Assets", tmp / "Assets")
         data.mkdir(parents=True, exist_ok=True)
-        try:
-            helper[0].write_text((TEMPLATE / "export_unity.gd").read_text(encoding="utf-8"), encoding="utf-8")
-            helper[1].write_text(VIEWER_TSCN.replace("viewer.gd", "export_unity.gd").replace("1_viewer", "1_export")
-                                 .replace("HavitonViewer", "HavitonExport"), encoding="utf-8")
-            for i in range(1, len(levels) + 1):
-                log(f"◧ Unity: переношу рівень {i} з {len(levels)}…")
-                why = _level(exe, godot_dir, i, data / f"level_{i}")
-                if why:
-                    return {"ok": False, "report": f"Рівень {i} не перенісся в Unity: {why}"}
-        finally:
-            for f in helper:
-                f.unlink(missing_ok=True)
-                Path(str(f) + ".uid").unlink(missing_ok=True)
+        for i in range(1, len(levels) + 1):
+            log(f"◧ Unity: будую рівень {i} з {len(levels)}…")
+            r = worldgen.build(godot_dir, i, data / f"level_{i}")
+            if not r["ok"]:
+                return {"ok": False, "report": f"Рівень {i} не склався для Unity: {r['why']}"}
         for name in ("noise", "leaf", "needle", "clouds", "stars"):
             shutil.copyfile(HERE / "kit" / f"{name}.bin", data / f"{name}.png")
         shutil.copyfile(src, data / "level.json")
