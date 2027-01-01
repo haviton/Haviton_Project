@@ -2508,4 +2508,18 @@ with _tf.TemporaryDirectory() as _d:                 # голос Windows вал
     _t = (_gfz.ensure_viewer(_g, "Нова") / "project.godot").read_text("utf-8")
     ok("text_to_speech=true" not in _t and _t.count("text_to_speech=false") == 1, "давня гра: виправлено")
 
+# --- герой не стоїть по пояс у підлозі ---
+from haviton.core import char_edit as _cez  # noqa: E402
+
+for _rl in ("player", "boss", "npc"):
+    _hz = {"id": "h", "name": "Рейн Варр", "role": _rl, "shape": "character", "size": [.6, 1.8, .6], "position": [0, .1, 2]}
+    _lz = {"title": "Арена", "objects": [_hz, {"id": "pidloha", "role": "ground", "shape": "box", "size": [14, .2, 14], "position": [0, -.1, 0]}]}
+    _cs.recast(_lz)
+    ok(abs(_hz["position"][1] - .9) < .02, f"{_rl}: ноги на підлозі ({_hz['position']})")
+    _cs.recast(_lz)
+    ok(abs(_hz["position"][1] - .9) < .02, f"{_rl}: повторно — без змін")
+_hz = {"size": [.6, 1.8, .6], "position": [3, .9, 2], "lift": .4}
+_cez.resize(_hz, [.9, 2.4, .9])
+ok(_hz["position"] == [3, 1.2, 2] and _cez.standing(_hz)["position"] == [0.0, 1.2, 0.0], "вищий герой — ноги на місці")
+
 print(f"ЯДРО OK: перевірок {checks}")

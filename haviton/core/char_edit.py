@@ -46,7 +46,9 @@ def edit_prompt(ch: dict, instruction: str) -> str:
         '{"color": "#rrggbb", "size": [x, y, z] (метри), "kind": "вид тварини англійською, напр. wolf/fox/rabbit", '
         '"shape": "character|animal|box|sphere|capsule", "note": "1 речення, що змінив"}\n'
         "Правила: людей лиши shape \"character\" (колір — під одяг); тварин — shape \"animal\" і kind. "
-        "Великий — більший size, маленький — менший. Не вигадуй полів поза списком."
+        "Великий — більший size, маленький — менший. Не вигадуй полів поза списком.\n"
+        "Якщо просять лише ПОКАЗАТИ (на повний зріст, ближче, з іншого боку), а не змінити, — size не чіпай, поверни тільки note: "
+        "вікно само показує персонажа цілим, обертати можна мишею. Зріст дорослої людини — 1.6–2.0."
     )
 
 
@@ -77,6 +79,20 @@ def parse_edit(text: str) -> dict:
     return out
 
 
+def resize(o: dict, size: list) -> None:
+    """Новий розмір — ноги лишаються там, де стояли. Позиція — це середина фігури, тож без цього вищий герой ішов по пояс у підлогу."""
+    old, pos = o.get("size"), o.get("position")
+    if isinstance(pos, list) and len(pos) == 3 and isinstance(old, list) and len(old) == 3:
+        o["position"] = [pos[0], round(float(pos[1]) + (float(size[1]) - float(old[1])) / 2, 3), pos[2]]
+    o["size"] = list(size)
+
+
+def standing(o: dict) -> dict:
+    """Копія персонажа для показу окремо: посередині, ногами на підлозі — видно на повний зріст."""
+    size = o.get("size") if isinstance(o.get("size"), list) and len(o.get("size")) == 3 else [0.6, 1.7, 0.6]
+    return {**{k: v for k, v in o.items() if k != "lift"}, "size": size, "position": [0.0, float(size[1]) / 2, 0.0]}
+
+
 def apply_edit(root: Path, oid: str, changes: dict) -> str:
     """Накласти зміни вигляду на об'єкт у всіх рівнях level.json і запам'ятати в manual_appearance.json."""
     root = Path(root)
@@ -94,6 +110,8 @@ def apply_edit(root: Path, oid: str, changes: dict) -> str:
     for lv in levels:
         for o in lv.get("objects", []) or []:
             if str(o.get("id")) == oid:
+                if "size" in fields:
+                    resize(o, fields["size"])
                 o.update(fields)
                 chapter = int(lv.get("chapter", 1))
                 touched += 1

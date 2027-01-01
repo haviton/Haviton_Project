@@ -84,7 +84,7 @@ class CharactersDialog(SceneGateDialog):
             if obj:
                 break
         if obj is not None:
-            self.link.apply_level(view_commands({"objects": [obj]}, godot_dir))
+            self.link.apply_level(view_commands({"objects": [char_edit.standing(obj)]}, godot_dir))
 
     def _show_level(self):
         ch = self._current()        # у цьому вікні показуємо вибраного персонажа, а не весь рівень

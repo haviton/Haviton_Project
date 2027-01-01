@@ -2481,6 +2481,9 @@ class Agent:
                 if key in manual and isinstance(manual.get(key), list) and isinstance(o.get("position"), list):
                     o["position"] = list(manual[key])
                 if key in appearance and isinstance(appearance.get(key), dict):   # вигляд, який людина поправила на зупинці «Персонажі»
+                    if isinstance(appearance[key].get("size"), list) and len(appearance[key]["size"]) == 3:
+                        from .char_edit import resize
+                        resize(o, appearance[key]["size"])      # ноги лишаються на підлозі
                     o.update({k: v for k, v in appearance[key].items()
                               if k in ("color", "kind", "shape", "name", "size")})
             lvl = {"title": str(data.get("title") or (old or {}).get("title") or level_name(desc, li))[:60],

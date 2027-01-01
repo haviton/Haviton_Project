@@ -317,9 +317,10 @@ def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None =
                 feat = people_features(o, "", world, culture, room)
                 if shape != "character" or o.get("human") != feat or o.get("asset"):
                     _use(o, shape="character", human=feat)
-                    if role != "player" and p[1] - z[1] * 0.5 < _support(o, objs) - 0.12:
-                        o["position"] = [p[0], round(_support(o, objs) + z[1] / 2, 3), p[2]]
                     n += 1
+                top = _support(o, objs)              # по пояс у підлозі не стоїть ніхто, і герой теж
+                if -z[1] * 0.5 <= p[1] and p[1] - z[1] * 0.5 < top - 0.12:
+                    o["position"] = [p[0], round(top + z[1] / 2, 3), p[2]]
                 continue
         if role not in ("obstacle", "decor", "ground") or shape in ("hidden", "sculpt"):
             continue
