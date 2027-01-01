@@ -1122,6 +1122,7 @@ func _build_level() -> bool:
 				(w[0] as Node3D).queue_free()
 	extras.build_grid(objects)
 	extras.events.bind()
+	_first_words()
 	for n in npcs:
 		extras.voice_for(n["node"], {"name": n["name"]})
 	for c in critters:
@@ -2134,8 +2135,57 @@ func _dline(e) -> Dictionary:
 	return {"who": "", "text": str(e)}
 
 
+var _story := []                 # репліки сцен без співрозмовника: звучать самі, щойно можна
+var _told := {}                  # з ким розмову перед боєм уже показано
+
+
+func _say_story(st: Dictionary, key: String) -> void:
+	var lines = st.get(key, [])
+	if typeof(lines) == TYPE_ARRAY and not (lines as Array).is_empty() and not autotest and not _shooting:
+		_story.append({"lines": lines, "voices": st.get(key + "_voice", [])})
+
+
+func _first_words() -> void:
+	## Репліки сцен перед першим кроком — на початку рівня, один раз.
+	var key := "hv_told_%d_start" % level_index
+	if quest_step == 0 and not quest_steps.is_empty() and quest_steps[0].has("before") and not Engine.has_meta(key):
+		Engine.set_meta(key, true)
+		_say_story(quest_steps[0], "before")
+
+
+func _tell_story() -> void:
+	## Черга розмов сценарію: чекає, доки скінчиться кіно, подія чи поїздка.
+	if _story.is_empty() or state != "play" or screen != "" or player == null or (extras and (extras.riding or extras.cinema or extras.events.busy)):
+		return
+	var now: Dictionary = _story.pop_front()
+	_start_dialog({"name": "", "lines": now["lines"], "voices": now["voices"], "node": player, "story": true})
+
+
+func _foe_ready(e: Dictionary) -> bool:
+	## Бій починається на своєму кроці сценарію, а не поки герой ще розмовляє з іншими.
+	for i in range(quest_step, quest_steps.size()):
+		if str(quest_steps[i].get("defeat", "")) == str(e["name"]):
+			return i == quest_step
+	return true
+
+
+func _before_fight(e: Dictionary) -> void:
+	var key := "hv_told_%d_%d" % [level_index, absi(hash(str(e["name"])))]
+	if Engine.has_meta(key):             # «Спробувати знову» — без повторної розмови
+		return
+	if quest_step < quest_steps.size() and str(quest_steps[quest_step].get("defeat", "")) == str(e["name"]):
+		Engine.set_meta(key, true)
+		_say_story(quest_steps[quest_step], "lines")
+
+
 func _start_dialog(n: Dictionary) -> void:
 	var lines: Array = n.get("lines", [])
+	if quest_step < quest_steps.size() and not n.get("story", false):      # розмова саме цієї сцени, з репліками героя
+		var now: Dictionary = quest_steps[quest_step]
+		if str(now.get("talk", "")) != "" and str(now.get("talk", "")) == str(n.get("name", "")) and typeof(now.get("lines")) == TYPE_ARRAY \
+				and not (now["lines"] as Array).is_empty():
+			lines = now["lines"]
+			n = n.merged({"voices": now.get("lines_voice", [])}, true)
 	if lines.is_empty():
 		lines = ["…"]
 	_dialog = {"lines": lines, "i": 0, "name": str(n.get("name", "")), "voices": n.get("voices", []), "npc": n}
@@ -2549,6 +2599,9 @@ func _quest_check(ev: Dictionary) -> void:
 	while quest_step < quest_steps.size():
 		var st: Dictionary = quest_steps[quest_step]
 		var done := false
+		if advanced and st.has("before") and not st.get("_said", false):
+			st["_said"] = true
+			_say_story(st, "before")
 		if str(st.get("item", "")) != "":
 			done = inventory.count(str(st["item"])) >= int(st.get("count", 1))
 		elif str(st.get("talk", "")) != "":
@@ -2559,6 +2612,8 @@ func _quest_check(ev: Dictionary) -> void:
 			break
 		quest_step += 1
 		advanced = true
+		_talked.erase(str(st.get("talk", "")))      # та сама людина в пізнішій сцені — нова розмова
+		_say_story(st, "after")
 	if advanced:
 		play_sound("coin", 1.35)
 		_hint("Виконано! " + ("Далі: " + _step_text(quest_steps[quest_step]) if quest_step < quest_steps.size()
@@ -2884,8 +2939,9 @@ func _physics_process(delta: float) -> void:
 			continue
 		var n: Area3D = e["node"]
 		if e["boss"] and e["chase"] and player:
-			if e["mode"] != "duel" and (_sees(n, float(e["sight"])) or n.global_position.distance_to(player.global_position) < 8.0):
+			if e["mode"] != "duel" and _foe_ready(e) and (_sees(n, float(e["sight"])) or n.global_position.distance_to(player.global_position) < 8.0):
 				e["mode"] = "duel"
+				_before_fight(e)
 				play_sound("hit", 1.5)
 				_hint("J чи клік — удар · суперник замахнувся — відійдіть", 4.0)
 			if e["mode"] == "duel":
@@ -2970,6 +3026,7 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	_handle_process(delta)
 	_taps.clear()
+	_tell_story()
 
 
 var _fps_t := 0.0
@@ -4007,7 +4064,7 @@ func _do(action: String) -> void:
 				Engine.remove_meta("hv_cp_%d" % i)
 				Engine.remove_meta("hv_ch_seen_%d" % (i + 1))
 			for key in Engine.get_meta_list():          # події та кіно — знову, як уперше
-				if str(key).begins_with("hv_ev_") or str(key).begins_with("hv_cine_"):
+				if str(key).begins_with("hv_ev_") or str(key).begins_with("hv_cine_") or str(key).begins_with("hv_told_"):
 					Engine.remove_meta(key)
 			_go_level(0, true)
 		"slide_next":

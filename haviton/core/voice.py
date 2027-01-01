@@ -29,33 +29,41 @@ def _suffix(lang: str) -> str:
     return "_en" if lang == "en" else ""
 
 
-def _lines(root: Path, lang: str) -> list[tuple[dict, str, list[str], str]]:
-    """(словник, поле для шляхів, рядки, голос) — що треба озвучити."""
-    try:
-        doc = json.loads((Path(root) / LEVEL_JSON).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    sfx = _suffix(lang)
+def _said(lines: list, name: str) -> list[tuple[str, str]]:
+    """Рядки розмови → (голос, текст). Рядок буває простим текстом або {who, text}: тоді говорить саме той, хто каже."""
     out = []
+    for x in lines:
+        who, text = (str(x.get("who") or name), str(x.get("text") or "")) if isinstance(x, dict) else (name, str(x))
+        out.append((voice_for(who), text))
+    return out
 
-    def text_of(d: dict, key: str):
-        return d.get(key + sfx) if sfx else d.get(key)
 
+def _jobs(doc: dict, sfx: str) -> list[tuple[dict, str, list[tuple[str, str]], bool]]:
+    """(словник, поле для шляхів, [(голос, текст)], список чи один файл) — що треба озвучити."""
+    out = []
     for lv in doc.get("levels") or []:
-        cs = text_of(lv, "cutscene")
+        cs, ot = lv.get("cutscene" + sfx), lv.get("outro" + sfx)
         if isinstance(cs, list) and cs:
-            out.append((lv, "cutscene_voice" + sfx, [str(x) for x in cs], NARRATOR))
-        if isinstance(text_of(lv, "outro"), str) and text_of(lv, "outro").strip():
-            out.append((lv, "outro_voice" + sfx, [str(text_of(lv, "outro"))], NARRATOR))
+            out.append((lv, "cutscene_voice" + sfx, [(NARRATOR, str(x)) for x in cs], True))
+        if isinstance(ot, str) and ot.strip():
+            out.append((lv, "outro_voice" + sfx, [(NARRATOR, ot)], False))
         for o in lv.get("objects") or []:
-            dl = text_of(o, "dialog") if o.get("role") == "npc" else None
+            dl = o.get("dialog" + sfx) if o.get("role") == "npc" else None
             if isinstance(dl, list) and dl:
-                out.append((o, "dialog_voice" + sfx, [str(x) for x in dl], voice_for(str(o.get("name", "")))))
+                out.append((o, "dialog_voice" + sfx, _said(dl, str(o.get("name", ""))), True))
+        for st in lv.get("quest_steps") or []:          # розмови сцен: герой, суперник, друзі
+            for key in ("before", "lines", "after") if isinstance(st, dict) and not sfx else ():
+                if isinstance(st.get(key), list) and st[key]:
+                    out.append((st, key + "_voice", _said(st[key], str(st.get("talk") or st.get("defeat") or "")), True))
     return out
 
 
 def count_lines(root: Path, lang: str = "uk") -> int:
-    return sum(len(x[2]) for x in _lines(root, lang))
+    try:
+        doc = json.loads((Path(root) / LEVEL_JSON).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    return sum(len(x[2]) for x in _jobs(doc, _suffix(lang)))
 
 
 def voice_game(root: Path, api_key: str, lang: str = "uk", progress=lambda _t: None, http=None) -> tuple[int, str]:
@@ -71,29 +79,16 @@ def voice_game(root: Path, api_key: str, lang: str = "uk", progress=lambda _t: N
         return 0, "Гри ще немає — спершу агент має збудувати рівні"
     if lang == "en" and "_en" not in path.read_text(encoding="utf-8"):
         return 0, "Англійських текстів ще немає — спершу «Перекласти гру англійською»"
-    # працюємо з тим самим документом, що й _lines, щоб записати шляхи
-    sfx = _suffix(lang)
-    jobs = []
-    for lv in doc.get("levels") or []:
-        cs = lv.get("cutscene" + sfx)
-        if isinstance(cs, list) and cs:
-            jobs.append((lv, "cutscene_voice" + sfx, [str(x) for x in cs], NARRATOR, True))
-        ot = lv.get("outro" + sfx)
-        if isinstance(ot, str) and ot.strip():
-            jobs.append((lv, "outro_voice" + sfx, [ot], NARRATOR, False))
-        for o in lv.get("objects") or []:
-            dl = o.get("dialog" + sfx) if o.get("role") == "npc" else None
-            if isinstance(dl, list) and dl:
-                jobs.append((o, "dialog_voice" + sfx, [str(x) for x in dl], voice_for(str(o.get("name", ""))), True))
+    jobs = _jobs(doc, _suffix(lang))
     if not jobs:
         return 0, "У грі немає реплік і сценок, які можна озвучити"
     vdir = root / "godot" / "assets" / "voice"
     vdir.mkdir(parents=True, exist_ok=True)
     total = sum(len(j[2]) for j in jobs)
     made = done = 0
-    for d, key, texts, voice, as_list in jobs:
+    for d, key, texts, as_list in jobs:
         paths = []
-        for t in texts:
+        for voice, t in texts:
             done += 1
             name = hashlib.sha1(f"{voice}|{lang}|{t}".encode("utf-8")).hexdigest()[:14] + ".mp3"
             f = vdir / name

@@ -1966,7 +1966,7 @@ ok([st["talk"] for st in _bsc.quest_from_scenes(_bQ, 1, "Колобок", {_bsc.
    "персонажа без NPC на рівні — крок пропущено (виконуваність)")
 ok(_bsc.quest_from_scenes(_bQ, 2, "Колобок", _npcA) == [], "нема сцен розділу — нема кроків")
 _agQ = (Path(_ag.__file__)).read_text(encoding="utf-8")
-ok('_scen = _bq.quest_from_scenes(' in _agQ and 'for st in _scen]' in _agQ, "рівень бере кроки зі сценарію")
+ok('_bq.story_steps(_book, objects, clean)' in _agQ, "рівень бере кроки зі сценарію")
 
 # --- крок Б (ланка 3): кожна сцена — своя зона середовища вздовж шляху ---
 ok(_bsc.scene_env({"place": "хата діда"}) == "home", "хата → home")
@@ -2546,5 +2546,34 @@ _lz = {"title": "Підпільна арена", "room_kind": "house", "objects"
        + [{"id": f"stina_{i}", "role": "obstacle", "shape": "box", "size": s, "position": p} for i, (s, p) in enumerate((([14, 3, .3], [0, 1.5, -6]), ([14, 3, .3], [0, 1.5, 6]), ([.3, 3, 12], [-7, 1.5, 0]), ([.3, 3, 12], [7, 1.5, 0])))]}
 _cs.recast(_lz, moved={"stelia_1"})
 ok(_lz["room_kind"] == "arena" and _lz["objects"][1]["position"] == [0, 4, 0], "давня арена — без хатніх вікон, зсунута стеля — на місці")
+
+# --- сцени з кількома учасниками не губляться ---
+from haviton.core import voice as _vo  # noqa: E402
+
+_ln = lambda *a: [{"who": w, "text": t} for w, t in a]  # noqa: E731
+_scs = [{"chapter": 1, "who": "Рейн Варр", "action": "Рейн виходить", "lines": _ln(("Рейн Варр", "Ще бій."))},
+        {"chapter": 1, "who": "Рейн Варр, букмекери", "action": "Ставки", "lines": _ln(("Букмекери", "На Брока!"), ("Рейн Варр", "Дарма."))},
+        {"chapter": 1, "who": "Рейн Варр, Брок Реммер і натовп", "action": "Бій", "lines": _ln(("Брок Реммер", "Ну?"))},
+        {"chapter": 1, "who": "Рейн Варр та Брок Реммер", "action": "Перемога", "lines": _ln(("Рейн Варр", "Лежи."))}]
+_obs = [_ch("h", "Рейн Варр", "player", 0, 5), _ch("b", "Брок Реммер", "boss", 0, 0), _ch("n", "Натовп", "npc", 4, 0), _ch("k", "Букмекери", "npc", -4, 0)]
+_st, _ = _bsc.story_steps(_scs, _obs, [{"text": "Збий Брока", "defeat": "Брок Реммер"}])
+ok([(x.get("talk"), x.get("defeat")) for x in _st] == [("Букмекери", None), (None, "Брок Реммер")], f"кроки зі сцен: {_st}")
+ok(_st[0]["before"][0]["text"] == "Ще бій." and len(_st[0]["lines"]) == 2 and _st[1]["after"][0]["text"] == "Лежи.", "репліки всіх сцен на місці")
+ok(len(_bsc.exchange_for({"scenes": _scs}, 1, "Букмекери")) == 2, "розмова — і коли учасники одним рядком")
+_jb = _vo._jobs({"levels": [{"quest_steps": _st, "objects": [{"role": "npc", "name": "Жаба", "dialog": [{"who": "Миша", "text": "Ква?"}, "Так"]}]}]}, "")
+ok(sum(len(x[2]) for x in _jb) == 7 and _jb[0][2] == [(_vo.voice_for("Миша"), "Ква?"), (_vo.voice_for("Жаба"), "Так")], "озвучення: кожен своїм голосом")
+
+# --- приміщення: агент шукає інтер'єр, а не природу ---
+from haviton.core import lore as _lz2  # noqa: E402
+
+with _tf.TemporaryDirectory() as _d:
+    _seen: list = []
+    def _askz(t):
+        _seen.append(t)
+        return True, '{"search": ["boxing ring interior", "fight crowd", "ring ropes", "brick cellar"]}' if "world_know" in t else "ЦЕНТР: ринг 6×6. Лави — 2 м — 6 — уздовж стін"
+    _got = _lz2.world(_P(_d), "Т", "Підпільна арена", _askz, None, "", True, None, lambda *a, **k: {}, tag="розділ 1 · зсередини",
+                      web=lambda t: (_seen.append(t), (True, "У центрі помост із канатами, довкола лави, лампи на ланцюгах. https://example.org/ring"))[1], inside=True, wish="як боксерська")
+    ok("ринг" in _got and "ПРИМІЩЕННЯ" in _seen[0] and "як боксерська" in _seen[0] and "природа" not in _seen[0], "запит — про інтер'єр і побажання")
+    ok("fight crowd" in _seen[1] and "помост із канатами" in _seen[2] and "12–18 речей" in _seen[2], "вебпошук потрапляє в план обстановки")
 
 print(f"ЯДРО OK: перевірок {checks}")

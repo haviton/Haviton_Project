@@ -2257,7 +2257,9 @@ class Agent:
             return "ваша", (0, 0)
         order, _l, _w, used = self._senses(s)
         self._say(f"Будівництво · рівень {number}: художник добирає світло, воду й повітря")
-        place = str(sculptor_facts(root, lore.WORLD).get(f"розділ {s.get('chapter', 1)}", {}).get("text", ""))
+        place = str(sculptor_facts(root, lore.WORLD).get(f"розділ {s.get('chapter', 1)}", {}).get("text", "")
+                    or next((v.get("text", "") for k, v in reversed(sculptor_facts(root, lore.WORLD).items())
+                             if str(k).startswith(f"розділ {s.get('chapter', 1)} ·") and isinstance(v, dict)), ""))
         seen = [palette.say(x["look"]) for x in earlier if isinstance(x.get("look"), dict) and x["look"].get("fx")]
         told = palette.direct(lvl, str(s.get("title", "")), desc, order, place, [t for t in seen if t], str(s.get("feedback", "") or ""), allowed)
         return told, (used[0], used[1])
@@ -2391,12 +2393,20 @@ class Agent:
         look_tokens = [0, 0]
         if s.get("lookup"):                          # спершу побачити місце дії: твір, статті, світлини
             from . import lore
-            order, look, _web, look_tokens = self._senses(s)
-            place = lore.world(root, str(s.get("title", "")), f"{s.get('version_title', '')}. {s.get('version_goal', '')}\n" + str(s.get("design_text", ""))[:1200],
-                               order, look, self._book(s), True, lambda t: self._say("Будівництво · " + t), tag=f"розділ {s.get('chapter', 1)}")
+            order, look, web, look_tokens = self._senses(s)
+            rooms = [sc for ins, scs in spots for sc in scs if ins or places.cave(scs)]
+            inside = len(rooms) * 2 > sum(len(scs) for _i, scs in spots)        # більшість дії — у приміщенні
+            seen = "\n".join(" · ".join(str(sc.get(k) or "") for k in ("place", "action", "look")) for sc in rooms[:6])[:1000] if inside else ""
+            wish = str(s.get("feedback") or "")
+            place = lore.world(root, str(s.get("title", "")), f"{s.get('version_title', '')}. {s.get('version_goal', '')}\n{seen}\n" + str(s.get("design_text", ""))[:1200],
+                               order, look, self._book(s), True, lambda t: self._say("Будівництво · " + t),
+                               tag=f"розділ {s.get('chapter', 1)}" + (" · зсередини" if inside else "") + (f" · коло {s.get('lap', 1)}" if wish else ""),
+                               web=web, inside=inside, wish=wish)
             if place:
                 base += ("\n\nЯКИЙ ВИГЛЯД МАЄ МІСЦЕ ДІЇ (з твору, статей і світлин — бери звідси рослини, будівлі, речі й кольори look; "
-                         "твір важливіший за довідку):\n" + place + "\n")
+                         "твір важливіший за довідку):\n" + place + "\n"
+                         + ("Приміщення має бути БАГАТИМ: постав окремими об'єктами щонайменше 12 речей із цієї довідки — центр, краї, стіни, світло, дрібниці. "
+                            "Назви давай точні: незнайоме Haviton виліпить сам. Шлях героя й місце бою лиши вільними.\n" if inside else ""))
         if s["feedback"]:
             base += f"\n\nПобажання людини: {s['feedback']}"
         if mine_edits:
@@ -2543,12 +2553,12 @@ class Agent:
                         c["count"] = max(1, min(20, int(st.get("count", 1)))) if str(st.get("count", 1)).isdigit() else 1
                     clean.append(c)
             from . import bible as _bq       # сценарій головний: кроки = події казки по порядку
-            _pn = next((o.get("name", "") for o in objects if str(o.get("role")) == "player"), "")
-            _npc = {_bq._key(o.get("name")) for o in objects if str(o.get("role")) == "npc" and o.get("name")}
-            _book = {"scenes": here} if parts else _bq.load(Path(s["root"]))
-            _scen = _bq.quest_from_scenes(_book, chapter, _pn, _npc)
-            if _scen:
-                clean = places.keep_steps([{"text": st["text"], "talk": st["talk"]} for st in _scen], clean, objects)
+            _book = here if parts else _bq.scenes_of(_bq.load(Path(s["root"])), chapter)
+            _steps, _scen = _bq.story_steps(_book, objects, clean)
+            if _steps:
+                clean = _steps
+                lvl["story"] = 2
+                _scen = [st for st in _scen if st.get("talk")]
                 inside = bool(spots) and spots[li - 1 if split else 0][0]
                 # у домі сцени поруч: розставляти їх за 24 м одна від одної — значить вивести за стіни
                 _zn = [] if inside else _zone_layout(objects, _scen, manual, chapter)

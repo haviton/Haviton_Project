@@ -880,6 +880,21 @@ def moved_ids(root: Path) -> set[str]:
     return {k.split("|", 1)[-1] for k in data} if isinstance(data, dict) else set()
 
 
+def _retell(doc: dict, root: Path) -> None:
+    """Ігри версій до 138: сцени з кількома учасниками губилися — повертаємо їхні завдання й розмови.
+    Лише коли рівень у розділі один: тоді всі сцени розділу — його."""
+    from . import bible
+    levels = [lv for lv in doc.get("levels") or [] if isinstance(lv, dict)]
+    chapters = [int(lv.get("chapter", 1) or 1) for lv in levels]
+    for lv, ch in zip(levels, chapters, strict=True):
+        if lv.get("story") or chapters.count(ch) != 1:
+            continue
+        steps, _s = bible.story_steps(bible.scenes_of(bible.load(root), ch), lv.get("objects") or [], lv.get("quest_steps") or [])
+        if steps:
+            lv["quest_steps"] = steps
+            lv["story"] = 2
+
+
 def recast_file(godot_dir: Path) -> int:
     """Оновлює level.json уже зробленої гри (викликаємо, коли готуємо гру чи сцену до показу)."""
     path = Path(godot_dir) / "haviton" / "level.json"
@@ -890,6 +905,7 @@ def recast_file(godot_dir: Path) -> int:
     if not isinstance(doc, dict):
         return 0
     before = json.dumps(doc, ensure_ascii=False, sort_keys=True)
+    _retell(doc, Path(godot_dir).parent)
     manual = manual_ids(Path(godot_dir).parent)
     moved = moved_ids(Path(godot_dir).parent)
     own = own_recipes(Path(godot_dir).parent)

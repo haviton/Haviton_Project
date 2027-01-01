@@ -369,9 +369,7 @@ def char_menace(b: dict | None, chapter: int, name: str) -> bool:
     if not key or not b:
         return False
     for sc in scenes_of(b, chapter):
-        whos = sc.get("who")
-        whos = whos if isinstance(whos, list) else ([whos] if whos else [])
-        if key in {_key(w) for w in whos}:
+        if _match(name, {_key(w): w for w in people(sc)}):
             return scene_menace(sc)
     return False
 
@@ -390,39 +388,83 @@ def scene_env(sc: dict) -> str:
     return "clearing"
 
 
-def quest_from_scenes(b: dict | None, chapter: int, player_name: str = "",
-                      npc_names: set[str] | None = None) -> list[dict]:
-    """Кроки завдання = сцени розділу по порядку: гравець іде подіями казки, як читає.
-    Крок — «поговорити з персонажем сцени». Пропускаємо сцени без співрозмовника
-    або де персонажа нема серед NPC рівня (щоб крок завжди можна було виконати)."""
+def people(sc: dict) -> list[str]:
+    """Хто в сцені — окремими іменами. Сценарій пише їх одним рядком («Рейн Варр, Брок Реммер»), і доки він читався
+    як одне ім'я, сцени з двома й більше учасниками губили і завдання, і розмови."""
+    who = sc.get("who")
+    raw = who if isinstance(who, list) else re.split(r"[,;/+]|\s(?:та|і|й|and)\s", str(who or ""))
+    return [str(w).strip(" .«»\"") for w in raw if str(w or "").strip(" .«»\"")]
+
+
+def _match(name: str, known: dict[str, str]) -> str:
+    """Ім'я зі сцени → ім'я персонажа рівня («натовп глядачів» — це «Натовп», «Брока Реммера» — «Брок Реммер»)."""
+    from .events import same
+    k = _key(name)
+    if k in known:
+        return known[k]
+    return next((v for v in known.values() if v and same(name, v)), "")
+
+
+def _scene_lines(sc: dict) -> list[dict]:
+    return [{"who": str(ln.get("who") or "").strip()[:40], "text": str(ln.get("text") or "").strip()[:240]}
+            for ln in sc.get("lines") or [] if str(ln.get("text") or "").strip()][:8]
+
+
+def quest_from_scenes(b: dict | None, chapter: int, player_name: str = "", npc_names: set[str] | dict[str, str] | None = None,
+                      foes: dict[str, str] | None = None) -> list[dict]:
+    """Кроки завдання = сцени розділу по порядку: гравець іде подіями твору, як читає.
+    Крок — поговорити з персонажем сцени або перемогти суперника. Репліки сцени йдуть разом із кроком ("lines").
+    Сцена без нікого, з ким можна щось зробити, не губиться: її репліки звучать перед наступним кроком ("before"),
+    а після останнього — в полі "after"."""
     pk = _key(player_name)
+    npcs = npc_names if isinstance(npc_names, dict) or npc_names is None else {k: "" for k in npc_names}
     out: list[dict] = []
+    wait: list[dict] = []
     for sc in scenes_of(b, chapter):
-        whos = sc.get("who")
-        whos = whos if isinstance(whos, list) else ([whos] if whos else [])
-        speakers = {_key(ln.get("who")) for ln in (sc.get("lines") or [])}
-        target = ""
-        for w in whos:                              # спершу — хто каже репліку й не гравець
-            k = _key(w)
-            if k and k != pk and k in speakers:
-                target = str(w).strip()
+        whos = [w for w in people(sc) if _key(w) and _key(w) != pk and not (player_name and _match(w, {pk: player_name}))]
+        lines = _scene_lines(sc)
+        speakers = {_key(ln["who"]) for ln in lines}
+        kind, target = "", ""
+        for w in whos:                               # суперник сцени — це бій
+            if foes and _match(w, foes):
+                kind, target = "defeat", _match(w, foes)
                 break
-        if not target:                              # інакше — перший не-гравець
+        for first in ((True, False) if not target else ()):      # спершу — хто каже репліку
             for w in whos:
-                k = _key(w)
-                if k and k != pk:
-                    target = str(w).strip()
+                name = w if npcs is None else (_match(w, npcs) or (w if _key(w) in npcs else ""))
+                if name and (not first or _key(w) in speakers):
+                    kind, target = "talk", name
                     break
-        if not target:
+            if target:
+                break
+        if not target or any(st.get("defeat") == target for st in out):       # уже переможений — його сцена звучить далі
+            wait += lines
             continue
-        if npc_names is not None and _key(target) not in npc_names:
+        if out and _key(out[-1].get(kind, "")) == _key(target):
+            out[-1]["lines"] = (out[-1]["lines"] + lines)[:12]                # той самий персонаж поспіль — розмова триває
             continue
-        if out and _key(out[-1]["talk"]) == _key(target):
-            continue                                # не дублюємо той самий персонаж підряд
-        txt = (str(sc.get("action") or sc.get("place") or "").strip() or ("Зустріти: " + target))
-        out.append({"text": txt[:100], "talk": target[:40], "env": scene_env(sc),
-                    "place": str(sc.get("place") or "").strip()[:40]})
-    return out[:6]
+        txt = str(sc.get("action") or sc.get("place") or "").strip() or (("Перемогти: " if kind == "defeat" else "Зустріти: ") + target)
+        out.append({"text": txt[:100], kind: target[:40], "env": scene_env(sc), "place": str(sc.get("place") or "").strip()[:40],
+                    "lines": lines, **({"before": wait[:8]} if wait else {})})
+        wait = []
+    out = out[:6]
+    if out and wait:
+        out[-1]["after"] = wait[:8]
+    return out
+
+
+def story_steps(scenes: list[dict], objects: list[dict], agent_steps: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Сцени місця + персонажі рівня → (кроки для гри, ті самі кроки з місцями для розстановки)."""
+    from .places import keep_steps
+    named = lambda roles: {_key(o.get("name")): str(o["name"]) for o in objects if o.get("role") in roles and o.get("name") and not o.get("of")}  # noqa: E731
+    hero = next((str(o.get("name") or "") for o in objects if o.get("role") == "player"), "")
+    scen = quest_from_scenes({"scenes": scenes}, None, hero, named(("npc",)), named(("enemy", "boss")))
+    if not scen:
+        return [], []
+    done = {st["defeat"] for st in scen if "defeat" in st}
+    rest = [st for st in agent_steps if st.get("defeat") not in done]
+    steps = [{k: v for k, v in st.items() if k in ("text", "talk", "defeat", "lines", "before", "after") and v} for st in scen]
+    return keep_steps(steps, rest, objects), scen
 
 
 def exchange_for(b: dict | None, chapter: int, name: str) -> list[dict]:
@@ -432,9 +474,7 @@ def exchange_for(b: dict | None, chapter: int, name: str) -> list[dict]:
     if not key or not b:
         return []
     for sc in scenes_of(b, chapter):
-        whos = sc.get("who")
-        whos = whos if isinstance(whos, list) else ([whos] if whos else [])
-        if key not in {_key(w) for w in whos}:
+        if not _match(name, {_key(w): w for w in people(sc)}):
             continue
         out: list[dict] = []
         for ln in sc.get("lines") or []:
