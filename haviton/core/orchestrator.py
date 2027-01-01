@@ -371,6 +371,9 @@ class Orchestrator:
             return f"Об'єкт {oid} не знайдено в рівні"
         new = [round(float(pos[0]), 2), round(float(obj.get("position", pos)[1]), 2), round(float(pos[2]), 2)]
         obj["position"] = new
+        if not obj.get("of"):                      # пересунули головного — гурт іде за ним
+            from . import casting, groups
+            groups.spread(lv, casting.moved_ids(self.project.root))
         if doc.get("levels"):
             doc["objects"] = doc["levels"][0].get("objects", [])
         safe_io.write_text(path, _json.dumps(doc, ensure_ascii=False, indent=2))

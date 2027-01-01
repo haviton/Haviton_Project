@@ -2522,4 +2522,24 @@ _hz = {"size": [.6, 1.8, .6], "position": [3, .9, 2], "lift": .4}
 _cez.resize(_hz, [.9, 2.4, .9])
 ok(_hz["position"] == [3, 1.2, 2] and _cez.standing(_hz)["position"] == [0.0, 1.2, 0.0], "вищий герой — ноги на місці")
 
+# --- множина: гурт замість однієї людини ---
+from haviton.core import groups as _grz  # noqa: E402
+
+for _n, _c in (("Букмекери", 3), ("Натовп", 8), ("Натовп глядачів", 8), ("Троє вартових", 3), ("Двоє охоронців", 2), ("Люди Брока", 3), ("Бійці", 3), ("Загін варти", 5), ("Вовки", 3), ("Старі букмекери", 3),
+               ("Рейн Варр", 1), ("Брок Реммер", 1), ("Гаррі", 1), ("Мауглі", 1), ("Мисливець на вовків", 1), ("Командир", 1), ("Бандит", 1), ("Дружина", 1), ("Стара миша", 1), ("Тугар Вовк", 1)):
+    ok(_grz.count_of(_n) == _c, f"гурт: {_n} — {_grz.count_of(_n)}")
+_ch = lambda i, n, r, x, z: {"id": i, "name": n, "role": r, "shape": "character", "color": "#3d3a30", "size": [.6, 1.7, .6], "position": [x, .85, z]}  # noqa: E731
+_lz = {"title": "Арена", "objects": [_ch("h", "Рейн", "player", 0, 5), _ch("nat", "Натовп", "npc", -4, -3), _ch("buk", "Букмекери", "npc", 4, -2), _ch("b", "Брок Реммер", "boss", 0, -1),
+                                     {"id": "stina_1", "role": "obstacle", "shape": "box", "size": [14, 3, .3], "position": [0, 1.5, -6]}]}
+_cs.recast(_lz)
+_gr = {k: _grz.members(_lz, k) for k in ("nat", "buk", "b")}
+ok([len(v) for v in _gr.values()] == [7, 2, 0], f"натовп 8, букмекери 3, бос один: {[len(v) for v in _gr.values()]}")
+_all = [o for o in _lz["objects"] if o.get("shape") == "character"]
+ok(all((a["position"][0] - b["position"][0]) ** 2 + (a["position"][2] - b["position"][2]) ** 2 > .5 for i, a in enumerate(_all) for b in _all[:i]), "ніхто ні в кому не стоїть")
+ok(all(o["position"][2] > -5.9 for o in _gr["nat"]) and len({o["color"] for o in _gr["nat"]}) > 4, "не за стіною й не близнюки")
+_was = _json.dumps(_lz, sort_keys=True)
+_cs.recast(_lz)
+ok(_json.dumps(_lz, sort_keys=True) == _was, "повторно — той самий гурт")
+ok(len(_cez.standing_group(_lz, "buk")) == 3 and _cez.standing_group(_lz, "buk")[0]["position"][0] == 0, "показ гурту цілком")
+
 print(f"ЯДРО OK: перевірок {checks}")

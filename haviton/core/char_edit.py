@@ -10,7 +10,7 @@ import json
 import re
 from pathlib import Path
 
-from . import safe_io
+from . import groups, safe_io
 
 APPEARANCE = "design/manual_appearance.json"
 _FIELDS = ("color", "kind", "shape", "name", "size")
@@ -30,7 +30,9 @@ def characters(root: Path) -> list[dict]:
             if str(o.get("role")) in roles and o.get("id"):
                 oid = str(o["id"])
                 if oid not in seen:
-                    seen[oid] = {"id": oid, "name": str(o.get("name") or o.get("id")), "role": str(o.get("role")),
+                    if o.get("of"):               # супутник гурту — правимо весь гурт через головного
+                        continue
+                    seen[oid] = {"id": oid, "group": 1 + len(groups.members(lv, oid)), "name": str(o.get("name") or o.get("id")), "role": str(o.get("role")),
                                  "shape": str(o.get("shape", "")), "kind": str(o.get("kind", "")),
                                  "color": str(o.get("color", "")), "size": o.get("size"),
                                  "level": i, "chapter": int(lv.get("chapter", 1))}
@@ -93,8 +95,22 @@ def standing(o: dict) -> dict:
     return {**{k: v for k, v in o.items() if k != "lift"}, "size": size, "position": [0.0, float(size[1]) / 2, 0.0]}
 
 
+def standing_group(level: dict, oid: str) -> list[dict]:
+    """Персонаж для показу окремо; гурт — усі разом, як стоять у рівні."""
+    lead = next((o for o in level.get("objects", []) if str(o.get("id")) == oid), None)
+    if lead is None:
+        return []
+    out, at = [standing(lead)], lead.get("position") or [0, 0, 0]
+    for m in groups.members(level, oid):
+        c = standing(m)
+        c["position"] = [round(m["position"][0] - at[0], 2), c["position"][1], round(m["position"][2] - at[2], 2)]
+        out.append(c)
+    return out
+
+
 def apply_edit(root: Path, oid: str, changes: dict) -> str:
     """Накласти зміни вигляду на об'єкт у всіх рівнях level.json і запам'ятати в manual_appearance.json."""
+    from . import casting
     root = Path(root)
     fields = {k: v for k, v in changes.items() if k in _FIELDS}
     if not fields:
@@ -115,6 +131,7 @@ def apply_edit(root: Path, oid: str, changes: dict) -> str:
                 o.update(fields)
                 chapter = int(lv.get("chapter", 1))
                 touched += 1
+        groups.spread(lv, casting.moved_ids(root))                          # гурт одягаємо й ставимо разом із головним
     if not touched:
         return f"Персонажа {oid} не знайдено"
     if doc.get("levels"):

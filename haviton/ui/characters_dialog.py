@@ -49,10 +49,15 @@ class CharactersDialog(SceneGateDialog):
         self.side.addWidget(self.talk)
         self._fill_chars()
 
+    @staticmethod
+    def _role(ch: dict) -> str:
+        n = int(ch.get("group") or 1)
+        return f"гурт, {n} разом" if n > 1 else ROLE.get(ch["role"], ch["role"])
+
     def _fill_chars(self):
         self.chars.clear()
         for ch in char_edit.characters(self.orc.project.root) if self.orc.project else []:
-            it = QListWidgetItem(f"{ch['name']} · {ROLE.get(ch['role'], ch['role'])}")
+            it = QListWidgetItem(f"{ch['name']} · {self._role(ch)}")
             it.setData(256, ch)
             self.chars.addItem(it)
         if self.chars.count():
@@ -68,7 +73,7 @@ class CharactersDialog(SceneGateDialog):
         if not ch:
             return
         bits = [x for x in (ch.get("kind"), ch.get("color")) if x]
-        self.who.setText(f"<b>{ch['name']}</b> ({ROLE.get(ch['role'], ch['role'])})" + (f"<br>{', '.join(bits)}" if bits else ""))
+        self.who.setText(f"<b>{ch['name']}</b> ({self._role(ch)})" + (f"<br>{', '.join(bits)}" if bits else ""))
         self._show_one(ch["id"])
 
     def _show_one(self, oid: str):
@@ -78,13 +83,9 @@ class CharactersDialog(SceneGateDialog):
         from ..bridge.level_view import load_levels, view_commands
         godot_dir = self.orc.project.root / "godot"
         levels = load_levels(godot_dir)
-        obj = None
-        for lv in levels:
-            obj = next((o for o in lv.get("objects", []) if str(o.get("id")) == oid), None)
-            if obj:
-                break
-        if obj is not None:
-            self.link.apply_level(view_commands({"objects": [char_edit.standing(obj)]}, godot_dir))
+        shown = next((g for g in (char_edit.standing_group(lv, oid) for lv in levels) if g), [])
+        if shown:
+            self.link.apply_level(view_commands({"objects": shown}, godot_dir))
 
     def _show_level(self):
         ch = self._current()        # у цьому вікні показуємо вибраного персонажа, а не весь рівень
