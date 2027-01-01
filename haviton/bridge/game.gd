@@ -1104,13 +1104,16 @@ func _build_level() -> bool:
 			lb.outline_size = 14
 			lb.modulate = Color(str(o.get("label_color", "#ffffff")))
 			node.add_child(lb)
-		if node and House.is_wall(o):
+		if node and (House.is_wall(o) or House.is_ceiling(o)):
 			walls_built.append([node, o])
 	house = House.build(House.rect_of(lv.get("room", lv.get("floor_area", null))), objects, start, House.style_of(lv))
 	if not house.is_empty():
 		add_child(house["node"])
 		var hr: Rect2 = house["rect"]
 		for w in walls_built:            # низькі стіни по краю замінює справжня стіна
+			if House.is_ceiling(w[1]):    # своя стеля приміщення вже є, друга лише закриває вид згори
+				(w[0] as Node3D).queue_free()
+				continue
 			var wp: Vector3 = (w[0] as Node3D).position
 			if minf(minf(wp.x - hr.position.x, hr.end.x - wp.x), minf(wp.z - hr.position.y, hr.end.y - wp.z)) < 0.6:
 				(w[0] as Node3D).queue_free()
@@ -2271,7 +2274,11 @@ func _hide_world_labels(n: Node, hidden: Array) -> void:
 			_hide_world_labels(c, hidden)
 
 
+var _shooting := false
+
+
 func _take_shots(base: String) -> void:
+	_shooting = true
 	for a in OS.get_cmdline_user_args():      # знімок з іншого місця рівня: --haviton-at=x,z[,поворот камери]
 		if a.begins_with("--haviton-at=") and player:
 			var at := a.get_slice("=", 1).split(",")
@@ -2329,6 +2336,8 @@ func _take_shots(base: String) -> void:
 		cam.global_position = c + Vector3(0, span * 0.9, span * 0.75)
 		cam.look_at(c, Vector3.UP)
 		set_process(false)                    # камера більше не біжить за героєм
+		if not house.is_empty():              # згори видно, що в приміщенні, а не дах
+			House.update(house, cam.global_position)
 		for i in 15:
 			await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(base + "_top.png")
@@ -2543,6 +2552,8 @@ func _quest_check(ev: Dictionary) -> void:
 
 # ------------------------------------------------------------------ здоров'я й бій
 func _hurt(text: String, from: Vector3, respawn: bool) -> void:
+	if _shooting:                         # знімок для агента: бос не має перемогти героя, поки знімаємо
+		return
 	## Мінус серце. Останнє серце — поразка. respawn — повернути героя на контрольну точку (пастка, падіння).
 	if state != "play" or autotest or player == null or _invuln > 0.0 or (extras and extras.riding):
 		return
@@ -2781,6 +2792,8 @@ func _physics_process(delta: float) -> void:
 	if state != "play" and player != null:
 		player.velocity = Vector3.ZERO
 		_jump_tap = false
+		return
+	if _shooting:                         # знімок: усі стоять там, де їх поставив агент
 		return
 	_invuln = maxf(_invuln - delta, 0.0)
 	_attack_cd = maxf(_attack_cd - delta, 0.0)

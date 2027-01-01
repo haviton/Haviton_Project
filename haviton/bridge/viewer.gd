@@ -137,6 +137,48 @@ func _build_world() -> void:
 func _update_camera() -> void:
 	var orbit := Basis.from_euler(Vector3(deg_to_rad(pitch), deg_to_rad(yaw), 0))
 	cam.global_transform = Transform3D(orbit, target + orbit.z * distance)
+	_cutaway()
+
+
+static func part_of_room(id: String) -> String:
+	## Стеля (разом із балками) чи стіна — за назвою об'єкта рівня.
+	var w := id.to_lower()
+	for k in ["stel", "ceil", "balk", "beam", "roof", "dakh", "pokriv", "стел", "балк"]:
+		if w.begins_with(k):
+			return "top"
+	for k in ["stin", "wall", "стін"]:
+		if w.begins_with(k):
+			return "wall"
+	return ""
+
+
+func _cutaway() -> void:
+	## Приміщення — як ляльковий будиночок: стелю зверху й ближні стіни ховаємо, щоб було видно, що всередині.
+	var walls := []
+	var box := AABB()
+	for id in models:
+		if part_of_room(str(id)) == "wall" and is_instance_valid(models[id]):
+			var b := _aabb(models[id])
+			box = b if walls.is_empty() else box.merge(b)
+			walls.append([models[id], b])
+	var eye := cam.global_position
+	for id in models:
+		if part_of_room(str(id)) != "top" or not is_instance_valid(models[id]):
+			continue
+		var b := _aabb(models[id])
+		# висока й над головою: низька балка на підлозі — це річ, а не стеля
+		(models[id] as Node3D).visible = not (b.position.y > 1.9 and eye.y > b.position.y)
+	if walls.size() < 3:                            # одна-дві стіни нічого не закривають
+		for w in walls:
+			(w[0] as Node3D).visible = true
+		return
+	var mid := box.get_center()
+	for w in walls:
+		var b: AABB = w[1]
+		var tall := b.size.y > 1.5
+		var out := b.get_center() - mid             # куди «дивиться» стіна: назовні від середини
+		var side := Vector3(signf(out.x), 0, 0) if b.size.x < b.size.z else Vector3(0, 0, signf(out.z))
+		(w[0] as Node3D).visible = not (tall and side.dot(eye - b.get_center()) > 0.0)
 
 
 func _process(delta: float) -> void:
@@ -525,8 +567,8 @@ func _pick(u: float, v: float, want: String = "") -> void:
 		if best != "" and want != "":
 			break
 		var n: Node3D = models[id]
-		if str(n.get_meta("role", "")) in FIXED_ROLES:
-			continue
+		if str(n.get_meta("role", "")) in FIXED_ROLES or part_of_room(str(id)) != "":
+			continue                                  # стелю й стіни випадково не зсунути — лише вибравши у списку
 		var b := _aabb(n)
 		if b.size == Vector3.ZERO:
 			continue
@@ -543,7 +585,7 @@ func _pick(u: float, v: float, want: String = "") -> void:
 		var near := 60.0
 		for id in models:
 			var n: Node3D = models[id]
-			if str(n.get_meta("role", "")) in FIXED_ROLES:
+			if str(n.get_meta("role", "")) in FIXED_ROLES or part_of_room(str(id)) != "":
 				continue
 			var b := _aabb(n)
 			if b.size == Vector3.ZERO or cam.is_position_behind(b.get_center()):

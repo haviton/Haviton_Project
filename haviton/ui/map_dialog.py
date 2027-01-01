@@ -13,6 +13,10 @@ from .scene_gate import SceneGateDialog
 MODEL_EXT = (".gltf", ".glb")
 
 
+ROLE = {"player": "герой", "boss": "головний суперник", "enemy": "суперник", "npc": "персонаж", "critter": "тварина", "goal": "ціль", "checkpoint": "точка збереження",
+        "ground": "підлога", "obstacle": "споруда", "decor": "оздоба", "item": "предмет", "pickup": "монети", "hazard": "небезпека", "terrain": "земля", "water": "вода"}
+
+
 class MapDialog(SceneGateDialog):
     def __init__(self, orc, parent=None, log=None):
         super().__init__(orc, "Карта розділу", "🗺 Карта: перетягуйте об'єкти (увімкніть «✋ Пересувати»), "
@@ -57,11 +61,12 @@ class MapDialog(SceneGateDialog):
         row.addWidget(self.btn_move)
         self.models = QComboBox()
         self.models.setMinimumWidth(150)
-        row.addWidget(self.models)
-        self.btn_add = QPushButton("＋ Додати в сцену")
+        self.models.setToolTip("Яку модель додати в рівень")
+        self.side.addWidget(self.models)
+        self.btn_add = QPushButton("＋ Додати модель у сцену")
         self.btn_add.clicked.connect(self._add)
-        row.addWidget(self.btn_add)
-        self.btn_del = QPushButton("➖ Прибрати вибране")
+        self.side.addWidget(self.btn_add)
+        self.btn_del = QPushButton("➖ Прибрати")
         self.btn_del.clicked.connect(self._delete)
         row.addWidget(self.btn_del)
         self._fill_models()
@@ -94,9 +99,12 @@ class MapDialog(SceneGateDialog):
             oid = str(o.get("id", ""))
             if not oid or oid in first:
                 continue
-            label = f"{oid}" + (f" · {o.get('role')}" if o.get("role") else "")
+            if o.get("of"):                         # супутники гурту рухаються разом із головним
+                continue
+            label = str(o.get("name") or oid) + (f" · {ROLE.get(str(o.get('role')), o.get('role'))}" if o.get("role") else "")
             it = QListWidgetItem(label)
             it.setData(256, oid)
+            it.setToolTip(oid)
             self.objects.addItem(it)
 
     def _fill_models(self):

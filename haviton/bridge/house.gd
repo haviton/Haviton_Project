@@ -46,6 +46,13 @@ static func rect_of(area) -> Rect2:
 	return Rect2(float(area[0]), float(area[1]), float(area[2]) - float(area[0]), float(area[3]) - float(area[1]))
 
 
+static func is_ceiling(o: Dictionary) -> bool:
+	## Стеля чи балки під нею, які поставив агент.
+	var id := str(o.get("id", "")).to_lower()
+	var p = o.get("position", [0, 0, 0])
+	return float(p[1]) > 2.3 and (id.begins_with("stel") or id.begins_with("ceil") or id.begins_with("стел") or id.begins_with("balk") or id.begins_with("балк"))
+
+
 static func is_wall(o: Dictionary) -> bool:
 	var id := str(o.get("id", "")).to_lower()
 	return id.begins_with("stina") or id.begins_with("stiny") or id.begins_with("wall") or id.begins_with("стін")

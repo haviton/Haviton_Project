@@ -188,7 +188,7 @@ class CycleView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.run = None
-        self.setMinimumSize(240, 220)
+        self.setMinimumSize(330, 290)      # вужче — назви етапів обрізаються
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
 
     def sizeHint(self):
@@ -729,6 +729,6 @@ class OverviewView(QScrollArea):
     def resizeEvent(self, event):  # noqa: N802
         """Вузько (планшет з відкритим асистентом) — коло вгорі, рішення й події під ним на всю ширину, а не обрізані."""
         super().resizeEvent(event)
-        want = QHBoxLayout.TopToBottom if self.viewport().width() < 760 else QHBoxLayout.LeftToRight
+        want = QHBoxLayout.TopToBottom if self.viewport().width() < 860 else QHBoxLayout.LeftToRight
         if self._corridor_row.direction() != want:
             self._corridor_row.setDirection(want)

@@ -263,6 +263,11 @@ def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None =
     godot_dir — куди скульптор кладе виліплені речі; own — рецепти, які для цієї гри написав ШІ ({назва: рецепт}).
     """
     manual = manual or set()
+    if str(level.get("room_kind", "")) in ("house", "") and (level.get("room_kind") or level.get("room")):
+        from . import places                       # ігри версій до 133: «Підпільна арена» була хатою з вікнами
+        kind = places.room_kind([{"place": str(level.get(k) or "")} for k in ("title", "chapter_title")])
+        if kind not in ("house", "cave"):
+            level["room_kind"] = kind
     view = look.settle(level, text)
     if palette.ensure(level) and allowed:        # прийоми картинки є в кожного рівня, і в давніше зробленого
         palette.mask(level["look"], allowed)
@@ -420,6 +425,7 @@ def recast(level: dict, manual: set[str] | None = None, moved: set[str] | None =
     for o in objs:                                # куди людина поставила руками — там і стоїть
         if str(o.get("id")) in hand:
             o["position"] = hand[str(o.get("id"))]
+    _ceiling_back(objs, moved or set(), hero_p)
     from . import groups                          # «Букмекери», «Натовп» — множина: поруч стає решта гурту
     groups.spread(level, moved)
     objs = [o for o in objs if not o.get("of")]
@@ -558,6 +564,23 @@ def _road(level: dict, objs: list[dict], hero: list[float], moved: set[str]) -> 
                      "position": [round(hero[0] - 7.4, 2), 2.3, round(hero[2] + way * 4.0, 2)]})      # казка починається вдома — дім має бути
     objs.append({"id": "doroha_kazky", "role": "decor", "shape": "path", "points": pts, "size": [2.2, 0.02, 2.2], "position": [hero[0], 0.02, hero[2]]})
     return 1
+
+
+def _ceiling_back(objs: list[dict], moved: set[str], near: list[float]) -> None:
+    """Стелю на «Карті» легко було зачепити мишею: якщо її зсунули, повертаємо над стіни кімнати."""
+    wall = [o for o in objs if re.match(r"(stin|wall|стін)", str(o.get("id", "")).lower())]
+    if len(wall) < 3:
+        return
+    xs, zs = [], []
+    for o in wall:
+        p, z = _nums(o.get("position"), (0, 0, 0)), _nums(o.get("size"), (1, 1, 1))
+        xs += [p[0] - z[0] / 2, p[0] + z[0] / 2]
+        zs += [p[2] - z[2] / 2, p[2] + z[2] / 2]
+    w, d = max(xs) - min(xs), max(zs) - min(zs)
+    for o in objs:
+        z = _nums(o.get("size"), (1, 1, 1))
+        if str(o.get("id", "")) in moved and re.match(r"(stel|ceil|стел)", str(o.get("id", "")).lower()) and z[0] >= w * .7 and z[2] >= d * .7:
+            o["position"] = [round((min(xs) + max(xs)) / 2, 2), _nums(o.get("position"), (0, 0, 0))[1], round((min(zs) + max(zs)) / 2, 2)]
 
 
 def _clear_water(objs: list[dict]) -> None:

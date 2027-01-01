@@ -2542,4 +2542,9 @@ _cs.recast(_lz)
 ok(_json.dumps(_lz, sort_keys=True) == _was, "повторно — той самий гурт")
 ok(len(_cez.standing_group(_lz, "buk")) == 3 and _cez.standing_group(_lz, "buk")[0]["position"][0] == 0, "показ гурту цілком")
 
+_lz = {"title": "Підпільна арена", "room_kind": "house", "objects": [_ch("h", "Рейн", "player", 0, 2), {"id": "stelia_1", "role": "obstacle", "shape": "box", "size": [14, .3, 12], "position": [5, 4, 3]}]
+       + [{"id": f"stina_{i}", "role": "obstacle", "shape": "box", "size": s, "position": p} for i, (s, p) in enumerate((([14, 3, .3], [0, 1.5, -6]), ([14, 3, .3], [0, 1.5, 6]), ([.3, 3, 12], [-7, 1.5, 0]), ([.3, 3, 12], [7, 1.5, 0])))]}
+_cs.recast(_lz, moved={"stelia_1"})
+ok(_lz["room_kind"] == "arena" and _lz["objects"][1]["position"] == [0, 4, 0], "давня арена — без хатніх вікон, зсунута стеля — на місці")
+
 print(f"ЯДРО OK: перевірок {checks}")
