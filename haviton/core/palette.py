@@ -187,6 +187,22 @@ def prompt(title: str, desc: str, world: str, base: dict, place: str = "", used:
             + '\nВідповідай ЛИШЕ JSON: {"mood": "почуття сцени кількома словами", "fx": {"команда": значення, …}}')
 
 
+def keep_hour(level: dict) -> bool:
+    """Пору доби вирішує твір: ніч у сцені лишається ніччю, хоч би що вибрав художник."""
+    view = level.get("look") if isinstance(level.get("look"), dict) else {}
+    fx, want = view.get("fx"), view.get("fx_want")
+    sky = str(level.get("sky", "")).lower()
+    if not level.get("sky_set") or view.get("fx_human") or not isinstance(fx, dict) or "light" not in fx:
+        return False
+    ok = {"night": ("moon",), "evening": ("sunset",)}.get(sky, tuple(k for k in LIGHTS if k not in ("moon", "sunset")))
+    if fx["light"] in ok:
+        return False
+    fx["light"] = ok[0]
+    if isinstance(want, dict):
+        want["light"] = ok[0]
+    return True
+
+
 def direct(level: dict, title: str, desc: str, ask, place: str = "", used: list[str] | None = None, notes: str = "",
            allowed: dict | None = None) -> str:
     """Агент вибирає палітру рівня. ask(запит) → (ok, текст). Повертає, що сказати в журналі; без відповіді лишається типова."""
@@ -199,6 +215,10 @@ def direct(level: dict, title: str, desc: str, ask, place: str = "", used: list[
         return ""
     base = default(world, level.get("sky", ""))
     choose(view, base, allowed)
+    keep_hour(level)
+    hour = {"night": "ніч", "evening": "вечір"}.get(str(level.get("sky", "")).lower()) if level.get("sky_set") else None
+    if hour:
+        notes = (f"У творі тут {hour} — light не змінюй. " + notes).strip()
     if allowed and not any(allowed.get(k, True) for k in fits(world)):
         return ""                                          # усе вимкнено — питати нема про що
     ok, text = ask(prompt(title, desc, world, base, place, used, notes, allowed))
@@ -206,6 +226,7 @@ def direct(level: dict, title: str, desc: str, ask, place: str = "", used: list[
     if not isinstance(data.get("fx"), dict):
         return ""
     choose(view, clean(data["fx"], world, base), allowed)
+    keep_hour(level)
     view["mood"] = str(data.get("mood") or "")[:80]
     return say(view)
 
@@ -299,6 +320,8 @@ def mask_file(godot_dir: Path, allowed: dict) -> int:
 def adjust_file(godot_dir: Path, number: int, fx) -> str:
     doc, lv = _level(godot_dir, number)
     told = adjust(lv, fx, allowed_for(Path(godot_dir).parent)) if lv else ""
+    if told:
+        keep_hour(lv)
     if told:
         _store(godot_dir, doc)
     return told

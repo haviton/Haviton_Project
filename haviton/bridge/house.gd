@@ -51,8 +51,29 @@ static func is_wall(o: Dictionary) -> bool:
 	return id.begins_with("stina") or id.begins_with("stiny") or id.begins_with("wall") or id.begins_with("стін")
 
 
-static func build(r: Rect2, objects: Array, start: Vector3) -> Dictionary:
+# вигляд приміщення: стіни, дерево чи оправа, скло, стеля, дах (солом'яний двосхилий чи плаский), ламп
+const STYLES := {
+	"house": [Color(0.93, 0.9, 0.82), Color(0.42, 0.27, 0.15), Color(0.62, 0.8, 0.95), Color(0.8, 0.68, 0.48), Color(0.72, 0.56, 0.24), true, Color(1.0, 0.86, 0.65)],
+	"castle": [Color(0.56, 0.54, 0.51), Color(0.30, 0.25, 0.21), Color(0.95, 0.78, 0.48), Color(0.45, 0.42, 0.40), Color(0.36, 0.38, 0.43), false, Color(1.0, 0.76, 0.48)],
+	"ship": [Color(0.52, 0.34, 0.20), Color(0.34, 0.21, 0.12), Color(0.55, 0.78, 0.90), Color(0.47, 0.31, 0.18), Color(0.55, 0.40, 0.25), false, Color(1.0, 0.80, 0.52)],
+	"modern": [Color(0.86, 0.87, 0.84), Color(0.55, 0.42, 0.30), Color(0.66, 0.84, 0.98), Color(0.95, 0.95, 0.94), Color(0.50, 0.52, 0.55), false, Color(1.0, 0.96, 0.90)],
+	"space": [Color(0.66, 0.71, 0.77), Color(0.34, 0.40, 0.48), Color(0.35, 0.75, 1.0), Color(0.78, 0.82, 0.87), Color(0.50, 0.55, 0.62), false, Color(0.85, 0.94, 1.0)]}
+
+
+static func style_of(lv: Dictionary) -> String:
+	## Яке приміщення: названо в рівні (places.room_kind), у давніших ігор — за світом.
+	var k := str(lv.get("room_kind", ""))
+	if k == "":
+		var look = lv.get("look", {})
+		k = str({"castle": "castle", "cave": "cave", "space": "space", "underwater": "space", "city": "modern"}.get(str(look.get("world", "")) if typeof(look) == TYPE_DICTIONARY else "", "house"))
+	return k
+
+
+static func build(r: Rect2, objects: Array, start: Vector3, style := "house") -> Dictionary:
 	## {} — хати нема (дія надворі або надто тісно).
+	if style == "cave":                             # печера має свої скелі, хата в ній зайва
+		return {}
+	var st: Array = STYLES.get(style, STYLES["house"])
 	if r.size.x < 3.0 or r.size.y < 3.0 or not r.grow(0.1).has_point(Vector2(start.x, start.z)):
 		return {}
 	var root := Node3D.new()
@@ -83,9 +104,9 @@ static func build(r: Rect2, objects: Array, start: Vector3) -> Dictionary:
 					if out[i] > out[best]:
 						best = i
 				door_side = best
-	var plaster := _mat(Color(0.93, 0.9, 0.82))
-	var wood := _mat(Color(0.42, 0.27, 0.15))
-	var glass := _mat(Color(0.62, 0.8, 0.95), 0.55)
+	var plaster := _mat(st[0])
+	var wood := _mat(st[1])
+	var glass := _mat(st[2], 0.55)
 	var walls := []
 	for i in 4:
 		var sd: Dictionary = sides[i]
@@ -95,16 +116,18 @@ static func build(r: Rect2, objects: Array, start: Vector3) -> Dictionary:
 		walls.append({"node": wall, "mid": sd["mid"], "in": sd["in"]})
 	var ceil := Node3D.new()
 	root.add_child(ceil)
-	_box(ceil, Vector3(r.size.x, 0.1, r.size.y), Vector3(c.x, H + 0.05, c.y), _mat(Color(0.8, 0.68, 0.48), 0.12))
+	_box(ceil, Vector3(r.size.x, 0.1, r.size.y), Vector3(c.x, H + 0.05, c.y), _mat(st[3], 0.12))
 	var n := maxi(2, int(r.size.y / 1.8))
 	for i in n:
 		_box(ceil, Vector3(r.size.x, 0.16, 0.18), Vector3(c.x, H - 0.08, r.position.y + (i + 0.5) * r.size.y / n), wood)
 	var roof := Node3D.new()
 	root.add_child(roof)
-	var thatch := _mat(Color(0.72, 0.56, 0.24))
+	var thatch := _mat(st[4])
 	var rise := clampf(r.size.x * 0.3, 1.0, 3.0)
 	var half := r.size.x * 0.5 + 0.4
-	for sgn in [-1.0, 1.0]:
+	if not st[5]:                                   # замок, каюта, школа — плаский дах
+		_box(roof, Vector3(r.size.x + 0.5, 0.25, r.size.y + 0.5), Vector3(c.x, H + 0.25, c.y), thatch)
+	for sgn in ([-1.0, 1.0] if st[5] else []):
 		var slab := Node3D.new()
 		slab.position = Vector3(c.x + sgn * half * 0.5, H + 0.1 + rise * 0.5, c.y)
 		slab.rotation.z = -sgn * atan2(rise, half)
@@ -112,7 +135,7 @@ static func build(r: Rect2, objects: Array, start: Vector3) -> Dictionary:
 		_box(slab, Vector3(Vector2(half, rise).length(), 0.18, r.size.y + 0.8), Vector3.ZERO, thatch)
 	var lamp := OmniLight3D.new()
 	lamp.position = Vector3(c.x, H - 0.5, c.y)
-	lamp.light_color = Color(1.0, 0.86, 0.65)
+	lamp.light_color = st[6]
 	lamp.light_energy = 0.9
 	lamp.omni_range = maxf(r.size.x, r.size.y) * 0.9 + 2.0
 	root.add_child(lamp)

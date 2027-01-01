@@ -1,8 +1,12 @@
 """Що з твору гра показує й дає зробити: кадри кіно перед рівнем і поїздки (ластівка, листок латаття)."""
 from __future__ import annotations
 
-FLY = ("лет", "полет", "крила", "fly", "flew")
-SWIM = ("плив", "плис", "поплив", "float", "sail", "swim")
+import re
+
+FLY = ("летить", "летят", "летів", "летіл", "летим", "полет", "політ", "fly", "flew", "flies")
+SWIM = ("пливе", "пливуть", "пливл", "плив!", "плила", "плили", "поплив", "поплис", "float", "sail", "swim")
+# летить і пливе не герой: сніг, час, листя, сльози
+_NOT_HERO = re.compile(r"(сніг\w*|сніжин\w*|час(у|и)?|рок(и|ів)|дн(і|ів)|хвилин\w*|листя|лист(ок|очк\w*)|хмар\w*|хмарин\w*|сл(ьоз|із)\w*|думк\w*|іскр\w*|пил|пісок|дим\w*|стріл\w*|ядр\w*|куля|кулі|камін\w*|камен\w*|пух|пелюст\w*|звук\w*|пісн\w*|чутк\w*|тріск\w*)")
 
 
 def shots(scenes: list[dict]) -> list[dict]:
@@ -18,15 +22,24 @@ def shots(scenes: list[dict]) -> list[dict]:
 
 
 def _says(scenes: list[dict], stems: tuple) -> bool:
-    words = " ".join(str(sc.get("action") or "") for sc in scenes).lower().replace(",", " ").replace(".", " ").split()
-    return any(w.startswith(stems) for w in words)
+    for sc in scenes:
+        for part in re.split(r"[.,;:!?—–]| а | але ", str(sc.get("action") or "").lower()):
+            words = part.split()
+            at = next((i for i, w in enumerate(words) if any(w == s[:-1] if s.endswith("!") else w.startswith(s) for s in stems)), -1)
+            if at < 0:
+                continue
+            who = words[max(0, at - 3):at] + words[at + 1:at + 2]       # хто летить — поруч із дієсловом
+            if not any(_NOT_HERO.fullmatch(w) for w in who) or (stems is SWIM and any(w.startswith(("листок", "листоч")) for w in who)):
+                return True
+    return False
 
 
 def rides(scenes: list[dict], objects: list[dict]) -> list[dict]:
     """Надворі: герой летить чи пливе за твором — додаємо ластівку або листок (з водою під ним)."""
     hero = next((o for o in objects if o.get("role") == "player"), None)
     goal = next((o for o in objects if o.get("role") == "goal"), None)
-    if not hero or not goal or any(o.get("role") == "ride" for o in objects):
+    from . import places
+    if places.cave(scenes) or not hero or not goal or any(o.get("role") == "ride" for o in objects):
         return []
     kind = "bird" if _says(scenes, FLY) else "leaf" if _says(scenes, SWIM) else ""
     if not kind:

@@ -17,9 +17,44 @@ def act_of(text: str) -> str:
     words = re.findall(r"[\w'ʼ’]+", str(text).lower().replace("ʼ", "'").replace("’", "'"))
     for act, stems in VERBS.items():
         for i, w in enumerate(words):
-            if w.startswith(stems) and "не" not in words[max(0, i - 2):i]:     # «не прийшла» — не подія
-                return act
+            if not w.startswith(stems) or "не" in words[max(0, i - 2):i]:     # «не прийшла» — не подія
+                continue
+            if act == "leave" and re.fullmatch(r"\w+ти", " ".join(words[i + 1:i + 2])):
+                continue                                                       # «пішла спати» — лишається тут
+            return act
     return ""
+
+
+_HERO = re.compile(r"(його|її|геро\w*|дівч\w*|хлопч\w*|хлопц\w*|хлопе\w*|дит\w*|маля\w*|мал(ого|у)|юнак\w*|юнг\w*|принц\w*|принцес\w*|him|her|hero|boy|girl|child)")
+
+
+def _after(text: str, act: str) -> list[str]:
+    """Слова після дії — кого чи що схопили."""
+    words = re.findall(r"[\w'ʼ’]+", str(text).lower().replace("ʼ", "'").replace("’", "'"))
+    at = next((i for i, w in enumerate(words) if w.startswith(VERBS[act])), len(words))
+    return words[at + 1:]
+
+
+def takes_hero(sc: dict, actor: str, hero: str) -> bool:
+    """Чи хапають саме героя: «Жаба хапає дівчинку» — так, «Дід тягне ріпку» чи «Іван забрав меч» — ні."""
+    from . import casting
+    text = str(sc.get("action") or "")
+    near = _after(text, "grab")[:4]
+    if hero and same(hero, actor):
+        return False                                   # герой сам щось несе
+    if hero and any(same(w, part) for w in near for part in str(hero).split() if len(part) > 2):
+        return True
+    for i, w in enumerate(near):
+        # «її скарб» — ідеться про скарб; «схопила її й понесла» — про героїню
+        if _HERO.fullmatch(w) and not (w in ("його", "її", "her") and i + 1 < len(near) and near[i + 1] not in ("й", "і", "та", "до", "в", "у", "на", "за", "геть", "з")):
+            return True
+    if hero:
+        return False
+    others = [n for n in _names(sc) if not same(n, actor)]
+    proper = {w.lower() for w in re.findall(r"(?<=[а-яіїєґa-z,] )[А-ЯІЇЄҐA-Z][\w'ʼ’]+", text)}      # ім'я з великої літери: «схопила Колобка»
+    if any(w in proper and same(w, n) for w in near for n in others):
+        return True
+    return any(any(same(w, n) for w in near) and (casting.is_person({"name": n}) or casting.animal_of({"name": n})) for n in others)
 
 
 def _names(sc: dict) -> list[str]:
@@ -37,7 +72,11 @@ def _stem(w: str) -> str:
         if w.endswith(end) and len(w) - len(end) >= 3:
             w = w[:-len(end)]
             break
-    return w[:-1] + "к" if w.endswith(("нц", "чц")) else w
+    if w.endswith(("нц", "чц")):
+        w = w[:-1] + "к"
+    # випадні й чергові голосні: колобок — колобка, заєць — зайця, кіт — кота
+    w = re.sub(r"[оеє](?=[кцлнр]$)", "", w) if len(w) > 4 else w
+    return re.sub(r"і(?=[^аеиоуіїєюя]+$)", "о", w.replace("йц", "ц").replace("єц", "ц"))
 
 
 def same(a: str, b: str) -> bool:
@@ -51,6 +90,7 @@ def same(a: str, b: str) -> bool:
 
 def events(scenes: list[dict], objects: list[dict], quest_talk: list[str] | None = None) -> list[dict]:
     npcs = [str(o.get("name") or "") for o in objects if o.get("role") == "npc" and o.get("name")]
+    hero = next((str(o.get("name") or "") for o in objects if o.get("role") == "player"), "")
     out, used = [], set()
     for sc in scenes:
         text = str(sc.get("action") or "").strip()
@@ -61,7 +101,7 @@ def events(scenes: list[dict], objects: list[dict], quest_talk: list[str] | None
         if not actor:
             continue
         # «схопити» грається над героєм: потрібен іще хтось, крім персонажів рівня, — інакше несуть річ
-        if act == "grab" and all(any(same(w, n) for n in npcs) for w in _names(sc)):
+        if act == "grab" and (all(any(same(w, n) for n in npcs) for w in _names(sc)) or not takes_hero(sc, actor, hero)):
             continue
         used.add(actor)
         # хто йде геть, а з ним ще треба поговорити — піде після розмови

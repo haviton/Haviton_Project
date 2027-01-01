@@ -195,6 +195,7 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
           HAVITON_EXPECT_INSTALLER: "1"
+          HAVITON_TEST_WATCHDOG: "3200"      # тест не має вимикати себе раніше за ліміт кроку (55 хв)
         shell: pwsh
         run: |
           # Перевірка йде окремим процесом з власним тайм-аутом: якщо щось зависне,

@@ -1106,7 +1106,7 @@ func _build_level() -> bool:
 			node.add_child(lb)
 		if node and House.is_wall(o):
 			walls_built.append([node, o])
-	house = House.build(House.rect_of(lv.get("room", lv.get("floor_area", null))), objects, start)
+	house = House.build(House.rect_of(lv.get("room", lv.get("floor_area", null))), objects, start, House.style_of(lv))
 	if not house.is_empty():
 		add_child(house["node"])
 		var hr: Rect2 = house["rect"]

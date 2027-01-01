@@ -2471,7 +2471,9 @@ class Agent:
             if removed:                            # об'єкти, які людина прибрала в «Карті», — не повертаємо
                 objects = [o for o in objects if f"{chapter}|{o.get('id')}" not in removed]
             if spots:
-                objects = places.walls(objects, spots[li - 1][0] if split else spots[0][0])
+                _spot = (parts[li - 1] if parts else spots[0])
+                objects = places.walls(objects, _spot[0], keep=any(places.cave([x]) for x in _spot[1]))
+                room_kind = places.room_kind(_spot[1]) if _spot[0] or places.cave(_spot[1]) else ""
             for k, v in roles.items():
                 roles_total[k] = roles_total.get(k, 0) + v
             for o in objects:                      # позиції, які людина виставила руками в «Сцені», — святе
@@ -2483,6 +2485,8 @@ class Agent:
                               if k in ("color", "kind", "shape", "name", "size")})
             lvl = {"title": str(data.get("title") or (old or {}).get("title") or level_name(desc, li))[:60],
                    "chapter": chapter, "chapter_title": s.get("version_title", ""), "stamp": stamp, "objects": objects}
+            if spots and room_kind:
+                lvl["room_kind"] = room_kind          # з чого стіни й дах: хата, замок, каюта, школа, станція, печера
             sky_raw = str(data.get("sky", "") or (old or {}).get("sky", ""))
             here = parts[li - 1][1] if parts else _bb.scenes_of(_bb.load(root), chapter)
             hour = places.time_of(here)
@@ -2550,6 +2554,8 @@ class Agent:
             from . import casting          # хата, тин, криниця, стежка, герої твору — власними фігурами; дорога через усі сцени
             if isinstance(data.get("look"), dict):
                 lvl["look"] = {k: v for k, v in data["look"].items() if isinstance(v, str)}
+            if lvl.get("room_kind") == "cave":
+                lvl.setdefault("look", {})["world"] = "cave"
             own, (a, b) = self._sculpt_missing(s, lvl, str(desc))
             tin, tout = tin + a, tout + b
             told, (a, b) = self._art_direct(s, lvl, str(desc), offset + li, before + levels)

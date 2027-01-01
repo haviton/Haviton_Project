@@ -9,27 +9,84 @@ import re
 MAX_PLACES = 3
 _WORD = re.compile(r"[\w'ʼ’]+")
 # цілі форми слів: короткі корені ловили «став» у «ставить», «гор» у «горить», «мор» у «морква»
-_IN = re.compile(r"хат(а|и|і|у|ою|ин\w*|к\w*)?|дім|дом(у|і|ом|ик\w*)?|кімнат\w*|кухн\w*|осел(я|і|ю|ею)|горниц\w*|світлиц\w*|"
-                 r"нор(а|и|і|у|ою|ц\w*|онц\w*)|палац\w*|покої\w*|покоях|стіл|стол(і|у|ом|а|ик\w*)|горщ\w*|колиск\w*|"
-                 r"підвіконн\w*|house|home|room")
-_OUT = re.compile(r"двір|двор(і|у|ом|а)|подвір\w*|сад(у|і|ом|ок|ку|ка|очк\w*)?|город(і|у|ом|а)?|вулиц\w*|стеж(к|ц)\w*|"
-                  r"дорог(а|у|ою|и)|дороз\w*|доріж\w*|ліс(і|у|ом|а|и|ок|ов\w*)?|гай|гаю|гаєм|галяв\w*|пол(е|і|я|ем|ю)|"
-                  r"полян\w*|луг(у|а|ом|и)?|лук(и|ах|ами)|лу[цз]і|річ(к|ц)\w*|рік(а|и|у|ою)|ставок|ставк\w*|ставу|озер\w*|"
-                  r"болот\w*|берег\w*|березі|мор(е|я|і|ю|ем)|неб(о|а|і|ом|у)|гор(а|и|і|у|ою|ах)|горб\w*|пагорб\w*|квітник\w*")
+# будівлі й споруди: «біля замку», «перед школою» — це вже надворі
+_BUILD = re.compile(
+    r"хат(а|и|і|у|ою|ин\w*|к\w*)?|дім|дом(у|і|ом|ик\w*)?|осел(я|і|ю|ею)|палац\w*|зам(ок|к(у|ом|ах|и|ів))|фортец\w*|веж(а|і|у|ею)|башт\w*|"
+    r"школ(а|и|і|у|ою)|клас(і|у)?|гімназі\w*|ліцеї?|академі\w*|університет\w*|бібліотек\w*|бібліотец\w*|музе(й|ю|ї|єм)|театр\w*|церк(ва|ви|ві|ву|вою)|церков|храм\w*|"
+    r"собор\w*|монастир\w*|крамниц\w*|магазин\w*|аптек\w*|аптец\w*|лікарн\w*|готел\w*|ресторан\w*|кав'ярн\w*|трактир\w*|корчм\w*|шинк?(у|ом)?|шинок|таверн\w*|"
+    r"кузн(я|і|ю|ею)|млин(а|і|у|ом)?|майстерн\w*|фабри[кц]\w*|завод(і|у|ом)?|вокзал\w*|комор(а|и|і|у|ою)|хлів|хлів(і|у|ом)|стайн\w*|курник\w*|сара(й|ю|ї|єм)|"
+    r"в'язниц\w*|тюрм\w*|темниц\w*|квартир\w*|станці(я|ї|ю|єю)|шатр\w*|намет\w*|юрт\w*|бункер\w*|бліндаж\w*|землянк\w*|землянц\w*|колиб\w*|"
+    r"house|home|castle|tower|school|church|palace|library|shop|museum|hotel")
+# усередині й без будівлі: кімнати, відсіки й хатні речі
+_IN = re.compile(
+    r"кімнат\w*|кухн\w*|горниц\w*|світлиц\w*|спальн\w*|вітальн\w*|їдальн\w*|передпок\w*|коридор\w*|покої\w*|покоях|зал(а|и|і|у|ою)?|кабінет\w*|контор\w*|офіс\w*|"
+    r"підвал\w*|горищ\w*|льох\w*|погріб|погреб\w*|лабораторі\w*|кают(а|и|і|у|ою)|трюм\w*|рубк(а|и|у|ою)|рубц\w*|відсік\w*|кабін(а|и|і|у|ою)|вагон\w*|потя(г|зі|гу|гом)|поїзд(і|у|ом)?|"
+    r"нор(а|и|і|у|ою|ц\w*|онц\w*)|всередині|приміщенн\w*|стіл|стол(і|у|ом|а|ик\w*)|печ(і|і|ею)|піч|ліжк\w*|горщ\w*|колиск\w*|підвіконн\w*|room|kitchen|hall|cabin|cellar|office|indoors|inside")
+_CAVE = re.compile(r"печер\w*|підземел\w*|підземн\w*|грот(у|і|ом)?|шахт(а|и|і|у|ою)|катакомб\w*|тунел\w*|cave|cavern|dungeon|mine|tunnel")
+_OUT = re.compile(
+    r"двір|двор(і|у|ом|а)|подвір\w*|сад(у|і|ом|ок|ку|ка|очк\w*)?|город(і|у|ом|а)?|вулиц\w*|площ(а|і|у|ею)|майдан\w*|ринок|ринк\w*|базар\w*|ярмар\w*|стеж(к|ц)\w*|"
+    r"дорог(а|у|ою|и)|дороз\w*|доріж\w*|шлях\w*|ліс(і|у|ом|а|и|ок|ов\w*)?|гай|гаю|гаєм|дібров\w*|хащ\w*|джунгл\w*|галяв\w*|пол(е|і|я|ем|ю)|степ(у|і|ом|ах)?|"
+    r"полян\w*|луг(у|а|ом|и)?|лук(и|ах|ами)|лу[цз]і|річ(к|ц)\w*|рік(а|и|у|ою)|ставок|ставк\w*|ставу|озер\w*|болот\w*|берег\w*|березі|мор(е|я|і|ю|ем)|океан\w*|"
+    r"остр(ів|ов\w*)|пляж\w*|гаван\w*|порт(у|і|ом)?|пристан\w*|причал\w*|палуб\w*|корабел\w*|корабл\w*|пустел\w*|неб(о|а|і|ом|у)|гор(а|и|і|у|ою|ах)|горб\w*|пагорб\w*|скел\w*|"
+    r"полонин\w*|урвищ\w*|ущелин\w*|квітник\w*|поріг|порозі|порогу|ґан(ок|к\w*)|дах(у|ом)?|даху|ворот\w*|брам\w*|міст|мост(у|і|ом)|село|сел(а|і|у|ом)|міст(о|а|і|ом)|табір|табор\w*|"
+    r"криниц\w*|надвор\w*|зовні|дно|дні|forest|garden|street|yard|field|river|sea|beach|road|island|outside|desert")
+_BESIDE = {"біля", "коло", "перед", "поруч", "поряд", "навколо", "довкола", "поблизу", "неподалік", "за", "під", "поза", "near", "outside"}
 
 
-def _hits(text: str) -> tuple[bool, bool]:
-    words = [w.lower() for w in _WORD.findall(text)]
-    return any(_IN.fullmatch(w) for w in words), any(_OUT.fullmatch(w) for w in words)
+def _first(text: str) -> bool | None:
+    """Про що йдеться спершу: «Ліс біля хати» — надворі, «Кухня в замку» — у приміщенні. None — не зрозуміло."""
+    words = [w.lower().replace("ʼ", "'").replace("’", "'") for w in _WORD.findall(text)]
+    for i, w in enumerate(words):
+        if _BUILD.fullmatch(w):
+            return not (set(words[max(0, i - 2):i]) & _BESIDE)
+        if _IN.fullmatch(w):
+            return True
+        if _OUT.fullmatch(w) or _CAVE.fullmatch(w):
+            return False
+    return None
+
+
+def _votes(text: str) -> bool | None:
+    """Довший опис: чого більше — хатнього чи надвірного."""
+    words = [w.lower().replace("ʼ", "'").replace("’", "'") for w in _WORD.findall(text)]
+    a = sum(bool(_BUILD.fullmatch(w) or _IN.fullmatch(w)) for w in words)
+    b = sum(bool(_OUT.fullmatch(w) or _CAVE.fullmatch(w)) for w in words)
+    return None if a == b else a > b
+
+
+def where(scene: dict) -> bool | None:
+    """Чи сцена в приміщенні: вирішує «місце», далі — опис вигляду й дія. None — у творі не сказано."""
+    got = _first(str(scene.get("place") or ""))
+    for key in ("look", "action"):
+        if got is None:
+            got = _votes(str(scene.get(key) or ""))
+    return got
 
 
 def indoor(scene: dict) -> bool:
-    """Чи сцена в приміщенні: вирішує «місце», а коли з нього не ясно — опис вигляду."""
-    for key in ("place", "look"):
-        inside, outside = _hits(str(scene.get(key) or ""))
-        if inside != outside:
-            return inside
-    return False
+    return bool(where(scene))
+
+
+def cave(scenes: list[dict]) -> bool:
+    """Печера, підземелля, шахта: стіни є, але це не хата."""
+    n = sum(any(_CAVE.fullmatch(w.lower()) for w in _WORD.findall(str(s.get("place") or ""))) and not indoor(s) for s in scenes)
+    return n * 2 > len(scenes)
+
+
+_ROOMS = (("castle", r"зам(ок|к\w*)|палац\w*|фортец\w*|веж\w*|башт\w*|трон\w*|корол\w*|лицар\w*|церк\w*|церков|храм\w*|собор\w*|монастир\w*|темниц\w*|в'язниц\w*|castle|palace|tower|church"),
+          ("ship", r"кают\w*|трюм\w*|корабел\w*|корабл\w*|рубк\w*|рубц\w*|шхун\w*|cabin|ship"),
+          ("space", r"станці\w*|відсік\w*|космічн\w*|зорел\w*|ракет\w*|бункер\w*|лабораторі\w*|модул\w*|підводн\w*"),
+          ("modern", r"школ\w*|клас(і|у)?|офіс\w*|контор\w*|кабінет\w*|квартир\w*|магазин\w*|лікарн\w*|аптек\w*|бібліоте\w*|готел\w*|університет\w*|музе\w*|театр\w*|вокзал\w*|ресторан\w*|завод\w*|фабри\w*|вагон\w*|потя\w*|поїзд\w*|school|office|hotel|library"))
+
+
+def room_kind(scenes: list[dict]) -> str:
+    """Яке це приміщення — від цього стіни, стеля й дах: cave, castle, ship, space, modern або house."""
+    if cave(scenes):
+        return "cave"
+    text = " ".join(str(s.get("place") or "") for s in scenes) or " "
+    words = [w.lower().replace("ʼ", "'") for w in _WORD.findall(text)]
+    best = max(_ROOMS, key=lambda r: sum(bool(re.fullmatch(r[1], w)) for w in words))
+    return best[0] if any(re.fullmatch(best[1], w) for w in words) else "house"
 
 
 def places(scenes: list[dict], limit: int = 0) -> list[tuple[bool, list[dict]]]:
@@ -37,8 +94,12 @@ def places(scenes: list[dict], limit: int = 0) -> list[tuple[bool, list[dict]]]:
     limit — це «Масштаб» паспорта: що задала людина, те головніше за поділ на дім і надвір."""
     limit = min(limit or MAX_PLACES, MAX_PLACES)
     runs: list[list] = []
-    for sc in scenes:
-        kind = indoor(sc)
+    kinds = [where(sc) for sc in scenes]
+    last = next((k for k in kinds if k is not None), False)      # місця не названо — там само, де й попередня сцена
+    for sc, kind in zip(scenes, kinds, strict=True):
+        if kind is not None:                     # ліс і печера — теж різні місця
+            last = "печера" if cave([sc]) else kind
+        kind = last
         if runs and runs[-1][0] == kind:
             runs[-1][1].append(sc)
         else:
@@ -56,7 +117,7 @@ def places(scenes: list[dict], limit: int = 0) -> list[tuple[bool, list[dict]]]:
                 del runs[k]
             else:
                 k += 1
-    return [(k, s) for k, s in runs]
+    return [(k is True, s) for k, s in runs]
 
 
 ALL_CAST = ("ПОСЛІДОВНІСТЬ ТВОРУ: постав КОЖНОГО персонажа сцен цього розділу")
@@ -82,17 +143,21 @@ def share(spots: list, levels: int) -> list:
     return [(inside, scenes[cut[i]:cut[i + 1]]) for i in range(levels)]
 
 
-_TIMES = (("night", ("ніч", "ночі", "вночі", "уночі", "місячн", "місяцем", "зорі", "зірк", "темряв", "night")),
-          ("evening", ("вечір", "вечор", "увечер", "ввечер", "присмерк", "сутін", "evening", "sunset")),
-          ("day", ("ранок", "ранк", "вранці", "зранку", "вдень", "удень", "полуд", "сонячн", "morning", "noon")))
+_TIMES = (("night", ("ніч", "ночі", "вночі", "уночі", "місячн", "місяцем", "зорі", "зірк", "темряв", "опівноч", "півночі", "поноч", "стемніл", "темніє", "темніл", "смеркл", "night", "midnight")),
+          ("evening", ("вечір", "вечор", "увечер", "ввечер", "присмерк", "сутін", "смерка", "надвечір", "evening", "sunset")),
+          ("day", ("ранок", "ранк", "вранці", "зранку", "вдень", "удень", "полуд", "опівдні", "світан", "світає", "світало", "удосвіта", "вдосвіта", "сонячн", "morning", "noon")))
 
 
 def _time_words(text: str) -> str:
     low = text.lower()
     words = _WORD.findall(low)
     for i, w in enumerate(words):              # «місяць» — світило, а не «через місяць»
-        if w == "місяць" and (not i or words[i - 1] not in ("через", "за", "цілий", "один", "кожен", "той", "минув")):
+        if w == "місяць" and (not i or words[i - 1] not in ("через", "за", "цілий", "один", "кожен", "той", "минув", "цей", "минулий", "наступний")):
             return "night"
+    if re.search(r"(зайшло|сіло|сховалося|закотилося) сонце|сонце (вже )?(зайшло|сіло|сховалося|закотилося)|(було|стало|зовсім) темно\b|^темно\b", low):
+        return "night" if "темно" in low else "evening"
+    if re.search(r"(сходить|зійшло|встало|піднялося) сонце|сонце (сходить|зійшло|встало|піднялося)|схід сонця", low):
+        return "day"
     if re.search(r"захо(ді|ду|дить)?\w* сонц|захід сонц|сонце (сідає|заходить)", low):
         return "evening"
     return next((t for t, stems in _TIMES if any(w.startswith(stems) for w in words)), "")
@@ -111,8 +176,14 @@ def describe(inside: bool, scenes: list[dict]) -> str:
     """Рядок плану рівня."""
     names = [str(s.get("place") or "").strip() for s in scenes]
     names = list(dict.fromkeys(n for n in names if n))
+    if cave(scenes):
+        return f"**{names[0][:40]}** — у печері чи підземеллі: " + ", ".join(names[:6])
     head = names[0] if names else ("У домі" if inside else "Надворі")
     return f"**{head[:40]}** — " + ("у приміщенні" if inside else "надворі") + (": " + ", ".join(names[:6]) if names else "")
+
+
+ROOM_NAMES = {"castle": "замок, палац чи храм: камінь, високо", "ship": "корабель: дощані стіни", "space": "станція чи бункер: метал",
+              "modern": "міське приміщення: рівні фарбовані стіни", "house": "хата чи будинок", "cave": "печера"}
 
 
 def brief(inside: bool, scenes: list[dict]) -> str:
@@ -120,16 +191,19 @@ def brief(inside: bool, scenes: list[dict]) -> str:
     rows = []
     for i, s in enumerate(scenes, 1):
         rows.append(f"{i}. " + " · ".join(str(s.get(k) or "").strip() for k in ("place", "who", "action", "look") if s.get(k)))
-    where = ("Це ПРИМІЩЕННЯ: стіни \"stina_…\" заввишки 2.6–3 м довкола, речі лише з цих сцен."
+    spot = ("Це ПЕЧЕРА або ПІДЗЕМЕЛЛЯ: look.world = \"cave\", кам'яні стіни \"stina_…\" 3–5 м уздовж ходу, темно, світло — від смолоскипів чи кристалів. "
+            "Ні хати, ні вікон, ні трави."
+            if cave(scenes) else
+            f"Це ПРИМІЩЕННЯ ({ROOM_NAMES[room_kind(scenes)]}): стіни \"stina_…\" заввишки 2.6–3 м довкола, речі лише з цих сцен."
              if inside else
              "Це НАДВОРІ: жодних стін, кімнат і підлоги з дощок — земля, рослини, вода й небо за цими сценами.")
     return ("\n\nСЦЕНИ САМЕ ЦЬОГО РІВНЯ (персонажів і речі інших сцен тут НЕ став — це важливіше за вказівки вище "
-            "про всіх персонажів розділу):\n" + "\n".join(rows) + "\n" + where
+            "про всіх персонажів розділу):\n" + "\n".join(rows) + "\n" + spot
             + "\nВеликі речі — лише названі в цих сценах, збоку від шляху героя, а не посередині. Ворог — лише там, "
               "де сцена справді загрозлива: не більше двох, повільний, осторонь шляху.")
 
 
-def walls(objects: list[dict], inside: bool) -> list[dict]:
+def walls(objects: list[dict], inside: bool, keep: bool = False) -> list[dict]:
     """Надворі стіни прибираємо; у приміщенні стіни не нижчі за людину (а не «по пояс»)."""
     out = []
     for o in objects:
@@ -138,7 +212,7 @@ def walls(objects: list[dict], inside: bool) -> list[dict]:
         wall = (re.match(r"(stina|stiny|wall|стін)", ident) and isinstance(s, list) and len(s) == 3
                 and str(o.get("role", "obstacle")) in ("obstacle", "decor", "ground"))
         if wall:
-            if not inside:
+            if not inside and not keep:          # keep — печера чи руїни: стіни там доречні
                 continue
             if s[1] < 2.6 and min(s[0], s[2]) <= 0.8 and max(s[0], s[2]) >= 2 and isinstance(p, list) and len(p) == 3:
                 o = dict(o, size=[s[0], 2.6, s[2]], position=[p[0], 1.3, p[2]])

@@ -2029,10 +2029,10 @@ ok('bible.char_menace(_bib, _chap, extra["name"])' in _agm and 'extra["menace"] 
 
 # --- версія: читабельний стандартний рядок (не склеєне число) ---
 import haviton as _hv
-ok(_hv.version_date() == "31.12.2026", "дата версії читабельна ДД.ММ.РРРР")
+ok(_hv.version_date() == "01.01.2027", "дата версії читабельна ДД.ММ.РРРР")
 _lbl = _hv.version_label()
 ok(_lbl.startswith("v. " + _hv.VERSION_NUMBER + " · "), "версія починається з v. <номер>")
-ok("31.12.2026" in _lbl and _hv.VERSION_DATE not in _lbl, "у рядку читабельна дата, без склеєного числа")
+ok("01.01.2027" in _lbl and _hv.VERSION_DATE not in _lbl, "у рядку читабельна дата, без склеєного числа")
 ok(("збірка" in _lbl) or ("розробка" in _lbl), "показує збірку або розробку")
 
 # --- сцени в домі й надворі — окремі місця ---
@@ -2106,6 +2106,59 @@ _gap = _ev.missing(_es, _eo, _em, "Дюймовочка")
 ok(any("Кріт" in g for g in _gap) and not any("Дюймовочка" in g for g in _gap), "звірка: немає крота, героїню не рахуємо")
 ok(len(_dm.level()["levels"]) == 2 and all(any(o["role"] == "goal" for o in l["objects"]) for l in _dm.level()["levels"]),
    "демо: два рівні з ціллю")
+
+# --- різні твори: люди, звірі, місця, події, час (щоб програма не була «лише про хату й звірят») ---
+from haviton.core import casting as _csw  # noqa: E402
+
+
+def _who(name, role="npc"):
+    lv = {"title": "Т", "look": {"world": "meadow"}, "objects": [{"id": "o1", "name": name, "role": role, "shape": "character", "size": [1, 1.5, 1], "position": [3, .75, -5]}]}
+    _csw.recast(lv, None, None, None, "")
+    o = lv["objects"][0]
+    return o.get("kind") if o["shape"] == "animal" else "людина"
+
+
+for _n in ("Козак Мамай", "Козак", "Козачка", "Гусар", "Конюх", "Котляр", "Мишко", "Мишко Тарасенко", "Лев Толстой", "Людина-павук", "Тугар Вовк", "Захар Беркут", "Джек Горобець",
+           "Олена", "Марта Вовк", "Котигорошко", "Кощій", "Дядько Лев", "Шерлок Голмс", "Капітан Немо", "Фродо", "Гаррі Поттер", "Кайдашиха", "Одіссей", "Робінзон Крузо",
+           "Дон Кіхот", "Мисливець на вовків", "Ведмежатник", "Конотопська відьма", "Гусениця"):
+    ok(_who(_n) == "людина", f"не звір: {_n} → {_who(_n)}")
+from haviton.core import human as _hmn  # noqa: E402
+ok(_hmn.features("Козак Мамай").get("sex") == "m" or "sex" not in _hmn.features("Козак Мамай"), "Мамай — не мама")
+ok(_hmn.features("мама")["sex"] == "f" and _hmn.features("dido")["sex"] == "m" if "sex" in _hmn.features("dido") else True, "мама — жінка")
+ok("age" not in _hmn.features("Soldier"), "soldier — не old")
+for _n, _k in (("Вовчик-братик", "wolf"), ("Сірий Вовк", "wolf"), ("Чеширський Кіт", "cat"), ("Кіт у чоботях", "cat"), ("Білий Кролик", "rabbit"), ("Пані Курка", "chicken"), ("Заєць", "rabbit"),
+               ("Зайчик-побігайчик", "rabbit"), ("Лисичка-сестричка", "fox"), ("Коза-дереза", "goat"), ("Стара Миша", "mouse"), ("Ведмідь", "bear"), ("Кінь", "horse"), ("Пес Патрон", "dog"),
+               ("Їжачок", "hedgehog"), ("Качур Дональд", "duck"), ("Король Вовк", "wolf"), ("Півник", "chicken"), ("Ворона", "bird"), ("Козеня", "goat"), ("Цап", "goat")):
+    ok(_who(_n) == _k, f"{_n} → {_who(_n)}, а мав бути {_k}")
+for _t, _k in (("Тронна зала", "castle"), ("Вежа чаклунки", "castle"), ("Церква", "castle"), ("Каюта капітана", "ship"), ("Космічна станція", "space"), ("Школа чарів", "modern"),
+               ("Кабінет детектива", "modern"), ("Вагон потяга", "modern"), ("Підвал", "house"), ("Кухня", "house"), ("Хата діда й баби", "house"), ("Корчма", "house")):
+    ok(_plc.indoor({"place": _t}) and _plc.room_kind([{"place": _t}]) == _k, f"приміщення: {_t} → {_plc.indoor({'place': _t})}, {_plc.room_kind([{'place': _t}])}")
+for _t in ("Ліс біля хати", "Двір перед хатою", "Стежка до дому", "Поріг хати", "Біля замку", "Площа перед церквою", "Палуба корабля", "Пустеля", "Дно моря", "Полонина", "Печера дракона",
+           "Вулиця Бейкер-стріт", "Острів", "Міст через річку", "Степ"):
+    ok(not _plc.indoor({"place": _t}), "надворі: " + _t)
+ok(_plc.cave([{"place": "Печера дракона"}]) and not _plc.cave([{"place": "Ліс"}]) and "cave" in _plc.brief(False, [{"place": "Підземелля"}]), "печера — окреме місце")
+_st1 = [{"id": "stina_1", "role": "obstacle", "size": [8, 3, .3], "position": [0, 1.5, 0]}]
+ok(len(_plc.walls(_st1, False, keep=True)) == 1 and _plc.walls(_st1, False) == [], "у печері стіни лишаються")
+ok([(k, len(v)) for k, v in _plc.places([{"place": "Ліс"}, {"place": "Печера"}, {"place": "Галявина"}])] == [(False, 1)] * 3
+   and len(_plc.places([{"place": "Ліс"}, {"place": "Печера"}], 1)) == 1, "ліс і печера — різні місця, але не понад масштаб")
+ok([k for k, _v in _plc.places([{"place": "Тронна зала"}, {"action": "Король мовчить"}, {"place": "Ліс"}])] == [True, False], "місце не назване — там само")
+for _a, _h in (("Дід тягне ріпку", "Дід"), ("Баба забирає яйце", "Баба"), ("Іван забрав меч із каменя", "Іван"), ("Дракон забирає її скарб", "Дракон")):
+    ok(_evt.events([{"who": f"{_h}, Ріпка, Яйце, Меч", "action": _a}], [{"role": "player", "name": "Оленка"}, {"role": "npc", "name": _h}]) == [], "героя не несуть: " + _a)
+for _a, _w, _h in (("Лисиця схопила Колобка", "Лисиця", "Колобок"), ("Вовк несе Івасика до лісу", "Вовк", "Івасик"), ("Жаба хапає дівчинку", "Жаба", "Дюймовочка"), ("Дракон схопив її й поніс", "Дракон", "Принцеса Ія")):
+    ok([e["act"] for e in _evt.events([{"who": f"{_w}, {_h}", "action": _a}], [{"role": "player", "name": _h}, {"role": "npc", "name": _w}])] == ["grab"], "героя схопили: " + _a)
+ok(_evt.act_of("Вона пішла спати") == "" and _evt.act_of("Ватсон пішов до аптеки") == "leave", "пішла спати — не зникає")
+from haviton.core import extras as _ex0  # noqa: E402
+_og = [{"role": "player", "position": [0, 1, 0]}, {"role": "goal", "position": [0, 1, -20]}]
+for _a in ("Летить сніг", "Час летить", "Сльози пливуть", "Літак стоїть", "Крила млина", "Повз пливуть хмари"):
+    ok(_ex0.rides([{"action": _a}], _og) == [], "без поїздки: " + _a)
+ok(_ex0.rides([{"action": "Летить над лісом на килимі"}], _og) and _ex0.rides([{"action": "Івасик пливе човном"}], _og), "герой летить і пливе")
+for _a, _h in (("Опівночі скрипнули двері", "night"), ("Сонце зайшло за обрій", "evening"), ("Надворі стемніло", "night"), ("Настав світанок", "day"), ("Опівдні спека", "day"), ("Сонце зійшло", "day")):
+    ok(_plc.time_of([{"action": _a}]) == _h, f"час: {_a} → {_plc.time_of([{'action': _a}])}")
+from haviton.core import palette as _pl2  # noqa: E402
+for _sky, _want in (("night", "moon"), ("evening", "sunset"), ("day", "morning")):
+    _ln = {"sky": _sky, "sky_set": True, "look": {"world": "forest"}}
+    _pl2.direct(_ln, "Т", "", lambda t: (True, '{"fx": {"light": "morning"}}'))
+    ok(_ln["look"]["fx"]["light"] == _want, f"пору доби вирішує твір: {_sky}")
 
 # --- паспорт: за замовчуванням детальний режим ---
 from haviton.core.passport import Passport as _PP
